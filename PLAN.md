@@ -337,11 +337,7 @@ flowchart TB
 
 ### §9.3 v0.2.6 增强协同与无线调试统一：待真机验证
 
-行为见 `doc/en-us/protocols.md` §8「Daemon feature level 2」与 `doc/en-us/architecture.md`，模拟器与 Fold 8（经 EasyTier）证据见 `doc/en-us/platform-notes.md`。仍待 Galaxy Z Fold 8 实测：
-1. USB 启动 DeX 后拔线，由守护进程 `attach` 接管同一桌面（`handoffDeXToDaemon`）；
-2. 经守护进程的摄像头会话（模拟器没有摄像头）；
-3. 在 Fold 8 上经守护进程安装伴侣更新（模拟器上调试签名与发布签名均已通过）；
-4. 在 `androfuse.exe` 中端到端操作：无 USB 时卡片只走增强协同、经无线调试激活后自动关闭、关闭 DeX 窗口立即结束桌面。
+行为见 `doc/en-us/protocols.md` §8「Daemon feature level 2」与 `doc/en-us/architecture.md`，模拟器与 Fold 8（经 EasyTier）证据见 `doc/en-us/platform-notes.md`。仍待 Galaxy Z Fold 8 实测：下一个版本发布时，在 Fold 8 上经守护进程安装伴侣更新（模拟器上调试签名与发布签名均已通过）。
 
 ## 10. 关键验收标准与风险控制
 
