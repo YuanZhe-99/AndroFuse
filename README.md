@@ -49,7 +49,7 @@ go run ./tools/checkdocs
 cargo fmt --manifest-path core/Cargo.toml --all --check
 cargo clippy --manifest-path core/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path core/Cargo.toml --workspace
-cargo deny --manifest-path core/Cargo.toml check licenses bans sources
+cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisories
 go run ./tools/checkpe -dir build -arch arm64
 ```
 
