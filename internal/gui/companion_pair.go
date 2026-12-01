@@ -963,6 +963,58 @@ func (a *App) hasOnlineADB(hash string) bool {
 	return false
 }
 
+// hasUSBADB reports whether hash is online over a USB cable (or is an emulator), the adb route a
+// phone with Enhanced mode still uses.
+func (a *App) hasUSBADB(hash string) bool {
+	if hash == "" {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, d := range a.devices {
+		if d.HardwareHash != hash && d.Target.DeviceHash != hash {
+			continue
+		}
+		for _, tr := range d.Transports {
+			if tr.State == "device" && (tr.Transport == adb.TransportUSB || tr.Transport == adb.TransportEmulator) {
+				return true
+			}
+		}
+		if d.Target.State == "device" && (d.Target.Transport == adb.TransportUSB || d.Target.Transport == adb.TransportEmulator) {
+			return true
+		}
+	}
+	return false
+}
+
+// mayUseWirelessADB reports whether AndroFuse may connect hash over Wireless debugging: always
+// for a phone without Enhanced mode (its user set Wireless debugging up under Add a phone ›
+// Advanced), and for a phone with it only while a one-time activation over Wireless debugging
+// runs (allowWirelessOnce), after which the daemon turns Wireless debugging off (`INV-07`).
+func (a *App) mayUseWirelessADB(hash string) bool {
+	r, ok := a.RememberedFor(hash)
+	if !ok || r.Companion == nil {
+		return true
+	}
+	a.rt.coreMu.Lock()
+	defer a.rt.coreMu.Unlock()
+	return time.Now().Before(a.rt.wirelessOnce[hash])
+}
+
+// allowWirelessOnce lets hash use Wireless debugging for d (an activation in progress).
+func (a *App) allowWirelessOnce(hash string, d time.Duration) {
+	a.rt.coreMu.Lock()
+	defer a.rt.coreMu.Unlock()
+	if a.rt.wirelessOnce == nil {
+		a.rt.wirelessOnce = map[string]time.Time{}
+	}
+	if d <= 0 {
+		delete(a.rt.wirelessOnce, hash)
+		return
+	}
+	a.rt.wirelessOnce[hash] = time.Now().Add(d)
+}
+
 func (a *App) maintDue(hash string, cooldown time.Duration) bool {
 	if hash == "" {
 		return false
@@ -979,13 +1031,12 @@ func (a *App) maintDue(hash string, cooldown time.Duration) bool {
 	return true
 }
 
-// phoneNeedsAction decides whether the desktop should pull up ADB, update the Companion APK,
-// or activate Enhanced mode on a remembered paired phone from its reported Companion status.
-func phoneNeedsAction(st companion.DeviceStatus, localHash string, onlineADB, allowsWirelessADB bool) (needsAPK, needsDaemon, wantsADB bool) {
+// phoneNeedsAction decides whether a remembered paired phone needs the Companion APK updated or
+// Enhanced mode activated, from its reported Companion status.
+func phoneNeedsAction(st companion.DeviceStatus, localHash string) (needsAPK, needsDaemon bool) {
 	needsAPK = localHash != "" && st.AppBuildHash != "" && !strings.EqualFold(st.AppBuildHash, localHash)
 	needsDaemon = !st.DaemonReady
-	wantsADB = allowsWirelessADB && !onlineADB
-	return needsAPK, needsDaemon, wantsADB
+	return needsAPK, needsDaemon
 }
 
 // fetchCompanionApps populates the per-device app list and 96x96 PNG icons directly from
@@ -1200,15 +1251,26 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 		})
 	}
 	apkPath, localHash := a.localCompanionAPK()
-	onlineADB := a.hasOnlineADB(r.HardwareHash)
-	needsAPK, needsDaemon, wantsADB := phoneNeedsAction(st, localHash, onlineADB, a.allowsWirelessADB())
+	needsAPK, needsDaemon := phoneNeedsAction(st, localHash)
 	if apkPath == "" {
 		needsAPK = false
 	}
-	if !needsAPK && !needsDaemon && !wantsADB {
+	if !needsAPK && !needsDaemon {
 		return
 	}
-	if !onlineADB && (st.NetworkType != "wifi" || st.WirelessADBPort <= 0 || a.isADBAuthNeeded(r.HardwareHash)) {
+	usb := a.hasUSBADB(r.HardwareHash)
+	if !usb && !needsDaemon && st.DaemonProto >= companion.DaemonProtoAV {
+		// Enhanced mode runs: it installs the Companion update itself, without adb. A 40 MB
+		// transfer is not repeated often when it fails (a slow relay, the phone going away).
+		if a.maintDue(r.HardwareHash+"/apk", 30*time.Minute) {
+			go a.updateCompanionViaDaemon(r, apkPath)
+		}
+		return
+	}
+	// Without Enhanced mode adb is the only way in: a USB cable, or Wireless debugging the
+	// phone's user turned on to activate it once; AndroFuse turns that off again afterwards.
+	wirelessOnce := !usb && needsDaemon && st.NetworkType == "wifi" && st.WirelessADBPort > 0 && !a.isADBAuthNeeded(r.HardwareHash)
+	if !usb && !wirelessOnce {
 		return
 	}
 	if !a.maintDue(r.HardwareHash, 45*time.Second) {
@@ -1220,6 +1282,10 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 		client, _, err := a.ensureADBAndLeases()
 		if err != nil {
 			return
+		}
+		if wirelessOnce {
+			a.allowWirelessOnce(r.HardwareHash, 2*time.Minute)
+			defer a.allowWirelessOnce(r.HardwareHash, 0)
 		}
 		cand, ok := a.discoverAndConnectADB(mctx, r.HardwareHash, true)
 		if !ok {
@@ -1236,9 +1302,32 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 	}()
 }
 
+// updateCompanionViaDaemon installs this AndroFuse's Companion APK over r's through its running
+// Enhanced mode daemon (`daemon.file` "apk"), which accepts only an update of the Companion's own
+// package and signer; the phone restarts the Companion afterwards.
+// Side effects: progress and failure show on r's card; a notification when it was handed over.
+func (a *App) updateCompanionViaDaemon(r RememberedDevice, apkPath string) {
+	name := r.displayName()
+	a.setCardWork(r.HardwareHash, cardWork{Busy: L.CompanionUpdating(name)})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	d, err := a.reachDaemon(ctx, r.HardwareHash)
+	if err == nil {
+		d.close()
+		err = a.sendDaemonFile(ctx, d, "apk", apkPath)
+	}
+	if err != nil {
+		a.setCardWork(r.HardwareHash, cardWork{Note: a.failed(L.CompanionUpdateFailed(name), err)})
+		return
+	}
+	a.setCardWork(r.HardwareHash, cardWork{})
+	a.notify(L.CompanionUpdated(name))
+}
+
 // bootstrapDaemonOverSerial pushes any updated Companion APK, starts the UID 2000 Enhanced mode
-// daemon via dex.StartDaemon, immediately refreshes Companion status/apps, and disconnects
-// temporary wireless ADB when ConnectionMode is companion_only (`INV-07`).
+// daemon via dex.StartDaemon and refreshes Companion status/apps. When serial is a Wireless
+// debugging connection it then turns Wireless debugging off on the phone and disconnects: the
+// daemon runs detached from adbd's sessions, and Enhanced mode needs no Wireless debugging (`INV-07`).
 func (a *App) bootstrapDaemonOverSerial(ctx context.Context, client *adb.Client, r RememberedDevice, serial, apkPath string, needsAPK, needsDaemon bool) bool {
 	if needsAPK && apkPath != "" {
 		a.updateCompanion(ctx, client, r.HardwareHash, serial, r.displayName(), apkPath)
@@ -1251,33 +1340,47 @@ func (a *App) bootstrapDaemonOverSerial(ctx context.Context, client *adb.Client,
 			a.setCardWork(r.HardwareHash, cardWork{Note: a.failed(L.FailCompanion(), dErr)})
 		} else {
 			a.setCardWork(r.HardwareHash, cardWork{})
-			daemonOK = true
-			if r.Companion != nil {
-				if tok, err := openSecret(r.Companion.SealedToken); err == nil {
-					if c, _, cerr := a.findCompanion(ctx, r.HardwareHash, *r.Companion, string(tok)); cerr == nil && c != nil {
-						if st, stErr := c.GetStatus(ctx); stErr == nil {
-							a.update(func() {
-								if a.peerStatus == nil {
-									a.peerStatus = make(map[string]companion.DeviceStatus)
-								}
-								a.peerStatus[r.HardwareHash] = st
-							})
-							if st.DaemonReady {
-								go a.fetchApps(r.HardwareHash, false)
-							}
-						}
-						_ = c.Close()
-					}
-				}
-			}
+			daemonOK = a.waitDaemonReady(ctx, r)
 		}
 	}
-	if !a.allowsWirelessADB() && strings.Contains(serial, ":") && (needsAPK || needsDaemon) {
+	if daemonOK && r.Companion != nil && strings.Contains(serial, ":") && !strings.HasPrefix(serial, "emulator-") {
+		// The shell's own connection goes with Wireless debugging; the reply may never come.
+		sctx, scancel := context.WithTimeout(ctx, 4*time.Second)
+		_, _ = client.Shell(sctx, serial, "settings put global adb_wifi_enabled 0")
+		scancel()
 		dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = client.Disconnect(dctx, serial)
 		dcancel()
+		a.notify(L.WirelessDebugTurnedOff(r.displayName()))
 	}
 	return daemonOK
+}
+
+// waitDaemonReady polls r's Companion for up to 10 s until the daemon just started handed it its
+// Binder, then refreshes the phone's status and apps.
+// Returns: whether Enhanced mode runs.
+func (a *App) waitDaemonReady(ctx context.Context, r RememberedDevice) bool {
+	if r.Companion == nil {
+		return true
+	}
+	for range 20 {
+		wctx, wcancel := context.WithTimeout(ctx, 4*time.Second)
+		d, err := a.reachDaemon(wctx, r.HardwareHash)
+		wcancel()
+		if err == nil {
+			d.close()
+			if d.st.DaemonReady {
+				go a.fetchApps(r.HardwareHash, false)
+				return true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return false
 }
 
 // adoptMeshCompanion checks whether the ADB device d's installed Companion already trusts one of

@@ -447,12 +447,11 @@ func (a *App) isMeshAddress(host string) bool {
 	return false
 }
 
-// connectRemembered reconnects an offline remembered phone according to Prefs.ConnectionMode:
-// when Companion is preferred (companion_only / both_companion), it launches through Companion
-// directly; when ADB is preferred (both_adb), it tries wireless ADB first and automatically falls
-// back to Companion when auto-switch is enabled.
+// connectRemembered reconnects an offline remembered phone: a phone with Enhanced mode opens
+// openAs through its Companion and daemon, without Wireless debugging (`INV-07`); a phone
+// without it reconnects over the Wireless debugging address it was added with.
 func (a *App) connectRemembered(r RememberedDevice, openAs int) {
-	if a.prefersCompanion() && r.Companion != nil {
+	if r.Companion != nil {
 		switch openAs {
 		case openAsApp:
 			a.openPicker(openAsApp, r.HardwareHash)
@@ -461,10 +460,6 @@ func (a *App) connectRemembered(r RememberedDevice, openAs int) {
 		default:
 			a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
 		}
-		return
-	}
-	if !a.allowsWirelessADB() {
-		a.setCardWork(r.HardwareHash, cardWork{Note: L.CardCantReachShare(r.displayName())})
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -483,37 +478,10 @@ func (a *App) connectRemembered(r RememberedDevice, openAs int) {
 				return
 			}
 		}
-		if r.Companion != nil {
-			tctx, tcancel := context.WithTimeout(ctx, 10*time.Second)
-			serial, cErr := a.adbOverCompanion(tctx, r.HardwareHash)
-			tcancel()
-			if cErr == nil {
-				a.setCardWork(r.HardwareHash, cardWork{})
-				a.afterConnect(serial, openAs)
-				return
-			}
-			if a.autoSwitchOn() {
-				// Wireless ADB failed or is disabled (e.g. switched to 5G); fall back seamlessly to
-				// Companion streaming (daemon DeX/desktop, independent app, or mirror).
-				a.setCardWork(r.HardwareHash, cardWork{Busy: L.CardSwitchingCompanion(r.displayName())})
-				switch openAs {
-				case openAsApp:
-					a.setCardWork(r.HardwareHash, cardWork{})
-					a.openPicker(openAsApp, r.HardwareHash)
-				case openAsDeX:
-					a.LaunchDaemonDesktop(r.HardwareHash, OpenDefault)
-				default:
-					a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
-				}
-				return
-			}
-			err = cErr
-		}
-		plain := L.CardCantReach(r.displayName())
 		if err == nil {
-			err = errors.New("no Wireless debugging address and no Companion")
+			err = errors.New("no Wireless debugging address")
 		}
-		a.setCardWork(r.HardwareHash, cardWork{Note: a.failed(plain, err)})
+		a.setCardWork(r.HardwareHash, cardWork{Note: a.failed(L.CardCantReach(r.displayName()), err)})
 	}()
 }
 
@@ -637,9 +605,14 @@ func (a *App) discoverAndConnectADB(ctx context.Context, hash string, allowPortS
 	if err != nil {
 		return adb.Device{}, false
 	}
+	wirelessOK := a.mayUseWirelessADB(hash)
 	if cand, ok := a.findLiveTransportFor(ctx, client, hash, ""); ok {
 		if cand.Transport == adb.TransportUSB || cand.Transport == adb.TransportEmulator {
 			return cand, true
+		}
+		if !wirelessOK {
+			// A phone with Enhanced mode uses its daemon, not Wireless debugging.
+			return adb.Device{}, false
 		}
 		pctx, pcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		_, sErr := client.Shell(pctx, cand.Serial, "echo")
@@ -651,6 +624,9 @@ func (a *App) discoverAndConnectADB(ctx context.Context, hash string, allowPortS
 		dctx, dcancel := context.WithTimeout(ctx, 2*time.Second)
 		_ = client.Disconnect(dctx, cand.Serial)
 		dcancel()
+	}
+	if !wirelessOK {
+		return adb.Device{}, false
 	}
 	if a.connectWirelessFor(ctx, client, hash) {
 		if cand, ok := a.findLiveTransportFor(ctx, client, hash, ""); ok {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,6 +85,8 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 
 	var fwdPort int
 	var pairRes companion.PairResponse
+	var sasCode atomic.Value
+	sasCode.Store("")
 	stopTapping := make(chan struct{})
 	go func() {
 		for {
@@ -91,17 +94,20 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 			case <-stopTapping:
 				return
 			case <-time.After(1 * time.Second):
-				tapAllow(ctx, client, serial)
+				// The phone shows three codes; the matching one approves (`INV-09`).
+				if code := sasCode.Load().(string); len(code) == 6 {
+					tapAllow(ctx, client, serial, code[:3]+" "+code[3:])
+				}
 			}
 		}
 	}()
 	defer close(stopTapping)
 
-	for deadline := time.Now().Add(45 * time.Second); ; time.Sleep(time.Second) {
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(time.Second) {
 		p, err := client.ForwardPort(ctx, serial, 0, "localabstract:"+companion.LocalSocket)
 		if err == nil {
 			fwdPort = p
-			pr, pErr := companion.RequestPairing(ctx, fmt.Sprintf("127.0.0.1:%d", fwdPort), "emulator-daemon-test", "123456")
+			pr, pErr := companion.RequestPairingSAS(ctx, fmt.Sprintf("127.0.0.1:%d", fwdPort), "emulator-daemon-test", func(code string) { sasCode.Store(code) })
 			if pErr == nil {
 				pairRes = pr
 				break
@@ -145,7 +151,7 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 	}
 
 	// Phase 2A: Interactive phone mirroring via `daemon.open` + `daemon.ctrl`.
-	vidConn, ctrlConn, err := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+	vidConn, ctrlConn, err := dialDaemonTest(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
 		MaxSize: 720,
 		BitRate: 4_000_000,
 		MaxFPS:  30,
@@ -184,7 +190,7 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 	mirrorSess.Close()
 
 	// Phase 2B: Chromeless independent app window (`544x960/200`) via `daemon.open`.
-	appVid, appCtrl, err := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+	appVid, appCtrl, err := dialDaemonTest(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
 		BitRate:               4_000_000,
 		MaxFPS:                30,
 		Codec:                 "h264",
@@ -220,6 +226,8 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 	stApp := appSess.Stats()
 	t.Logf("Daemon app window live: frames=%d size=%dx%d hw=%v", appFrames.Load(), stApp.NegotiatedWidth, stApp.NegotiatedHeight, stApp.HardwareAccelerated)
 	appSess.Close()
+
+	liveDaemonProto2(ctx, t, client, serial, lib, addr, pairRes)
 
 	// Verify clean teardown (`INV-03`): zero scrcpy processes or residual virtual displays.
 	time.Sleep(1500 * time.Millisecond)
@@ -364,7 +372,7 @@ func TestLiveFold8Daemon(t *testing.T) {
 	}
 	t.Logf("Fold 8 UID 2000 daemon live: pid=%d trusted_display=%v fd_verified=%v", st.DaemonPID, st.DaemonTrustedDisplay, st.DaemonFDVerified)
 
-	vidConn, ctrlConn, err := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+	vidConn, ctrlConn, err := dialDaemonTest(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
 		MaxSize: 720,
 		BitRate: 4_000_000,
 		MaxFPS:  30,
@@ -395,7 +403,7 @@ func TestLiveFold8Daemon(t *testing.T) {
 	mirrorSess.Close()
 
 	if st.DaemonTrustedDisplay {
-		nativeVid, nativeCtrl, nErr := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+		nativeVid, nativeCtrl, nErr := dialDaemonTest(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
 			BitRate:    8_000_000,
 			MaxFPS:     60,
 			Codec:      "h264",
@@ -426,7 +434,7 @@ func TestLiveFold8Daemon(t *testing.T) {
 		t.Logf("Fold 8 daemon Native DeX: frames=%d size=%dx%d hw=%v", nativeFrames.Load(), stN.NegotiatedWidth, stN.NegotiatedHeight, stN.HardwareAccelerated)
 		nativeSess.Close()
 
-		dexVid, dexCtrl, err := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+		dexVid, dexCtrl, err := dialDaemonTest(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
 			BitRate:     8_000_000,
 			MaxFPS:      60,
 			Codec:       "h264",
@@ -644,7 +652,7 @@ func openDaemonLiveCore(t *testing.T) *core.Lib {
 	return nil
 }
 
-func tapAllow(ctx context.Context, client *adb.Client, serial string) {
+func tapAllow(ctx context.Context, client *adb.Client, serial string, extra ...string) {
 	if _, err := client.Shell(ctx, serial, "uiautomator dump /sdcard/af-daemon-ui.xml >/dev/null 2>&1"); err != nil {
 		return
 	}
@@ -665,7 +673,7 @@ func tapAllow(ctx context.Context, client *adb.Client, serial string) {
 	re := regexp.MustCompile(`\[(\d+),(\d+)\]\[(\d+),(\d+)\]`)
 	var walk func(n node) bool
 	walk = func(n node) bool {
-		for _, w := range []string{"Allow", "允许"} {
+		for _, w := range append([]string{"Allow", "允许"}, extra...) {
 			if strings.EqualFold(strings.TrimSpace(n.Text), w) || strings.EqualFold(strings.TrimSpace(n.Desc), w) {
 				if m := re.FindStringSubmatch(n.Bounds); m != nil {
 					x1, _ := strconv.Atoi(m[1])
@@ -685,4 +693,387 @@ func tapAllow(ctx context.Context, client *adb.Client, serial string) {
 		return false
 	}
 	walk(root)
+}
+
+// dialDaemonTest opens a daemon session and returns its video and control streams.
+func dialDaemonTest(ctx context.Context, addr, token, fingerprint string, req companion.DaemonStreamRequest) (net.Conn, net.Conn, error) {
+	ds, err := companion.DialDaemonStream(ctx, addr, token, fingerprint, req)
+	return ds.Video, ds.Ctrl, err
+}
+
+// liveDaemonProto2 checks what DaemonProtoAV adds on a live phone or emulator: a mirror whose
+// first frame arrives on the connection the status came over, with sound; a scrcpy-server copy
+// deleted on the phone and restored through the Companion; Wireless debugging turned off with the
+// daemon still running; and a Companion update installed by the daemon, after which the daemon
+// attaches to the new Companion again.
+func liveDaemonProto2(ctx context.Context, t *testing.T, client *adb.Client, serial string, lib *core.Lib, addr string, pairRes companion.PairResponse) {
+	t.Helper()
+	status := func() companion.DeviceStatus {
+		c, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+		if err != nil {
+			return companion.DeviceStatus{}
+		}
+		defer c.Close()
+		st, _ := c.GetStatus(ctx)
+		return st
+	}
+	if st := status(); st.DaemonProto < companion.DaemonProtoAV {
+		t.Fatalf("daemon proto = %d, want >= %d", st.DaemonProto, companion.DaemonProtoAV)
+	}
+
+	mirror := func(label string, audio bool) (time.Duration, bool) {
+		start := time.Now()
+		c, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+		if err != nil {
+			t.Fatalf("%s: dial: %v", label, err)
+		}
+		if _, err := c.GetStatus(ctx); err != nil {
+			t.Fatalf("%s: status: %v", label, err)
+		}
+		ds, err := companion.OpenDaemonStream(ctx, c, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+			MaxSize: 720, BitRate: 4_000_000, MaxFPS: 30, Codec: "h264", Control: true, Audio: audio,
+		})
+		if err != nil {
+			t.Fatalf("%s: open: %v", label, err)
+		}
+		var frames atomic.Int64
+		first := make(chan time.Duration, 1)
+		var pcm atomic.Int64
+		sess, err := scrcpy.StartFromConns(lib, nil, nil, 0, 0, nil, ds.Video, ds.Ctrl, true, scrcpy.LaunchConfig{
+			SessionID: label, EnableControl: true, InitialWidth: 720, InitialHeight: 1280,
+			OnFrame: func(core.NV12Frame) {
+				if frames.Add(1) == 1 {
+					first <- time.Since(start)
+				}
+			},
+			OnAudioPCM: func(b []byte) { pcm.Add(int64(len(b))) },
+		})
+		if err != nil {
+			t.Fatalf("%s: start: %v", label, err)
+		}
+		defer sess.Close()
+		sess.AttachAudio(ds.Audio)
+		var ttff time.Duration
+		select {
+		case ttff = <-first:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: no frame", label)
+		}
+		// Sound needs something playing; a key click or the launcher may not produce any, so
+		// only the audio stream's presence is required, and PCM bytes are reported.
+		_ = sess.InjectKeycode(scrcpy.KeyActionDown, scrcpy.KeycodeHome, 0, 0)
+		_ = sess.InjectKeycode(scrcpy.KeyActionUp, scrcpy.KeycodeHome, 0, 0)
+		time.Sleep(3 * time.Second)
+		t.Logf("%s: first frame %v, %d frames, audio stream=%v, %d PCM bytes", label, ttff, frames.Load(), ds.Audio != nil, pcm.Load())
+		return ttff, ds.Audio != nil
+	}
+	if _, hasAudio := mirror("proto2-mirror-audio", true); !hasAudio {
+		t.Fatal("daemon session carried no audio stream")
+	}
+
+	// The camera through the daemon; reported, not required (an emulator may have no camera).
+	if cam, err := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+		BitRate: 4_000_000, Codec: "h264", VideoSource: "camera", CameraFacing: "back", CameraSize: "1280x720", CameraFPS: 30,
+	}); err != nil {
+		t.Logf("camera via daemon: %v", err)
+	} else {
+		var camFrames atomic.Int64
+		camSess, err := scrcpy.StartFromConns(lib, nil, nil, 0, 0, nil, cam.Video, nil, true, scrcpy.LaunchConfig{
+			SessionID: "proto2-camera", VideoSource: "camera", InitialWidth: 1280, InitialHeight: 720,
+			OnFrame: func(core.NV12Frame) { camFrames.Add(1) },
+		})
+		if err != nil {
+			t.Logf("camera via daemon: %v", err)
+		} else {
+			for deadline := time.Now().Add(10 * time.Second); camFrames.Load() < 3 && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			}
+			st := camSess.Stats()
+			t.Logf("camera via daemon: %d frames at %dx%d hw=%v", camFrames.Load(), st.NegotiatedWidth, st.NegotiatedHeight, st.HardwareAccelerated)
+			camSess.Close()
+		}
+	}
+
+	// A deleted scrcpy-server copy fails the next session and is restored through the Companion.
+	if _, err := client.Shell(ctx, serial, "rm -f "+scrcpy.RemoteServerPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := companion.DialDaemonStream(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{Codec: "h264"}); err == nil {
+		t.Fatal("expected a session without scrcpy-server to fail")
+	} else {
+		t.Logf("session without scrcpy-server failed as expected: %v", err)
+	}
+	srv, err := scrcpy.FindCachedServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.SendDaemonFile(ctx, "scrcpy", raw); err != nil {
+		t.Fatalf("restore scrcpy-server: %v", err)
+	}
+	_ = fc.Close()
+	// A copy other than the pinned one is refused.
+	fc, err = companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.SendDaemonFile(ctx, "scrcpy", []byte("fake-scrcpy-server-fixture")); err == nil {
+		t.Fatal("daemon accepted a scrcpy-server that is not the pinned release")
+	}
+	_ = fc.Close()
+	mirror("proto2-after-restore", false)
+
+	// Wireless debugging off: the setting reads 0 and the daemon keeps running.
+	oc, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := oc.WirelessDebugOff(ctx)
+	_ = oc.Close()
+	if err != nil || !off {
+		t.Fatalf("WirelessDebugOff = %v, %v", off, err)
+	}
+	if v, _ := client.Shell(ctx, serial, "settings get global adb_wifi_enabled"); strings.TrimSpace(v) != "0" {
+		t.Fatalf("adb_wifi_enabled = %q after WirelessDebugOff", v)
+	}
+	if st := status(); !st.DaemonReady {
+		t.Fatal("daemon stopped after Wireless debugging went off")
+	}
+
+	// A Companion update installed by the daemon (no adb install).
+	apk, err := filepath.Abs(filepath.Join("..", "..", "build", fmt.Sprintf("AndroFuse-%s-android-arm64.apk", version.Version)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apkRaw, err := os.ReadFile(apk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := client.Shell(ctx, serial, "dumpsys package com.yuanzhe.androfuse | grep lastUpdateTime")
+	uc, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upStart := time.Now()
+	if err := uc.SendDaemonFile(ctx, "apk", apkRaw); err != nil {
+		t.Fatalf("daemon Companion update: %v", err)
+	}
+	_ = uc.Close()
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(time.Second) {
+		after, _ := client.Shell(ctx, serial, "dumpsys package com.yuanzhe.androfuse | grep lastUpdateTime")
+		if st := status(); after != before && st.DaemonReady {
+			t.Logf("Companion updated by the daemon and Enhanced mode back in %v (%s)", time.Since(upStart).Round(time.Second), strings.TrimSpace(after))
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Companion update did not finish with the daemon attached again (before %q after %q)", before, after)
+		}
+	}
+	mirror("proto2-after-update", true)
+}
+
+// TestLiveFold8EnhancedOverMesh checks daemon feature level 2 on a real phone reached over adb
+// (Wireless debugging or USB) for setup and over the EasyTier mesh for everything after it:
+// install the release-signed Companion over the old one (pairings kept), pair this test once,
+// start the new daemon, then over the mesh address only: a mirror with sound, Native DeX kept
+// through a dropped stream and resumed, an app window, and finally Wireless debugging off with
+// Enhanced mode still answering. Run with ANDROFUSE_LIVE_DEVICE=1 and
+// ANDROFUSE_LIVE_MESH_HOST=<the phone's mesh or LAN address>; the phone must be unlocked (the
+// test taps the pairing code) and loses Wireless debugging at the end, as the feature intends.
+func TestLiveFold8EnhancedOverMesh(t *testing.T) {
+	host := os.Getenv("ANDROFUSE_LIVE_MESH_HOST")
+	if os.Getenv("ANDROFUSE_LIVE_DEVICE") != "1" || host == "" {
+		t.Skip("set ANDROFUSE_LIVE_DEVICE=1 and ANDROFUSE_LIVE_MESH_HOST to run")
+	}
+	client, err := adb.FindClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	devs, err := client.Devices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serial string
+	for _, d := range devs {
+		if !strings.HasPrefix(d.Serial, "emulator-") && d.State == "device" {
+			serial = d.Serial
+		}
+	}
+	if serial == "" {
+		t.Skip("no physical phone online over adb")
+	}
+	const pkg = "com.yuanzhe.androfuse"
+	apk, _ := filepath.Abs(filepath.Join("..", "..", "build", fmt.Sprintf("AndroFuse-%s-android-arm64.apk", version.Version)))
+	if out, err := client.Run(ctx, "-s", serial, "install", "-r", apk); err != nil || !strings.Contains(out, "Success") {
+		t.Fatalf("install -r (needs the release-signed APK): %v %s", err, out)
+	}
+	lib := openDaemonLiveCore(t)
+	defer lib.Stop()
+	if _, err := lib.Start(core.Config{Version: version.Version, StateDir: t.TempDir(), Profile: "live-fold8-mesh"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Shell(ctx, serial, "input keyevent KEYCODE_WAKEUP; am start -a android.intent.action.VIEW -d androfuse://pair "+pkg); err != nil {
+		t.Fatal(err)
+	}
+	var sasCode atomic.Value
+	sasCode.Store("")
+	stopTapping := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stopTapping:
+				return
+			case <-time.After(time.Second):
+				if code := sasCode.Load().(string); len(code) == 6 {
+					tapAllow(ctx, client, serial, code[:3]+" "+code[3:])
+				}
+			}
+		}
+	}()
+	var pairRes companion.PairResponse
+	// ANDROFUSE_LIVE_CRED names a file with an existing pairing (token, fingerprint, port lines),
+	// for a locked phone whose pairing code nobody can tap.
+	if credPath := os.Getenv("ANDROFUSE_LIVE_CRED"); credPath != "" {
+		raw, err := os.ReadFile(credPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Fields(string(raw))
+		if len(lines) != 3 {
+			t.Fatal("credential file needs token, fingerprint and port")
+		}
+		pairRes.Token, pairRes.CertFingerprint = lines[0], lines[1]
+		pairRes.Port, _ = strconv.Atoi(lines[2])
+	}
+	for deadline := time.Now().Add(90 * time.Second); pairRes.Token == ""; time.Sleep(2 * time.Second) {
+		p, err := client.ForwardPort(ctx, serial, 0, "localabstract:"+companion.LocalSocket)
+		if err == nil {
+			pr, pErr := companion.RequestPairingSAS(ctx, fmt.Sprintf("127.0.0.1:%d", p), "AndroFuse live test", func(code string) { sasCode.Store(code) })
+			_ = client.RemoveForward(ctx, serial, p)
+			if pErr == nil {
+				pairRes = pr
+				break
+			}
+			t.Logf("pairing retrying: %v", pErr)
+		}
+		if time.Now().After(deadline) {
+			close(stopTapping)
+			t.Fatal("timed out pairing")
+		}
+	}
+	close(stopTapping)
+	if err := StartDaemon(ctx, client, serial, pkg); err != nil {
+		t.Fatalf("StartDaemon: %v", err)
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(pairRes.Port))
+	status := func() (companion.DeviceStatus, error) {
+		c, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+		if err != nil {
+			return companion.DeviceStatus{}, err
+		}
+		defer c.Close()
+		return c.GetStatus(ctx)
+	}
+	var st companion.DeviceStatus
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Second) {
+		st, err = status()
+		if err == nil && st.DaemonReady && st.DaemonProto >= companion.DaemonProtoAV {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon over the mesh at %s: %+v %v", addr, st, err)
+		}
+	}
+	t.Logf("over the mesh: daemon pid=%d proto=%d trusted_display=%v app %s", st.DaemonPID, st.DaemonProto, st.DaemonTrustedDisplay, st.AppVersion)
+
+	run := func(label string, req companion.DaemonStreamRequest, cfg scrcpy.LaunchConfig, hold time.Duration) companion.DaemonStreams {
+		start := time.Now()
+		c, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+		if err != nil {
+			t.Fatalf("%s: dial: %v", label, err)
+		}
+		if _, err := c.GetStatus(ctx); err != nil {
+			t.Fatalf("%s: status: %v", label, err)
+		}
+		ds, err := companion.OpenDaemonStream(ctx, c, addr, pairRes.Token, pairRes.CertFingerprint, req)
+		if err != nil {
+			t.Fatalf("%s: open: %v", label, err)
+		}
+		var frames, pcm atomic.Int64
+		first := make(chan time.Duration, 1)
+		cfg.SessionID = label
+		cfg.OnFrame = func(core.NV12Frame) {
+			if frames.Add(1) == 1 {
+				first <- time.Since(start)
+			}
+		}
+		cfg.OnAudioPCM = func(b []byte) { pcm.Add(int64(len(b))) }
+		sess, err := scrcpy.StartFromConns(lib, nil, nil, 0, 0, nil, ds.Video, ds.Ctrl, true, cfg)
+		if err != nil {
+			t.Fatalf("%s: start: %v", label, err)
+		}
+		sess.AttachAudio(ds.Audio)
+		var ttff time.Duration
+		select {
+		case ttff = <-first:
+		case <-time.After(25 * time.Second):
+			sess.Close()
+			t.Fatalf("%s: no frame", label)
+		}
+		time.Sleep(hold)
+		s := sess.Stats()
+		t.Logf("%s: first frame %v, %d frames, %.1f fps measured, %dx%d hw=%v decode %dus, display %d resumed=%v, audio=%v %d PCM bytes",
+			label, ttff.Round(time.Millisecond), frames.Load(), float64(frames.Load())/(hold.Seconds()+0.001), s.NegotiatedWidth, s.NegotiatedHeight,
+			s.HardwareAccelerated, s.AvgDecodeUs, ds.DisplayID, ds.DexResumed, ds.Audio != nil, pcm.Load())
+		sess.Close()
+		return ds
+	}
+	run("mesh-mirror", companion.DaemonStreamRequest{MaxSize: 1280, BitRate: 6_000_000, MaxFPS: 60, Codec: "h264", Control: true, Audio: true},
+		scrcpy.LaunchConfig{EnableControl: true, InitialWidth: 720, InitialHeight: 1280}, 5*time.Second)
+	dexCfg := scrcpy.LaunchConfig{EnableControl: true, InitialWidth: 1920, InitialHeight: 1080}
+	dexReq := companion.DaemonStreamRequest{BitRate: 8_000_000, MaxFPS: 60, Codec: "h264", NewDisplay: "dex:1920x1080/160", Control: true, Audio: true}
+	first := run("mesh-dex", dexReq, dexCfg, 4*time.Second)
+	// The stream ended without daemon.dex.drop: the next DeX session resumes the same desktop.
+	time.Sleep(2 * time.Second)
+	again := run("mesh-dex-resume", dexReq, dexCfg, 3*time.Second)
+	if !again.DexResumed || again.DisplayID != first.DisplayID {
+		t.Fatalf("DeX not resumed: first display %d, again %d resumed=%v", first.DisplayID, again.DisplayID, again.DexResumed)
+	}
+	dc, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dc.DropDaemonDeX(ctx, again.DexToken); err != nil {
+		t.Fatal(err)
+	}
+	_ = dc.Close()
+	run("mesh-app", companion.DaemonStreamRequest{BitRate: 6_000_000, MaxFPS: 60, Codec: "h264", NewDisplay: "640x1120/220", HideSystemDecorations: true, FlexDisplay: true, StartApp: "+com.android.settings", Control: true, Audio: true},
+		scrcpy.LaunchConfig{NewDisplay: "640x1120/220", FlexDisplay: true, HideSystemDecorations: true, StartAppPackage: "+com.android.settings", EnableControl: true, InitialWidth: 640, InitialHeight: 1120}, 3*time.Second)
+
+	// Last: Wireless debugging off (this test's adb connection goes with it), Enhanced mode stays.
+	oc, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, err := oc.WirelessDebugOff(ctx)
+	_ = oc.Close()
+	if err != nil || !off {
+		t.Fatalf("WirelessDebugOff = %v, %v", off, err)
+	}
+	time.Sleep(5 * time.Second)
+	st, err = status()
+	if err != nil || !st.DaemonReady || st.WirelessDebugOn {
+		t.Fatalf("after Wireless debugging off: %+v %v", st, err)
+	}
+	t.Logf("Wireless debugging off; daemon pid=%d still attached", st.DaemonPID)
+	run("mesh-mirror-after-off", companion.DaemonStreamRequest{MaxSize: 1280, BitRate: 6_000_000, MaxFPS: 60, Codec: "h264", Control: true, Audio: true},
+		scrcpy.LaunchConfig{EnableControl: true, InitialWidth: 720, InitialHeight: 1280}, 3*time.Second)
 }

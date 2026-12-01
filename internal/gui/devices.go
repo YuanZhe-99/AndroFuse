@@ -419,13 +419,11 @@ func (a *App) noteMeshHost(hash, host string) {
 // endpoint (`INV-07`: TLS only).
 // Returns: true when one of them connected, so the caller scans again.
 func (a *App) reconnectRemembered(ctx context.Context, client *adb.Client, online map[string]bool, svcs []adb.MDNSService) bool {
-	if !a.allowsWirelessADB() {
-		return false
-	}
 	a.mu.Lock()
 	var want []RememberedDevice
 	for _, r := range a.remembered {
-		if r.AutoReconnect && !online[r.HardwareHash] {
+		// A phone with Enhanced mode reconnects through its Companion, not Wireless debugging.
+		if r.AutoReconnect && !online[r.HardwareHash] && r.Companion == nil {
 			want = append(want, r)
 		}
 	}

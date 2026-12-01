@@ -74,6 +74,23 @@ final class Daemon {
     private static final int TX_OPEN_SESSION = IBinder.FIRST_CALL_TRANSACTION + 4;
     private static final int TX_CLOSE_SESSION = IBinder.FIRST_CALL_TRANSACTION + 5;
     private static final int TX_LIST_APPS = IBinder.FIRST_CALL_TRANSACTION + 6;
+    private static final int TX_WIFI_DEBUG_OFF = IBinder.FIRST_CALL_TRANSACTION + 7;
+    private static final int TX_RESTORE_FILE = IBinder.FIRST_CALL_TRANSACTION + 8;
+    private static final int TX_INSTALL_APK = IBinder.FIRST_CALL_TRANSACTION + 9;
+    private static final int TX_DROP_DEX = IBinder.FIRST_CALL_TRANSACTION + 10;
+
+    /**
+     * PROTO is the daemon's feature level reported in TX_PING: 2 adds session audio, camera
+     * sources, the open-session reply, DeX grace/resume/attach, Wireless debugging off, copy
+     * restore and Companion updates.
+     */
+    private static final int PROTO = 2;
+    /** SCRCPY_SHA256 pins the official scrcpy-server v5.0.1 release (tools/fetchdeps). */
+    private static final String SCRCPY_SHA256 = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536";
+    private static final String UPDATE_APK_PATH = "/data/local/tmp/androfuse-companion-update.apk";
+    private static final long DEX_GRACE_MS = 30_000L;
+    private static final long MAX_RESTORE_BYTES = 8L << 20;
+    private static final long MAX_APK_BYTES = 256L << 20;
 
     private static String verifyAndHashJar(String path) throws Exception {
         StructStat st = Os.stat(path);
@@ -148,7 +165,7 @@ final class Daemon {
         String scrcpySha = new File(SCRCPY_SERVER_PATH).isFile() ? verifyAndHashJar(SCRCPY_SERVER_PATH) : "";
 
         CountDownLatch stopLatch = new CountDownLatch(1);
-        DaemonBinder binder = new DaemonBinder(sysCtx, authority, expectedUid, hasTrustedDisplay, helperSha, scrcpySha, stopLatch);
+        DaemonBinder binder = new DaemonBinder(sysCtx, pkg, authority, expectedUid, hasTrustedDisplay, helperSha, scrcpySha, stopLatch);
 
         try {
             pushBinderWithRetry(authority, binder, 15_000L);
@@ -274,14 +291,51 @@ final class Daemon {
         throw new NoSuchMethodException("No compatible IContentProvider.call overload on " + cls.getName());
     }
 
+    /** SessionOpts carries one TX_OPEN_SESSION request after validation of its raw parcel fields. */
+    private static final class SessionOpts {
+        int maxSize;
+        int bitRate;
+        int maxFps;
+        String codec = "";
+        String newDisplay = "";
+        boolean hideDecorations;
+        boolean flexDisplay;
+        int displayId;
+        String startApp = "";
+        ParcelFileDescriptor audioPfd;
+        String videoSource = "";
+        String cameraFacing = "";
+        String cameraSize = "";
+        int cameraFps;
+        String audioSource = "";
+    }
+
+    /** ParkedDeX keeps a Native DeX loopback alive for DEX_GRACE_MS after its stream ended. */
+    private static final class ParkedDeX {
+        final java.lang.Process proc;
+        final int displayId;
+        final String token;
+
+        ParkedDeX(java.lang.Process proc, int displayId, String token) {
+            this.proc = proc;
+            this.displayId = displayId;
+            this.token = token;
+        }
+    }
+
     private static final class ActiveSession {
         final String id;
         final java.lang.Process proc;
-        final java.lang.Process dexProc;
         final ParcelFileDescriptor videoPfd;
         final ParcelFileDescriptor ctrlPfd;
+        final ParcelFileDescriptor audioPfd;
         final LocalSocket videoSock;
         final LocalSocket ctrlSock;
+        final LocalSocket audioSock;
+        final int dexDisplayId;
+        final String dexToken;
+        /** dexProc is the `serve` (or `attach`) helper; closeSession parks it instead of stopping it. */
+        volatile java.lang.Process dexProc;
         volatile AppGuard appGuard;
         volatile boolean closed;
 
@@ -289,18 +343,26 @@ final class Daemon {
             String id,
             java.lang.Process proc,
             java.lang.Process dexProc,
+            int dexDisplayId,
+            String dexToken,
             ParcelFileDescriptor videoPfd,
             ParcelFileDescriptor ctrlPfd,
+            ParcelFileDescriptor audioPfd,
             LocalSocket videoSock,
-            LocalSocket ctrlSock
+            LocalSocket ctrlSock,
+            LocalSocket audioSock
         ) {
             this.id = id;
             this.proc = proc;
             this.dexProc = dexProc;
+            this.dexDisplayId = dexDisplayId;
+            this.dexToken = dexToken;
             this.videoPfd = videoPfd;
             this.ctrlPfd = ctrlPfd;
+            this.audioPfd = audioPfd;
             this.videoSock = videoSock;
             this.ctrlSock = ctrlSock;
+            this.audioSock = audioSock;
         }
 
         void close() {
@@ -315,8 +377,10 @@ final class Daemon {
             }
             try { if (videoSock != null) videoSock.close(); } catch (Throwable ignored) {}
             try { if (ctrlSock != null) ctrlSock.close(); } catch (Throwable ignored) {}
+            try { if (audioSock != null) audioSock.close(); } catch (Throwable ignored) {}
             try { if (videoPfd != null) videoPfd.close(); } catch (Throwable ignored) {}
             try { if (ctrlPfd != null) ctrlPfd.close(); } catch (Throwable ignored) {}
+            try { if (audioPfd != null) audioPfd.close(); } catch (Throwable ignored) {}
             try {
                 if (proc != null && proc.isAlive()) {
                     proc.destroy();
@@ -327,27 +391,36 @@ final class Daemon {
             } catch (Throwable ignored) {
                 try { if (proc != null) proc.destroyForcibly(); } catch (Throwable ignored2) {}
             }
-            if (dexProc != null) {
+            java.lang.Process dp = dexProc;
+            dexProc = null;
+            stopDexProc(dp);
+        }
+    }
+
+    /** stopDexProc asks a `serve`/`attach` helper to tear its DeX display down, killing it if it hangs. */
+    private static void stopDexProc(java.lang.Process dexProc) {
+        if (dexProc == null) {
+            return;
+        }
+        try {
+            if (dexProc.isAlive()) {
                 try {
-                    if (dexProc.isAlive()) {
-                        try {
-                            OutputStream os = dexProc.getOutputStream();
-                            os.write("STOP\n".getBytes(StandardCharsets.UTF_8));
-                            os.flush();
-                        } catch (Throwable ignored) {}
-                        if (!dexProc.waitFor(1500L, TimeUnit.MILLISECONDS)) {
-                            dexProc.destroyForcibly();
-                        }
-                    }
-                } catch (Throwable ignored) {
-                    try { dexProc.destroyForcibly(); } catch (Throwable ignored2) {}
+                    OutputStream os = dexProc.getOutputStream();
+                    os.write("STOP\n".getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                } catch (Throwable ignored) {}
+                if (!dexProc.waitFor(1500L, TimeUnit.MILLISECONDS)) {
+                    dexProc.destroyForcibly();
                 }
             }
+        } catch (Throwable ignored) {
+            try { dexProc.destroyForcibly(); } catch (Throwable ignored2) {}
         }
     }
 
     private static final class DaemonBinder extends Binder {
         private final Context sysCtx;
+        private final String pkg;
         private final String authority;
         private final int expectedUid;
         private final boolean hasTrustedDisplay;
@@ -358,12 +431,17 @@ final class Daemon {
         private final Object clientLock = new Object();
         private final Object sessionLock = new Object();
         private final Map<String, ActiveSession> sessions = new HashMap<>();
+        /** parked is the one Native DeX loopback waiting DEX_GRACE_MS to be resumed (guarded by sessionLock). */
+        private ParkedDeX parked;
+        private final Object installLock = new Object();
+        private boolean installing;
         private IBinder clientToken;
         private IBinder.DeathRecipient clientDeath;
         private boolean reattaching;
 
-        DaemonBinder(Context sysCtx, String authority, int expectedUid, boolean hasTrustedDisplay, String helperSha256, String scrcpySha256, CountDownLatch stopLatch) {
+        DaemonBinder(Context sysCtx, String pkg, String authority, int expectedUid, boolean hasTrustedDisplay, String helperSha256, String scrcpySha256, CountDownLatch stopLatch) {
             this.sysCtx = sysCtx;
+            this.pkg = pkg;
             this.authority = authority;
             this.expectedUid = expectedUid;
             this.hasTrustedDisplay = hasTrustedDisplay;
@@ -381,16 +459,20 @@ final class Daemon {
 
         private String statusJson() {
             int active;
+            boolean hasParked;
             synchronized (sessionLock) {
                 active = sessions.size();
+                hasParked = parked != null;
             }
             return "{"
                 + "\"ok\":true,"
                 + "\"pid\":" + Process.myPid() + ","
                 + "\"uid\":" + Os.getuid() + ","
                 + "\"sdk\":" + Build.VERSION.SDK_INT + ","
+                + "\"proto\":" + PROTO + ","
                 + "\"has_trusted_display\":" + hasTrustedDisplay + ","
-                + "\"active_sessions\":" + active
+                + "\"active_sessions\":" + active + ","
+                + "\"parked_dex\":" + hasParked
                 + "}";
         }
 
@@ -444,17 +526,29 @@ final class Daemon {
                     ParcelFileDescriptor videoPfd = ParcelFileDescriptor.CREATOR.createFromParcel(data);
                     boolean hasCtrl = data.readInt() != 0;
                     ParcelFileDescriptor ctrlPfd = hasCtrl ? ParcelFileDescriptor.CREATOR.createFromParcel(data) : null;
-                    int maxSize = data.readInt();
-                    int bitRate = data.readInt();
-                    int maxFps = data.readInt();
-                    String codec = data.readString();
-                    String newDisplay = data.readString();
-                    boolean hideDecorations = data.readInt() != 0;
-                    boolean flexDisplay = data.readInt() != 0;
-                    int displayId = data.readInt();
-                    String startApp = data.dataAvail() > 0 ? data.readString() : "";
-                    openSession(sessionId, videoPfd, ctrlPfd, maxSize, bitRate, maxFps, codec, newDisplay, hideDecorations, flexDisplay, displayId, startApp);
+                    SessionOpts o = new SessionOpts();
+                    o.maxSize = data.readInt();
+                    o.bitRate = data.readInt();
+                    o.maxFps = data.readInt();
+                    o.codec = data.readString();
+                    o.newDisplay = data.readString();
+                    o.hideDecorations = data.readInt() != 0;
+                    o.flexDisplay = data.readInt() != 0;
+                    o.displayId = data.readInt();
+                    o.startApp = data.dataAvail() > 0 ? data.readString() : "";
+                    // PROTO 2 fields follow; a PROTO 1 Companion stops after startApp.
+                    if (data.dataAvail() > 0) {
+                        boolean hasAudio = data.readInt() != 0;
+                        o.audioPfd = hasAudio ? ParcelFileDescriptor.CREATOR.createFromParcel(data) : null;
+                        o.videoSource = data.readString();
+                        o.cameraFacing = data.readString();
+                        o.cameraSize = data.readString();
+                        o.cameraFps = data.readInt();
+                        o.audioSource = data.readString();
+                    }
+                    String res = openSession(sessionId, videoPfd, ctrlPfd, o);
                     reply.writeNoException();
+                    reply.writeString(res);
                     return true;
                 }
                 case TX_CLOSE_SESSION: {
@@ -463,6 +557,40 @@ final class Daemon {
                     String sessionId = data.readString();
                     closeSession(sessionId);
                     reply.writeNoException();
+                    return true;
+                }
+                case TX_DROP_DEX: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    dropParked(data.readString());
+                    reply.writeNoException();
+                    return true;
+                }
+                case TX_WIFI_DEBUG_OFF: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    boolean off = wirelessDebuggingOff();
+                    reply.writeNoException();
+                    reply.writeInt(off ? 1 : 0);
+                    return true;
+                }
+                case TX_RESTORE_FILE: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    String kind = data.readString();
+                    ParcelFileDescriptor in = ParcelFileDescriptor.CREATOR.createFromParcel(data);
+                    String res = restoreCopy(kind, in);
+                    reply.writeNoException();
+                    reply.writeString(res);
+                    return true;
+                }
+                case TX_INSTALL_APK: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    ParcelFileDescriptor in = ParcelFileDescriptor.CREATOR.createFromParcel(data);
+                    String res = receiveCompanionUpdate(in);
+                    reply.writeNoException();
+                    reply.writeString(res);
                     return true;
                 }
                 case TX_STOP: {
@@ -497,96 +625,119 @@ final class Daemon {
             }
         }
 
-        private void openSession(
-            String sessionId,
-            ParcelFileDescriptor videoPfd,
-            ParcelFileDescriptor ctrlPfd,
-            int maxSize,
-            int bitRate,
-            int maxFps,
-            String codec,
-            String newDisplay,
-            boolean hideDecorations,
-            boolean flexDisplay,
-            int displayId,
-            String startApp
-        ) {
+        /**
+         * Starts one scrcpy-server session for the Companion and pumps its sockets onto the FDs it passed.
+         *
+         * <p>Inputs: o.newDisplay may be "dex[:WxH/DPI]" (Native DeX loopback), "attach:TOKEN:PORT" (take
+         * over a `serve` an adb session started, for USB→Enhanced mode handoff) or a virtual display spec.
+         * Returns: a JSON object with the stream's display id, whether a parked DeX was resumed, and the
+         * DeX token TX_DROP_DEX ends it with.
+         * Notes: the only DeX loopback a phone can run is parked for DEX_GRACE_MS when its stream ends and
+         * any later DeX request resumes it, so a network switch keeps the user's desktop.
+         */
+        private String openSession(String sessionId, ParcelFileDescriptor videoPfd, ParcelFileDescriptor ctrlPfd, SessionOpts o) {
+            ParcelFileDescriptor audioPfd = o.audioPfd;
             if (sessionId == null || !sessionId.matches("[A-Za-z0-9_-]{4,32}")) {
-                closeQuiet(videoPfd);
-                closeQuiet(ctrlPfd);
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 throw new IllegalArgumentException("invalid sessionId");
             }
             if (videoPfd == null) {
-                closeQuiet(ctrlPfd);
+                closeQuiet(ctrlPfd, audioPfd);
                 throw new IllegalArgumentException("missing video ParcelFileDescriptor");
             }
-            String safeCodec = "h265".equalsIgnoreCase(codec) ? "h265" : "h264";
-            String safeNewDisplay = newDisplay == null ? "" : newDisplay.trim();
-            String safeStartApp = startApp == null ? "" : startApp.trim();
+            String safeCodec = "h265".equalsIgnoreCase(o.codec) ? "h265" : "h264";
+            String safeNewDisplay = o.newDisplay == null ? "" : o.newDisplay.trim();
+            String safeStartApp = o.startApp == null ? "" : o.startApp.trim();
             if (!safeStartApp.isEmpty() && !safeStartApp.matches("\\+?[A-Za-z0-9_.-]{2,128}")) {
-                closeQuiet(videoPfd);
-                closeQuiet(ctrlPfd);
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 throw new IllegalArgumentException("invalid start_app spec");
             }
-            boolean isNativeDeX = safeNewDisplay.startsWith("dex");
+            boolean isAttach = safeNewDisplay.startsWith("attach:");
+            boolean isNativeDeX = safeNewDisplay.startsWith("dex") || isAttach;
             if (!safeNewDisplay.isEmpty()
                 && !safeNewDisplay.matches("[0-9x/]{3,24}")
-                && !safeNewDisplay.matches("dex(:[0-9]{3,4}x[0-9]{3,4}/[0-9]{2,3})?")) {
-                closeQuiet(videoPfd);
-                closeQuiet(ctrlPfd);
+                && !safeNewDisplay.matches("dex(:[0-9]{3,4}x[0-9]{3,4}/[0-9]{2,3})?")
+                && !safeNewDisplay.matches("attach:[A-Za-z0-9_-]{4,48}:[0-9]{1,5}")) {
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 throw new IllegalArgumentException("invalid new_display spec");
             }
-            int safeBitRate = bitRate > 0 ? Math.min(bitRate, 64_000_000) : 8_000_000;
-            String expectedScrcpy;
-            synchronized (sessionLock) {
-                expectedScrcpy = scrcpySha256;
+            boolean isCamera = "camera".equals(o.videoSource);
+            if (o.videoSource != null && !o.videoSource.isEmpty() && !isCamera && !"display".equals(o.videoSource)) {
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
+                throw new IllegalArgumentException("invalid video_source");
             }
+            String facing = o.cameraFacing == null ? "" : o.cameraFacing.trim();
+            String camSize = o.cameraSize == null ? "" : o.cameraSize.trim();
+            String audioSource = o.audioSource == null ? "" : o.audioSource.trim();
+            if ((!facing.isEmpty() && !facing.matches("front|back|external"))
+                || (!camSize.isEmpty() && !camSize.matches("[0-9]{2,4}x[0-9]{2,4}"))
+                || (!audioSource.isEmpty() && !audioSource.matches("output|playback|mic"))
+                || (isCamera && isNativeDeX)) {
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
+                throw new IllegalArgumentException("invalid camera or audio spec");
+            }
+            int safeBitRate = o.bitRate > 0 ? Math.min(o.bitRate, 64_000_000) : 8_000_000;
             try {
-                String actualScrcpy = verifyPinnedJar(SCRCPY_SERVER_PATH, expectedScrcpy);
-                if (expectedScrcpy == null || expectedScrcpy.isEmpty()) {
-                    synchronized (sessionLock) {
-                        if (scrcpySha256 == null || scrcpySha256.isEmpty()) {
-                            scrcpySha256 = actualScrcpy;
-                        }
-                    }
-                }
+                ensureScrcpyPinned();
             } catch (Throwable t) {
-                closeQuiet(videoPfd);
-                closeQuiet(ctrlPfd);
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 throw new SecurityException("scrcpy-server verification failed: " + t.getMessage(), t);
             }
             boolean wantCtrl = ctrlPfd != null;
+            boolean wantAudio = audioPfd != null;
             int scid = rng.nextInt(0x7fffffff);
             String scidHex = String.format("%08x", scid);
 
             java.lang.Process dexProc = null;
-            int targetDisplayId = displayId;
+            String dexToken = "";
+            boolean resumed = false;
+            int targetDisplayId = o.displayId;
             String scrcpyNewDisplay = safeNewDisplay;
             if (isNativeDeX) {
-                int dexW = 1920;
-                int dexH = 1080;
-                int dexDpi = 160;
-                if (safeNewDisplay.startsWith("dex:")) {
-                    String spec = safeNewDisplay.substring(4);
-                    int slash = spec.indexOf('/');
-                    int xIdx = spec.indexOf('x');
-                    if (xIdx > 0 && slash > xIdx) {
-                        dexW = Integer.parseInt(spec.substring(0, xIdx));
-                        dexH = Integer.parseInt(spec.substring(xIdx + 1, slash));
-                        dexDpi = Integer.parseInt(spec.substring(slash + 1));
+                ParkedDeX p = takeParked();
+                if (p != null && !isAttach) {
+                    dexProc = p.proc;
+                    targetDisplayId = p.displayId;
+                    dexToken = p.token;
+                    resumed = true;
+                    // A phone that went to sleep meanwhile stops drawing DeX too; `serve` woke it
+                    // when it started, a resumed desktop has to do the same.
+                    try {
+                        runQuiet("/system/bin/input", "keyevent", "KEYCODE_WAKEUP");
+                    } catch (Throwable ignored) {}
+                } else {
+                    if (p != null) {
+                        stopDexProc(p.proc);
+                    }
+                    try {
+                        DexServeHandle dh;
+                        if (isAttach) {
+                            String[] parts = safeNewDisplay.split(":");
+                            dexToken = parts[1];
+                            dh = attachDeXLoopback(dexToken, Integer.parseInt(parts[2]), helperSha256);
+                        } else {
+                            int dexW = 1920;
+                            int dexH = 1080;
+                            int dexDpi = 160;
+                            if (safeNewDisplay.startsWith("dex:")) {
+                                String spec = safeNewDisplay.substring(4);
+                                int slash = spec.indexOf('/');
+                                int xIdx = spec.indexOf('x');
+                                dexW = Integer.parseInt(spec.substring(0, xIdx));
+                                dexH = Integer.parseInt(spec.substring(xIdx + 1, slash));
+                                dexDpi = Integer.parseInt(spec.substring(slash + 1));
+                            }
+                            dexToken = String.format("%016x", rng.nextLong());
+                            dh = startDeXLoopback(dexToken, dexW, dexH, dexDpi, helperSha256);
+                        }
+                        dexProc = dh.proc;
+                        targetDisplayId = dh.displayId;
+                    } catch (Throwable t) {
+                        closeQuiet(videoPfd, ctrlPfd, audioPfd);
+                        throw new IllegalStateException("dexhelper serve failed: " + t.getMessage(), t);
                     }
                 }
-                String dexToken = String.format("%08x", rng.nextInt(0x7fffffff));
-                try {
-                    DexServeHandle dh = startDeXLoopback(dexToken, dexW, dexH, dexDpi, helperSha256);
-                    dexProc = dh.proc;
-                    targetDisplayId = dh.displayId;
-                    scrcpyNewDisplay = "";
-                } catch (Throwable t) {
-                    closeQuiet(videoPfd);
-                    closeQuiet(ctrlPfd);
-                    throw new IllegalStateException("dexhelper serve failed: " + t.getMessage(), t);
-                }
+                scrcpyNewDisplay = "";
             }
 
             boolean isAppMode = !scrcpyNewDisplay.isEmpty() && !safeStartApp.isEmpty() && !isNativeDeX;
@@ -599,7 +750,7 @@ final class Daemon {
             cmd.add("scid=" + scidHex);
             cmd.add("log_level=info");
             cmd.add("tunnel_forward=true");
-            cmd.add("audio=false");
+            cmd.add("audio=" + wantAudio);
             cmd.add("video=true");
             cmd.add("control=" + wantCtrl);
             cmd.add("video_codec=" + safeCodec);
@@ -608,32 +759,52 @@ final class Daemon {
             // Keep scrcpy-server.jar on disk across repeated 5G/daemon sessions; process exit
             // still releases any VirtualDisplay via binder death.
             cmd.add("cleanup=false");
-            cmd.add("power_on=" + (!isAppMode));
-            if (maxSize > 0) {
-                cmd.add("max_size=" + Math.min(maxSize, 4096));
-            }
-            if (maxFps > 0) {
-                cmd.add("max_fps=" + Math.min(maxFps, 120));
-            }
-            if (!scrcpyNewDisplay.isEmpty()) {
-                cmd.add("new_display=" + scrcpyNewDisplay);
-                if (flexDisplay) {
-                    cmd.add("flex_display=true");
+            if (wantAudio) {
+                cmd.add("audio_codec=raw");
+                if (!audioSource.isEmpty()) {
+                    cmd.add("audio_source=" + audioSource);
                 }
-                if (hideDecorations) {
-                    cmd.add("vd_system_decorations=false");
-                }
-            } else if (targetDisplayId > 0) {
-                cmd.add("display_id=" + targetDisplayId);
             }
-            if (!safeStartApp.isEmpty()) {
-                cmd.add("start_app=" + safeStartApp);
+            if (isCamera) {
+                cmd.add("video_source=camera");
+                if (!facing.isEmpty()) {
+                    cmd.add("camera_facing=" + facing);
+                }
+                if (!camSize.isEmpty()) {
+                    cmd.add("camera_size=" + camSize);
+                }
+                if (o.cameraFps > 0) {
+                    cmd.add("camera_fps=" + Math.min(o.cameraFps, 120));
+                }
+            } else {
+                cmd.add("power_on=" + (!isAppMode));
+                if (o.maxSize > 0) {
+                    cmd.add("max_size=" + Math.min(o.maxSize, 4096));
+                }
+                if (o.maxFps > 0) {
+                    cmd.add("max_fps=" + Math.min(o.maxFps, 120));
+                }
+                if (!scrcpyNewDisplay.isEmpty()) {
+                    cmd.add("new_display=" + scrcpyNewDisplay);
+                    if (o.flexDisplay) {
+                        cmd.add("flex_display=true");
+                    }
+                    if (o.hideDecorations) {
+                        cmd.add("vd_system_decorations=false");
+                    }
+                } else if (targetDisplayId > 0) {
+                    cmd.add("display_id=" + targetDisplayId);
+                }
+                if (!safeStartApp.isEmpty()) {
+                    cmd.add("start_app=" + safeStartApp);
+                }
             }
 
             Set<Integer> existingDisplayIds = isAppMode ? snapshotDisplayIds(sysCtx) : null;
 
             java.lang.Process proc = null;
             LocalSocket videoSock = null;
+            LocalSocket audioSock = null;
             LocalSocket ctrlSock = null;
             StringBuilder serverLog = new StringBuilder();
             int[] parsedNewDisplayId = new int[] { 0 };
@@ -643,19 +814,24 @@ final class Daemon {
                 pb.redirectErrorStream(true);
                 proc = pb.start();
 
-                ActiveSession s = new ActiveSession(sessionId, proc, dexProc, videoPfd, ctrlPfd, null, null);
+                ActiveSession s = new ActiveSession(sessionId, proc, null, 0, "", videoPfd, ctrlPfd, audioPfd, null, null, null);
                 drainProcessOutput(proc, serverLog, isAppMode ? parsedNewDisplayId : null,
                     isAppMode ? (vdId -> attachAppGuardAsync(s, vdId, safeStartApp)) : null);
 
+                // scrcpy-server accepts its sockets in this order: video, audio, control.
                 String sockName = "scrcpy_" + scidHex;
                 videoSock = connectLocalRetry(sockName, proc, 8_000L);
-                try { videoSock.setReceiveBufferSize(64 * 1024); } catch (Throwable ignored) {}
+                try { videoSock.setReceiveBufferSize(256 * 1024); } catch (Throwable ignored) {}
                 try { videoSock.setSendBufferSize(64 * 1024); } catch (Throwable ignored) {}
+                if (wantAudio) {
+                    audioSock = connectLocalRetry(sockName, proc, 5_000L);
+                }
                 if (wantCtrl) {
                     ctrlSock = connectLocalRetry(sockName, proc, 5_000L);
                 }
 
-                ActiveSession bound = new ActiveSession(sessionId, proc, dexProc, videoPfd, ctrlPfd, videoSock, ctrlSock);
+                ActiveSession bound = new ActiveSession(sessionId, proc, dexProc, isNativeDeX ? targetDisplayId : 0, dexToken,
+                    videoPfd, ctrlPfd, audioPfd, videoSock, ctrlSock, audioSock);
                 // Transfer any AppGuard already attached while sockets were connecting, or poll fallback display ID.
                 ActiveSession prev;
                 synchronized (sessionLock) {
@@ -689,6 +865,10 @@ final class Daemon {
 
                 pumpPair(bound, videoSock.getInputStream(), new FileOutputStream(videoPfd.getFileDescriptor()), true);
                 pumpPair(bound, new FileInputStream(videoPfd.getFileDescriptor()), videoSock.getOutputStream(), true);
+                if (audioSock != null) {
+                    // Audio ends on its own (no capture permission, or Android < 11) without ending video.
+                    pumpPair(bound, audioSock.getInputStream(), new FileOutputStream(audioPfd.getFileDescriptor()), false);
+                }
                 if (wantCtrl && ctrlSock != null) {
                     pumpPair(bound, ctrlSock.getInputStream(), new FileOutputStream(ctrlPfd.getFileDescriptor()), false);
                     if (isAppMode) {
@@ -699,17 +879,261 @@ final class Daemon {
                 }
             } catch (Throwable t) {
                 try { if (videoSock != null) videoSock.close(); } catch (Throwable ignored) {}
+                try { if (audioSock != null) audioSock.close(); } catch (Throwable ignored) {}
                 try { if (ctrlSock != null) ctrlSock.close(); } catch (Throwable ignored) {}
-                closeQuiet(videoPfd);
-                closeQuiet(ctrlPfd);
+                closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 if (proc != null) {
                     try { proc.destroyForcibly(); } catch (Throwable ignored) {}
                 }
                 if (dexProc != null) {
-                    try { dexProc.destroyForcibly(); } catch (Throwable ignored) {}
+                    parkDeX(dexProc, targetDisplayId, dexToken);
                 }
                 throw new IllegalStateException("scrcpy daemon session failed: " + t.getMessage() + " (" + serverLog + ")", t);
             }
+            return "{\"display_id\":" + (isNativeDeX ? targetDisplayId : parsedNewDisplayId[0])
+                + ",\"dex_resumed\":" + resumed
+                + ",\"dex_token\":\"" + dexToken + "\"}";
+        }
+
+        /** ensureScrcpyPinned checks the scrcpy-server copy against the digest pinned at start or on first use. */
+        private void ensureScrcpyPinned() throws Exception {
+            String expected;
+            synchronized (sessionLock) {
+                expected = scrcpySha256;
+            }
+            String actual = verifyPinnedJar(SCRCPY_SERVER_PATH, expected);
+            if (expected == null || expected.isEmpty()) {
+                synchronized (sessionLock) {
+                    if (scrcpySha256 == null || scrcpySha256.isEmpty()) {
+                        scrcpySha256 = actual;
+                    }
+                }
+            }
+        }
+
+        /** parkDeX keeps a DeX helper alive for DEX_GRACE_MS, stopping any DeX parked before it. */
+        private void parkDeX(java.lang.Process dexProc, int displayId, String token) {
+            if (dexProc == null || !dexProc.isAlive()) {
+                return;
+            }
+            ParkedDeX p = new ParkedDeX(dexProc, displayId, token);
+            ParkedDeX old;
+            synchronized (sessionLock) {
+                old = parked;
+                parked = p;
+            }
+            if (old != null && old.proc != dexProc) {
+                stopDexProc(old.proc);
+            }
+            Thread t = new Thread(() -> {
+                try { Thread.sleep(DEX_GRACE_MS); } catch (InterruptedException ignored) {}
+                boolean expired;
+                synchronized (sessionLock) {
+                    expired = parked == p;
+                    if (expired) {
+                        parked = null;
+                    }
+                }
+                if (expired) {
+                    stopDexProc(p.proc);
+                }
+            }, "AndroFuse-DeX-Grace");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        /** takeParked removes and returns the parked DeX when its helper still runs. */
+        private ParkedDeX takeParked() {
+            ParkedDeX p;
+            synchronized (sessionLock) {
+                p = parked;
+                parked = null;
+            }
+            return p != null && p.proc.isAlive() ? p : null;
+        }
+
+        /** dropParked ends the parked DeX at once when token names it (the desktop closed its window). */
+        private void dropParked(String token) {
+            ParkedDeX p = null;
+            synchronized (sessionLock) {
+                if (parked != null && token != null && parked.token.equals(token)) {
+                    p = parked;
+                    parked = null;
+                }
+            }
+            if (p != null) {
+                stopDexProc(p.proc);
+            }
+        }
+
+        /**
+         * Turns Wireless debugging off (`settings put global adb_wifi_enabled 0`), never on (`INV-07`).
+         * Returns: whether the setting reads 0 afterwards.
+         * Notes: adbd keeps running while USB debugging stays on, and this daemon was started detached
+         * from adbd's sessions, so it keeps running too.
+         */
+        private static boolean wirelessDebuggingOff() {
+            try {
+                runQuiet("/system/bin/settings", "put", "global", "adb_wifi_enabled", "0");
+                java.lang.Process p = new ProcessBuilder("/system/bin/settings", "get", "global", "adb_wifi_enabled")
+                    .redirectErrorStream(true).start();
+                String out;
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                    out = br.readLine();
+                }
+                p.waitFor(5, TimeUnit.SECONDS);
+                return out != null && "0".equals(out.trim());
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        private static String runQuiet(String... argv) throws Exception {
+            java.lang.Process p = new ProcessBuilder(argv).redirectErrorStream(true).start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (sb.length() < 2048) {
+                        sb.append(line).append('\n');
+                    }
+                }
+            }
+            if (!p.waitFor(120, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+            }
+            return sb.toString().trim();
+        }
+
+        /**
+         * Rewrites the daemon's scrcpy-server or helper copy from the stream in, when it was deleted.
+         * Inputs: kind is "scrcpy" or "helper".
+         * Returns: a JSON object with the copy's SHA-256.
+         * Notes: accepts only the official scrcpy-server v5.0.1 (SCRCPY_SHA256) or the exact helper this
+         * daemon started from (helperSha256), so it can repair, never replace, what the daemon runs.
+         */
+        private String restoreCopy(String kind, ParcelFileDescriptor in) {
+            String target;
+            String want;
+            if ("scrcpy".equals(kind)) {
+                target = SCRCPY_SERVER_PATH;
+                want = SCRCPY_SHA256;
+            } else if ("helper".equals(kind)) {
+                target = DEX_HELPER_PATH;
+                want = helperSha256;
+            } else {
+                closeQuiet(in);
+                throw new IllegalArgumentException("unknown copy kind");
+            }
+            if (in == null) {
+                throw new IllegalArgumentException("missing input");
+            }
+            File tmp = new File(target + ".restore");
+            try {
+                String got = receiveToFile(in, tmp, MAX_RESTORE_BYTES);
+                if (!want.equalsIgnoreCase(got)) {
+                    throw new SecurityException("copy digest mismatch");
+                }
+                Os.chmod(tmp.getPath(), 0600);
+                Os.rename(tmp.getPath(), target);
+                if ("scrcpy".equals(kind)) {
+                    synchronized (sessionLock) {
+                        scrcpySha256 = got;
+                    }
+                }
+                return "{\"ok\":true,\"sha256\":\"" + got + "\"}";
+            } catch (RuntimeException e) {
+                tmp.delete();
+                throw e;
+            } catch (Throwable t) {
+                tmp.delete();
+                throw new IllegalStateException("restore failed: " + t.getMessage(), t);
+            }
+        }
+
+        /**
+         * Receives a Companion APK from in and installs it over the Companion (`pm install -r`), then
+         * opens it again.
+         * Returns: a JSON object once the APK was checked; the install runs after the reply, because
+         * it stops the Companion that made this call.
+         * Notes: only an APK of this daemon's own Companion package is accepted, and Android refuses
+         * one signed with another key, so the shell user's install right never reaches other apps.
+         */
+        private String receiveCompanionUpdate(ParcelFileDescriptor in) {
+            if (in == null) {
+                throw new IllegalArgumentException("missing input");
+            }
+            synchronized (installLock) {
+                if (installing) {
+                    closeQuiet(in);
+                    throw new IllegalStateException("an update is already being installed");
+                }
+                installing = true;
+            }
+            File apk = new File(UPDATE_APK_PATH);
+            try {
+                String sha = receiveToFile(in, apk, MAX_APK_BYTES);
+                android.content.pm.PackageInfo info = sysCtx.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+                if (info == null || !pkg.equals(info.packageName)) {
+                    throw new SecurityException("not an update of " + pkg);
+                }
+                Thread t = new Thread(() -> {
+                    try {
+                        String out = runQuiet("/system/bin/pm", "install", "-r", apk.getPath());
+                        System.out.println("AFDEX1|DAEMON|INSTALL|" + (out.contains("Success") ? "ok" : "failed"));
+                        runQuiet("/system/bin/am", "start", "-n", pkg + "/dev.mygo.MyGoActivity");
+                    } catch (Throwable ignored) {
+                    } finally {
+                        apk.delete();
+                        synchronized (installLock) {
+                            installing = false;
+                        }
+                    }
+                }, "AndroFuse-Daemon-Install");
+                t.setDaemon(true);
+                t.start();
+                return "{\"ok\":true,\"sha256\":\"" + sha + "\",\"version\":\"" + info.versionName + "\"}";
+            } catch (RuntimeException e) {
+                apk.delete();
+                synchronized (installLock) {
+                    installing = false;
+                }
+                throw e;
+            } catch (Throwable t) {
+                apk.delete();
+                synchronized (installLock) {
+                    installing = false;
+                }
+                throw new IllegalStateException("update failed: " + t.getMessage(), t);
+            }
+        }
+
+        /** receiveToFile copies in (closing it) into dst, at most maxBytes, and returns its SHA-256 hex. */
+        private static String receiveToFile(ParcelFileDescriptor in, File dst, long maxBytes) throws Exception {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            try (ParcelFileDescriptor owned = in;
+                 FileInputStream fin = new FileInputStream(owned.getFileDescriptor());
+                 FileOutputStream fout = new FileOutputStream(dst)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = fin.read(buf)) > 0) {
+                    total += n;
+                    if (total > maxBytes) {
+                        throw new IOException("input too large");
+                    }
+                    md.update(buf, 0, n);
+                    fout.write(buf, 0, n);
+                }
+            }
+            if (total == 0) {
+                throw new IOException("empty input");
+            }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : md.digest()) {
+                hex.append(String.format("%02x", b & 0xff));
+            }
+            return hex.toString();
         }
 
         private static final Pattern NEW_DISPLAY_ID_PATTERN = Pattern.compile("New display: .*\\(id=(\\d+)\\)");
@@ -1015,25 +1439,36 @@ final class Daemon {
         }
 
         private static DexServeHandle startDeXLoopback(String token, int width, int height, int dpi, String expectedHelperSha256) throws Exception {
+            return runDeXHelper(token, "READY", expectedHelperSha256, "serve", token,
+                Integer.toString(width), Integer.toString(height), Integer.toString(dpi), "5");
+        }
+
+        /**
+         * Attaches to a `serve` helper another session (an adb one, before the cable came out) started,
+         * through its loopback control port, so its DeX display moves to this daemon.
+         */
+        private static DexServeHandle attachDeXLoopback(String token, int ctrlPort, String expectedHelperSha256) throws Exception {
+            if (ctrlPort <= 0 || ctrlPort > 65535) {
+                throw new IllegalArgumentException("invalid ctrl_port");
+            }
+            return runDeXHelper(token, "REATTACHED", expectedHelperSha256, "attach", token, Integer.toString(ctrlPort));
+        }
+
+        private static DexServeHandle runDeXHelper(String token, String readyWord, String expectedHelperSha256, String... helperArgs) throws Exception {
             verifyPinnedJar(DEX_HELPER_PATH, expectedHelperSha256);
-            ProcessBuilder pb = new ProcessBuilder(
-                "/system/bin/app_process",
-                "/",
-                "com.androfuse.dexhelper.Main",
-                "serve",
-                token,
-                Integer.toString(width),
-                Integer.toString(height),
-                Integer.toString(dpi),
-                "5"
-            );
+            List<String> argv = new ArrayList<>();
+            argv.add("/system/bin/app_process");
+            argv.add("/");
+            argv.add("com.androfuse.dexhelper.Main");
+            argv.addAll(Arrays.asList(helperArgs));
+            ProcessBuilder pb = new ProcessBuilder(argv);
             pb.environment().put("CLASSPATH", DEX_HELPER_PATH);
             pb.redirectErrorStream(true);
             java.lang.Process proc = pb.start();
             CountDownLatch readyLatch = new CountDownLatch(1);
             int[] readyDisplay = new int[] { 0 };
             StringBuilder dexLog = new StringBuilder();
-            final String readyPrefix = "AFDEX1|" + token + "|READY|";
+            final String readyPrefix = "AFDEX1|" + token + "|" + readyWord + "|";
             final String errPrefix = "AFDEX1|" + token + "|ERR|";
             Thread reader = new Thread(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
@@ -1316,24 +1751,38 @@ final class Daemon {
                 s = sessions.remove(sessionId);
             }
             if (s != null) {
+                // A DeX stream that ended keeps its desktop for DEX_GRACE_MS (parkDeX).
+                java.lang.Process dp = s.dexProc;
+                s.dexProc = null;
                 s.close();
+                if (dp != null) {
+                    parkDeX(dp, s.dexDisplayId, s.dexToken);
+                }
             }
         }
 
         void closeAllSessions() {
             List<ActiveSession> copy;
+            ParkedDeX p;
             synchronized (sessionLock) {
                 copy = new ArrayList<>(sessions.values());
                 sessions.clear();
+                p = parked;
+                parked = null;
             }
             for (ActiveSession s : copy) {
                 s.close();
             }
+            if (p != null) {
+                stopDexProc(p.proc);
+            }
         }
 
-        private static void closeQuiet(ParcelFileDescriptor pfd) {
-            if (pfd != null) {
-                try { pfd.close(); } catch (Throwable ignored) {}
+        private static void closeQuiet(ParcelFileDescriptor... pfds) {
+            for (ParcelFileDescriptor pfd : pfds) {
+                if (pfd != null) {
+                    try { pfd.close(); } catch (Throwable ignored) {}
+                }
             }
         }
 

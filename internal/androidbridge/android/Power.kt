@@ -149,8 +149,25 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 args.optInt("displayId", 0),
                 args.optBoolean("control", true),
                 args.optString("startApp", ""),
+                args.optBoolean("audio", false),
+                args.optString("videoSource", ""),
+                args.optString("cameraFacing", ""),
+                args.optString("cameraSize", ""),
+                args.optInt("cameraFps", 0),
+                args.optString("audioSource", ""),
             ))
             "daemonCloseSession" -> reply.success(AndroFuseDaemon.closeSession(args.optString("sessionId", "")))
+            "daemonDropDeX" -> reply.success(AndroFuseDaemon.dropDeX(args.optString("token", "")))
+            "daemonWirelessDebugOff" -> reply.success(AndroFuseDaemon.wirelessDebugOff())
+            "daemonSendFile" -> {
+                // Restoring a copy or installing an update streams megabytes: keep it off the caller's thread.
+                val kind = args.optString("kind", "")
+                val path = args.optString("path", "")
+                Thread { reply.success(AndroFuseDaemon.sendFile(kind, path)) }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
             "daemonListApps" -> {
                 val known = args.optString("knownIcons", "")
                 Thread { reply.success(AndroFuseDaemon.listApps(known)) }.apply {

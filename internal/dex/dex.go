@@ -797,6 +797,42 @@ func (s *LoopbackSession) Resize(width, height, dpi int, timeout time.Duration) 
 	}
 }
 
+// HandoffSpec returns the Enhanced mode daemon's NewDisplay spec (`attach:<token>:<ctrlPort>`)
+// that takes this DeX desktop over through the helper's loopback control port, or "" when the
+// helper advertised no control port.
+func (s *LoopbackSession) HandoffSpec() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.ready.CtrlPort <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("attach:%s:%d", s.token, s.ready.CtrlPort)
+}
+
+// Release forgets this session after the Enhanced mode daemon took its DeX desktop over
+// (HandoffSpec): it closes the local adb pipe without sending STOP and releases the lease, so
+// the daemon now owns the desktop's lifetime (`INV-03`).
+func (s *LoopbackSession) Release() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	stdin := s.stdin
+	cmd := s.cmd
+	s.mu.Unlock()
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	if s.leases != nil {
+		_ = s.leases.Release(s.sessionID)
+	}
+}
+
 // Stop sends STOP, waits for clean display removal, runs recover if needed, and
 // releases the persistent session lease (INV-03).
 func (s *LoopbackSession) Stop() {

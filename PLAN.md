@@ -69,7 +69,7 @@
 | `INV-04` | **零 JS 视频帧转发与零每帧分配** | 所有视频解码通过 Windows 原生 Media Foundation（硬解优先，软解显式回退）输出 NV12 平面直接送入 MyGo D3D11 `ui.Bitmap.UpdateYUV`，热路径零 `image.RGBA` 拷贝、零 GC 抖动、零 WebView/JS 转发 |
 | `INV-05` | **诚实性能遥测** | 界面严格区分「目标设置（如 1080p60 / 120 FPS）」与「实际协商分辨率、实测解码/渲染 FPS、解码耗时 ms、当前运行方案（Miracast / ADB Native DeX / Virtual Display Fallback）」 |
 | `INV-06` | **真伪 DeX 严格区分** | 激活 DeX 后必须校验桌面启动器包、任务栏、Freeform 多窗口能力与最近任务可用性；无法提供完整 DeX 时明确提示当前处于虚拟/模拟回退模式，绝不以普通虚拟桌面冒充完整 Samsung DeX |
-| `INV-07` | **加密无线优先与最小暴露面** | 无线 ADB 优先使用 Android 11+ TLS 配对（`_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp`）；旧式明文 `adb tcpip` **默认禁用**，启用需单独风险警告与二次确认，退出时提供一键切回 USB；远程访问与 MCP 控制**默认关闭** |
+| `INV-07` | **加密无线优先与最小暴露面** | 无线 ADB 优先使用 Android 11+ TLS 配对（`_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp`）；旧式明文 `adb tcpip` **默认禁用**，启用需单独风险警告与二次确认，退出时提供一键切回 USB；已开启增强协同的手机不再自行使用无线调试，无线调试仅作一次性激活入口，激活后由 AndroFuse 关闭；远程访问与 MCP 控制**默认关闭** |
 | `INV-08` | **凭据本地加密与诊断脱敏** | 配对凭据与密钥仅存本地（Windows DPAPI / Android Keystore），绝不写入明文日志或随诊断包泄漏；日志导出默认脱敏设备序列号、局域网 IP、用户主目录与剪贴板内容 |
 | `INV-09` | **安全边界零妥协** | 不要求 Root，绝不绕过 `FLAG_SECURE`/DRM 或 Android 沙箱限制；遇到受保护画面显示明确的「受版权/安全策略保护（DRM）」提示；Companion 增强权限（通知、无障碍、Shizuku）采用分级显式授权且可随时关闭 |
 | `INV-10` | **原生 ARM64 硬门槛** | `windows/arm64` 构建中的所有 EXE、DLL、捆绑 `adb` / 工具链均须为纯原生 ARM64 PE，CI 自动校验并内置运行时 WOW64 转译告警 |
@@ -334,6 +334,14 @@ flowchart TB
    - 分阶段推进：**Phase 1–3 与真实机体验闭环优化已落地，并在 `Pixel_9a_API_36`（Android 16）与 Galaxy Z Fold 8（`SM-F971U1`，Android 17 / One UI 9）端到端实测通过**：`dexhelper daemon`、`ContentProvider` + `Binder` + `Os.socketpair` FD 零拷贝桥接（Fold 8 `pid=31485`、`trusted_display=true`、`fd_verified=true`、零 `avc: denied`）、`daemon.open` / `daemon.ctrl` 经 Companion TLS 串流主屏交互镜像、**真 Samsung Native DeX**（`dex:1920x1080/160`，12 帧、`1920x1080`、DXVA `hw=true`）与 `1920x1080/200` `FlexDisplay` 虚拟桌面（11 帧、DXVA `hw=true`）及模拟器 `544x960/200` 无边框独立应用窗口；随后补齐 Companion 端 `start_app` 独立应用窗口与本地 `apps.json` 缓存对称能力、桌面端无线连接策略选择（`仅 Companion` / `双通道 ADB 优先` / `双通道 Companion 优先` + `自动快速切换并升回 ADB`）、Android `WatchNetwork` 网络切换组网防抖重绑、TCP Keepalive `3s`、5G ⇄ Wi-Fi 会话顶部状态反馈与一键重连及自动升回 ADB 逻辑；仅充电 USB 拔线与 Doze 息屏唤醒存活待补测。
 
 ---
+
+### §9.3 v0.2.6 增强协同与无线调试统一：待真机验证
+
+行为见 `doc/en-us/protocols.md` §8「Daemon feature level 2」与 `doc/en-us/architecture.md`，模拟器与 Fold 8（经 EasyTier）证据见 `doc/en-us/platform-notes.md`。仍待 Galaxy Z Fold 8 实测：
+1. USB 启动 DeX 后拔线，由守护进程 `attach` 接管同一桌面（`handoffDeXToDaemon`）；
+2. 经守护进程的摄像头会话（模拟器没有摄像头）；
+3. 在 Fold 8 上经守护进程安装伴侣更新（模拟器上调试签名与发布签名均已通过）；
+4. 在 `androfuse.exe` 中端到端操作：无 USB 时卡片只走增强协同、经无线调试激活后自动关闭、关闭 DeX 窗口立即结束桌面。
 
 ## 10. 关键验收标准与风险控制
 

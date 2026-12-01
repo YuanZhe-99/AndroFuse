@@ -55,6 +55,10 @@ $env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_COMPANION="emulator-5554"; go test -v 
 # A direct ADB session leaves the Enhanced mode daemon's scrcpy-server copy in place (PowerShell)
 $env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_SERIAL="emulator-5554"; go test -v -run TestLiveADBSessionKeepsDaemonServer ./internal/scrcpy
 
+# Enhanced mode daemon on an emulator: pairing (codes tapped automatically), mirror with sound, app window, copy restore,
+# Wireless debugging off and a Companion update by the daemon (run tools/buildapk first; adb unroot; PowerShell)
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_EMULATOR="1"; go test -v -run TestLiveEmulatorDaemon$ ./internal/dex
+
 # Render every view in both languages and appearances and keep the frames as PNGs
 $env:CGO_ENABLED="0"; $env:SCREENSHOT_DIR="$PWD\.dev\shots"; go test -run TestViewsRender ./internal/gui
 

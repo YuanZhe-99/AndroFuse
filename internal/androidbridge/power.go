@@ -1,6 +1,7 @@
 package androidbridge
 
 import (
+	"net"
 	"sync"
 	"time"
 )
@@ -11,6 +12,9 @@ type DaemonStatus struct {
 	PID               int  `json:"pid"`
 	HasTrustedDisplay bool `json:"has_trusted_display"`
 	FDVerified        bool `json:"fd_verified"`
+	// Proto is the daemon's feature level (Daemon.java PROTO): 2 adds session audio, camera
+	// sources, DeX grace and attach, Wireless debugging off, copy restore and Companion updates.
+	Proto int `json:"proto"`
 }
 
 // DaemonSessionConfig configures a UID 2000 daemon scrcpy-server stream (`PLAN` §9.2 Phase 2).
@@ -25,15 +29,37 @@ type DaemonSessionConfig struct {
 	DisplayID             int    `json:"displayId"`
 	StartApp              string `json:"startApp"`
 	Control               bool   `json:"control"`
+	Audio                 bool   `json:"audio"`
+	VideoSource           string `json:"videoSource"`
+	CameraFacing          string `json:"cameraFacing"`
+	CameraSize            string `json:"cameraSize"`
+	CameraFPS             int    `json:"cameraFps"`
+	AudioSource           string `json:"audioSource"`
 }
 
-// DaemonSessionHandles holds the local abstract sockets bridging a daemon session.
-type DaemonSessionHandles struct {
-	OK          bool   `json:"ok"`
-	SessionID   string `json:"session_id"`
-	VideoSocket string `json:"video_socket"`
-	CtrlSocket  string `json:"ctrl_socket"`
-	Error       string `json:"error"`
+// daemonSessionHandles is the plugin's answer to daemonOpenSession: the session id and the
+// detached local socketpair descriptors (-1 when absent), which the caller owns.
+type daemonSessionHandles struct {
+	OK         bool   `json:"ok"`
+	SessionID  string `json:"session_id"`
+	VideoFD    int    `json:"video_fd"`
+	CtrlFD     int    `json:"ctrl_fd"`
+	AudioFD    int    `json:"audio_fd"`
+	DisplayID  int    `json:"display_id"`
+	DexResumed bool   `json:"dex_resumed"`
+	DexToken   string `json:"dex_token"`
+	Error      string `json:"error"`
+}
+
+// DaemonSession is an open UID 2000 daemon scrcpy-server session: its streams (Ctrl and Audio nil
+// when not asked for), the display it shows and, for Native DeX, whether it resumed a desktop
+// kept after an earlier stream ended and the token that ends it (DropDaemonDeX).
+type DaemonSession struct {
+	SessionID          string
+	Video, Ctrl, Audio net.Conn
+	DisplayID          int
+	DexResumed         bool
+	DexToken           string
 }
 
 // Power policy (PLAN §9.1-3).

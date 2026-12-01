@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
+	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -538,9 +539,13 @@ func (h *Host) adbCard(c *ui.Context) {
 	t := c.Theme()
 	h.mu.Lock()
 	port, network, check := h.cfg.WirelessADBPort, h.network, h.beaconCheck
+	// With Enhanced mode running, Wireless debugging only widens what the phone exposes (`INV-07`).
+	canTurnOff := port > 0 && h.daemonReady && h.daemonProto >= companion.DaemonProtoAV
 	h.mu.Unlock()
 	title, sub := L.PhoneADBOff(), L.PhoneADBOffSub()
 	switch {
+	case canTurnOff:
+		title, sub = L.PhoneADBPort(port), L.PhoneADBNotNeeded()
 	case port > 0:
 		title, sub = L.PhoneADBPort(port), L.PhoneADBPortSub()
 	case network != "" && network != "wifi" && network != "ethernet":
@@ -554,6 +559,16 @@ func (h *Host) adbCard(c *ui.Context) {
 				ui.Text(c, title).Bold().FontSize(14).FontFeatures("tnum")
 				ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted)
 			})
+			if canTurnOff && ui.Button(c.Key("comp-adb-off"), L.PhoneADBTurnOff()).Clicked() {
+				go func() {
+					if androidbridge.DaemonWirelessDebugOff() {
+						h.mu.Lock()
+						h.appendAuditLocked("uid=2000 daemon turned Wireless debugging off")
+						h.mu.Unlock()
+						h.notify()
+					}
+				}()
+			}
 		})
 		if check != "" && port > 0 {
 			ui.Text(c, check).FontSize(12).TextColor(t.TextMuted)

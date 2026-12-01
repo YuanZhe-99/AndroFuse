@@ -228,12 +228,6 @@ func (a *App) OpenActivateModal(hash string, thenOpen int) {
 	a.openActivateFlow(hash, thenOpen, false)
 }
 
-// OpenPairADBModal opens the guided Wireless debugging (ADB) pairing modal for a remembered
-// phone (typically one already paired via Enhanced mode over cross-network mesh).
-func (a *App) OpenPairADBModal(hash string) {
-	a.openActivateFlow(hash, 0, true)
-}
-
 func (a *App) openActivateFlow(hash string, thenOpen int, adbOnly bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	a.update(func() {
@@ -248,6 +242,8 @@ func (a *App) openActivateFlow(hash string, thenOpen int, adbOnly bool) {
 			cancel:      cancel,
 		}
 	})
+	// The dialog may activate over Wireless debugging; bootstrapDaemonOverSerial turns it off again.
+	a.allowWirelessOnce(hash, 3*time.Minute)
 	go a.startActivatePoll(ctx, hash)
 }
 
@@ -274,6 +270,7 @@ func (a *App) hasOnlineWirelessADB(hash string) bool {
 func (a *App) CloseActivateModal() {
 	a.mu.Lock()
 	cancel := a.activate.cancel
+	hash := a.activate.Hash
 	a.activate.Open = false
 	a.activate.PairADBOnly = false
 	a.activate.AdvOpen = false
@@ -284,6 +281,7 @@ func (a *App) CloseActivateModal() {
 	if cancel != nil {
 		cancel()
 	}
+	a.allowWirelessOnce(hash, 0)
 	a.update(func() {})
 }
 
@@ -875,8 +873,9 @@ func (a *App) activateModal(c *ui.Context, k tokens) {
 						a.wizardStepRow(c, k, "act-w-usb", 2, L.ActivateOptionUSBBrief(), L.ActivateUSBSub())
 					}
 				default:
-					a.wizardStepRow(c, k, "act-off-1", 1, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
-					a.wizardStepRow(c, k, "act-off-2", 2, L.ActivateOptionUSBBrief(), L.ActivateUSBSub())
+					// USB first: it needs nothing left open on the phone afterwards.
+					a.wizardStepRow(c, k, "act-off-1", 1, L.WizardUSBStep1Title(), L.ActivateUSBSub())
+					a.wizardStepRow(c, k, "act-off-2", 2, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
 				}
 
 				if adbOnly {

@@ -687,6 +687,23 @@ func (s *Session) Close() {
 	}
 }
 
+// AttachAudio plays the scrcpy audio stream conn (raw PCM, as StartADB requests) through
+// cfg.OnAudioPCM; Close closes it with the session. A nil conn does nothing.
+func (s *Session) AttachAudio(conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed || s.audioConn != nil {
+		s.mu.Unlock()
+		_ = conn.Close()
+		return
+	}
+	s.audioConn = conn
+	s.mu.Unlock()
+	go s.audioLoop()
+}
+
 func (s *Session) controlReadLoop() {
 	for {
 		msg, err := ReadDeviceMessage(s.ctrlConn)

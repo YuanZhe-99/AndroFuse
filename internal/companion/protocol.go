@@ -112,15 +112,18 @@ type DeviceStatus struct {
 	MeshNetwork string `json:"mesh_network,omitempty"`
 	MeshRunning bool   `json:"mesh_running,omitempty"`
 	// Daemon fields report the persistent UID 2000 daemon (`PLAN` §9.2) attached to the Companion.
-	DaemonReady          bool   `json:"daemon_ready,omitempty"`
-	DaemonPID            int    `json:"daemon_pid,omitempty"`
-	DaemonTrustedDisplay bool   `json:"daemon_trusted_display,omitempty"`
-	DaemonFDVerified     bool   `json:"daemon_fd_verified,omitempty"`
-	AppVersion           string `json:"app_version,omitempty"`
-	AppBuildHash         string `json:"app_build_hash,omitempty"`
-	CompanionPort        int    `json:"companion_port,omitempty"`
-	StandbyRunning       bool   `json:"standby_running,omitempty"`
-	Timestamp            int64  `json:"timestamp"`
+	DaemonReady          bool `json:"daemon_ready,omitempty"`
+	DaemonPID            int  `json:"daemon_pid,omitempty"`
+	DaemonTrustedDisplay bool `json:"daemon_trusted_display,omitempty"`
+	DaemonFDVerified     bool `json:"daemon_fd_verified,omitempty"`
+	// DaemonProto is the daemon's feature level (DaemonProtoAV and up stream audio and the
+	// camera, keep DeX through a network switch, turn Wireless debugging off and take files).
+	DaemonProto    int    `json:"daemon_proto,omitempty"`
+	AppVersion     string `json:"app_version,omitempty"`
+	AppBuildHash   string `json:"app_build_hash,omitempty"`
+	CompanionPort  int    `json:"companion_port,omitempty"`
+	StandbyRunning bool   `json:"standby_running,omitempty"`
+	Timestamp      int64  `json:"timestamp"`
 }
 
 // DaemonAppEntry describes one launchable application reported by Companion Enhanced mode.
@@ -156,17 +159,52 @@ type DaemonStreamRequest struct {
 	DisplayID             int    `json:"display_id,omitempty"`
 	StartApp              string `json:"start_app,omitempty"`
 	Control               bool   `json:"control,omitempty"`
+	// Audio adds the phone's sound as a third stream (`daemon.ctrl` with Stream "audio"); needs
+	// DaemonProtoAV, and AudioSource is "output" (default), "playback" or "mic".
+	Audio       bool   `json:"audio,omitempty"`
+	AudioSource string `json:"audio_source,omitempty"`
+	// VideoSource "camera" streams a phone camera (CameraFacing front/back/external, CameraSize
+	// WxH, CameraFPS) instead of a display; needs DaemonProtoAV.
+	VideoSource  string `json:"video_source,omitempty"`
+	CameraFacing string `json:"camera_facing,omitempty"`
+	CameraSize   string `json:"camera_size,omitempty"`
+	CameraFPS    int    `json:"camera_fps,omitempty"`
 }
 
-// DaemonStreamResponse returns the session ID whose control channel can be attached via `daemon.ctrl`.
+// DaemonProtoAV is the daemon feature level (DeviceStatus.DaemonProto) that adds session audio,
+// camera sources, Native DeX grace and attach (`attach:<token>:<port>` NewDisplay), Wireless
+// debugging off, copy restore and Companion updates.
+const DaemonProtoAV = 2
+
+// DaemonStreamResponse returns the session ID whose control and audio streams attach via
+// `daemon.ctrl`, the display shown and, for Native DeX, whether a desktop kept from an earlier
+// stream was resumed and the token that ends it (`daemon.dex.drop`).
 type DaemonStreamResponse struct {
-	SessionID string `json:"session_id"`
+	SessionID  string `json:"session_id"`
+	DisplayID  int    `json:"display_id,omitempty"`
+	DexResumed bool   `json:"dex_resumed,omitempty"`
+	DexToken   string `json:"dex_token,omitempty"`
+	Audio      bool   `json:"audio,omitempty"`
 }
 
-// DaemonCtrlRequest attaches the secondary control TLS stream to a pending daemon session.
+// DaemonCtrlRequest attaches a secondary TLS stream to a pending daemon session: its control
+// stream, or with Stream "audio" its audio stream.
 type DaemonCtrlRequest struct {
 	SessionID string `json:"session_id"`
+	Stream    string `json:"stream,omitempty"`
 }
+
+// DaemonFileRequest announces Size raw bytes that follow the request on the connection: Kind
+// "scrcpy" or "helper" restores the daemon's copy (only its pinned original is accepted), "apk"
+// installs a Companion update (only of this Companion's package and signer).
+type DaemonFileRequest struct {
+	Kind   string `json:"kind"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// MaxDaemonFileBytes caps a `daemon.file` transfer (a Companion APK) at 256 MiB.
+const MaxDaemonFileBytes = 256 << 20
 
 // NotificationEvent represents one synced Android notification.
 type NotificationEvent struct {

@@ -611,30 +611,28 @@ func TestCameraSessionLetsGoBeforeSwitching(t *testing.T) {
 	}
 }
 
-func TestConnectionModeAndDeviceAppsCache(t *testing.T) {
+func TestWirelessADBPolicyAndDeviceAppsCache(t *testing.T) {
 	dir := t.TempDir()
-	a := New("test", dir)
-	if a.connectionMode() != ConnBothADB || !a.autoSwitchOn() || a.prefersCompanion() || !a.allowsWirelessADB() {
-		t.Fatalf("unexpected defaults: mode=%q auto=%v prefComp=%v allowADB=%v", a.connectionMode(), a.autoSwitchOn(), a.prefersCompanion(), a.allowsWirelessADB())
-	}
-
-	a.mu.Lock()
-	a.prefs.ConnectionMode = ConnBothCompanion
-	a.savePrefs()
-	a.mu.Unlock()
 	b := New("test", dir)
-	if b.connectionMode() != ConnBothCompanion || !b.autoSwitchOn() || !b.prefersCompanion() || !b.allowsWirelessADB() {
-		t.Fatalf("unexpected both_companion state: mode=%q auto=%v prefComp=%v allowADB=%v", b.connectionMode(), b.autoSwitchOn(), b.prefersCompanion(), b.allowsWirelessADB())
+	b.remembered = []RememberedDevice{
+		{HardwareHash: "hw-plain", Name: "Plain"},
+		{HardwareHash: "hw-enh", Name: "Enhanced", Companion: &CompanionBinding{Fingerprint: "fake-fp"}},
 	}
-
-	b.mu.Lock()
-	b.prefs.ConnectionMode = ConnCompanionOnly
-	b.savePrefs()
-	b.mu.Unlock()
-	if b.autoSwitchOn() || !b.prefersCompanion() || b.allowsWirelessADB() {
-		t.Fatalf("companion_only must disable wireless ADB and auto-switch")
+	// A phone without Enhanced mode may use Wireless debugging; one with it only during an activation.
+	if !b.mayUseWirelessADB("hw-plain") || !b.mayUseWirelessADB("hw-unknown") {
+		t.Fatal("phones without Enhanced mode must keep Wireless debugging")
 	}
-
+	if b.mayUseWirelessADB("hw-enh") {
+		t.Fatal("a phone with Enhanced mode must not use Wireless debugging by itself")
+	}
+	b.allowWirelessOnce("hw-enh", time.Minute)
+	if !b.mayUseWirelessADB("hw-enh") {
+		t.Fatal("an activation must allow Wireless debugging once")
+	}
+	b.allowWirelessOnce("hw-enh", 0)
+	if b.mayUseWirelessADB("hw-enh") {
+		t.Fatal("ending the activation must take Wireless debugging away again")
+	}
 	apps := []adb.AppEntry{
 		{Package: "com.whatsapp", Label: "WhatsApp", Resizeable: true},
 		{Package: "com.android.settings", Label: "Settings", System: true, Resizeable: true},
@@ -717,21 +715,13 @@ func TestWirelessEndpointAndPortScanCooldown(t *testing.T) {
 }
 
 func TestPhoneNeedsActionAndOfflineAppsLoadingRender(t *testing.T) {
-	// companion_only still pulls up ADB once if APK hash mismatches or Enhanced mode daemon is down.
-	nAPK, nDaemon, wADB := phoneNeedsAction(
-		companion.DeviceStatus{AppBuildHash: "old", DaemonReady: false},
-		"new", false, false,
-	)
-	if !nAPK || !nDaemon || wADB {
-		t.Fatalf("companion_only with outdated APK+down daemon = (%v, %v, %v), want (true, true, false)", nAPK, nDaemon, wADB)
+	nAPK, nDaemon := phoneNeedsAction(companion.DeviceStatus{AppBuildHash: "old", DaemonReady: false}, "new")
+	if !nAPK || !nDaemon {
+		t.Fatalf("outdated APK + stopped daemon = (%v, %v), want (true, true)", nAPK, nDaemon)
 	}
-	// both_adb wants ADB when onlineADB is false even if APK & daemon match.
-	nAPK, nDaemon, wADB = phoneNeedsAction(
-		companion.DeviceStatus{AppBuildHash: "new", DaemonReady: true},
-		"new", false, true,
-	)
-	if nAPK || nDaemon || !wADB {
-		t.Fatalf("both_adb without ADB = (%v, %v, %v), want (false, false, true)", nAPK, nDaemon, wADB)
+	nAPK, nDaemon = phoneNeedsAction(companion.DeviceStatus{AppBuildHash: "new", DaemonReady: true}, "new")
+	if nAPK || nDaemon {
+		t.Fatalf("current phone = (%v, %v), want (false, false)", nAPK, nDaemon)
 	}
 
 	// Render offlineCard when DaemonReady && DaemonTrustedDisplay is true even before apps cache exists,

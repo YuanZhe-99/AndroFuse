@@ -474,6 +474,8 @@ func (a *App) routeLine(d DiscoveredDevice) (string, bool) {
 	switch {
 	case isEmulator(d):
 		return L.RouteThisComputer(), false
+	case usb && a.hasCompanion(d.HardwareHash):
+		return L.RouteUSBWithEnhanced(), false
 	case usb && (wifi || a.hasWirelessMemory(d.HardwareHash)):
 		return L.RouteUSBWithWiFi(), false
 	case usb:
@@ -497,6 +499,12 @@ func adbStateWords(state string) string {
 		return L.StateNotResponding()
 	}
 	return L.StateUnavailable()
+}
+
+// hasCompanion reports whether hash is paired with its Companion (Enhanced mode).
+func (a *App) hasCompanion(hash string) bool {
+	r, ok := a.RememberedFor(hash)
+	return ok && r.Companion != nil
 }
 
 // hasWirelessMemory reports whether hash has a remembered Wireless debugging address.
@@ -558,10 +566,6 @@ func (a *App) phoneCard(c *ui.Context, k tokens, d DiscoveredDevice) {
 			if r.Companion == nil && !a.firstConnectShowingFor(hash) {
 				pairAssistBanner(c, k, key+"-pair-enh", iconSpark, L.CardSuggestCompanion(), L.ActionPairEnhancedShort(), busy, func() {
 					a.PairCompanionOverADB(d.Target.Serial, a.phoneName(d), a.pairNetworkName() != "")
-				})
-			} else if r.Companion != nil && a.allowsWirelessADB() && !a.hasWirelessADBPaired(hash, &d) {
-				pairAssistBanner(c, k, key+"-pair-adb", iconWifi, L.CardSuggestWirelessADB(), L.ActionPairWirelessADBShort(), busy, func() {
-					a.OpenPairADBModal(hash)
 				})
 			}
 		}
@@ -742,14 +746,13 @@ func (a *App) phoneMenu(c *ui.Context, key string, d DiscoveredDevice) {
 			if m.Item(enhLabel).Chosen() {
 				a.PairCompanionOverADB(d.Target.Serial, a.phoneName(d), a.pairNetworkName() != "")
 			}
-			adbLabel := L.ActionMenuPairADB()
-			if a.hasWirelessADBPaired(hash, &d) {
-				adbLabel = L.ActionMenuRepairADB()
-			}
-			if m.Item(adbLabel).Chosen() {
-				if remembered {
-					a.OpenPairADBModal(hash)
-				} else {
+			// A phone with Enhanced mode needs no Wireless debugging; one without can still set it up.
+			if r.Companion == nil {
+				adbLabel := L.ActionMenuPairADB()
+				if a.hasWirelessADBPaired(hash, &d) {
+					adbLabel = L.ActionMenuRepairADB()
+				}
+				if m.Item(adbLabel).Chosen() {
 					a.OpenAddWizard(1)
 				}
 			}
@@ -842,6 +845,9 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 					if m.Item(L.ActionViewScreen()).Chosen() {
 						a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
 					}
+					if daemonAppsOK && st.DaemonProto >= companion.DaemonProtoAV && m.Item(L.KindCamera()).Chosen() {
+						a.LaunchDaemonCamera(r.HardwareHash, a.cameraFacing(), OpenDefault)
+					}
 					if m.Item(L.KindAppMenu()).Chosen() {
 						if daemonAppsOK {
 							if len(cachedApps) == 0 {
@@ -872,14 +878,12 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 						a.RepairMeshCompanion(r)
 					}
 				}
-				adbLabel := L.ActionMenuPairADB()
-				if a.hasWirelessADBPaired(r.HardwareHash, nil) {
-					adbLabel = L.ActionMenuRepairADB()
-				}
-				if m.Item(adbLabel).Chosen() {
-					if r.Companion != nil {
-						a.OpenPairADBModal(r.HardwareHash)
-					} else {
+				if r.Companion == nil {
+					adbLabel := L.ActionMenuPairADB()
+					if a.hasWirelessADBPaired(r.HardwareHash, nil) {
+						adbLabel = L.ActionMenuRepairADB()
+					}
+					if m.Item(adbLabel).Chosen() {
 						a.OpenAddWizard(1)
 					}
 				}
@@ -923,11 +927,7 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 			ui.Text(c, L.OfflineAutoHint()).FontSize(sizeSmall).TextColor(k.text3)
 		}
 		busy := a.cardWorkLine(c, k, key, r.HardwareHash)
-		if r.Companion != nil && inNet && a.allowsWirelessADB() && !a.hasWirelessADBPaired(r.HardwareHash, nil) {
-			pairAssistBanner(c, k, key+"-pair-adb", iconWifi, L.CardSuggestWirelessADB(), L.ActionPairWirelessADBShort(), busy, func() {
-				a.OpenPairADBModal(r.HardwareHash)
-			})
-		} else if r.Companion == nil {
+		if r.Companion == nil {
 			pairAssistBanner(c, k, key+"-pair-enh", iconSpark, L.CardOfflineSuggestCompanion(), L.ActionPairEnhancedShort(), busy, func() {
 				if p, ok := a.unpairedMeshPhoneByQuery(r.Name); ok {
 					a.PairMeshPhone(p)

@@ -3398,21 +3398,21 @@ func (msgs Messages) SetGroupPrefs() string {
 	return Catalog.Format(msgs.locale, "SetGroupPrefs", nil)
 }
 
-// SetHandoff says "Switch to Wi-Fi when USB is unplugged"
+// SetHandoff says "Keep going when USB is unplugged"
 // in the language the app shows.
 func SetHandoff() string { return In(i18n.Locale()).SetHandoff() }
 
-// SetHandoff says "Switch to Wi-Fi when USB is unplugged"
+// SetHandoff says "Keep going when USB is unplugged"
 // in the language of msgs.
 func (msgs Messages) SetHandoff() string {
 	return Catalog.Format(msgs.locale, "SetHandoff", nil)
 }
 
-// SetHandoffSub says "Plugged back within 30 seconds, Samsung DeX and open apps keep running"
+// SetHandoffSub says "Samsung DeX and open windows continue through Enhanced mode (phones without it: Wireless debugging)"
 // in the language the app shows.
 func SetHandoffSub() string { return In(i18n.Locale()).SetHandoffSub() }
 
-// SetHandoffSub says "Plugged back within 30 seconds, Samsung DeX and open apps keep running"
+// SetHandoffSub says "Samsung DeX and open windows continue through Enhanced mode (phones without it: Wireless debugging)"
 // in the language of msgs.
 func (msgs Messages) SetHandoffSub() string {
 	return Catalog.Format(msgs.locale, "SetHandoffSub", nil)
@@ -4758,16 +4758,6 @@ func (msgs Messages) CardCantReach(name string) string {
 	return Catalog.Format(msgs.locale, "CardCantReach", map[string]any{"name": name})
 }
 
-// CardCantReachShare says "Couldn't reach {name}'s Wireless debugging. Check that it is on; if the phone uses mobile data, open its screen throu…"
-// in the language the app shows.
-func CardCantReachShare(name string) string { return In(i18n.Locale()).CardCantReachShare(name) }
-
-// CardCantReachShare says "Couldn't reach {name}'s Wireless debugging. Check that it is on; if the phone uses mobile data, open its screen throu…"
-// in the language of msgs.
-func (msgs Messages) CardCantReachShare(name string) string {
-	return Catalog.Format(msgs.locale, "CardCantReachShare", map[string]any{"name": name})
-}
-
 // FigCharging says "charging"
 // in the language the app shows.
 func FigCharging() string { return In(i18n.Locale()).FigCharging() }
@@ -5128,84 +5118,14 @@ func (msgs Messages) PhoneDaemonOff() string {
 	return Catalog.Format(msgs.locale, "PhoneDaemonOff", nil)
 }
 
-// PhoneDaemonOffSub says "Connect once over USB or same Wi-Fi to activate; DeX and App windows then also work on 5G"
+// PhoneDaemonOffSub says "Plug this phone into the computer with USB once to start it. After a restart it needs that once more; Wireless debugg…"
 // in the language the app shows.
 func PhoneDaemonOffSub() string { return In(i18n.Locale()).PhoneDaemonOffSub() }
 
-// PhoneDaemonOffSub says "Connect once over USB or same Wi-Fi to activate; DeX and App windows then also work on 5G"
+// PhoneDaemonOffSub says "Plug this phone into the computer with USB once to start it. After a restart it needs that once more; Wireless debugg…"
 // in the language of msgs.
 func (msgs Messages) PhoneDaemonOffSub() string {
 	return Catalog.Format(msgs.locale, "PhoneDaemonOffSub", nil)
-}
-
-// SetConnMode says "Wireless connection priority"
-// in the language the app shows.
-func SetConnMode() string { return In(i18n.Locale()).SetConnMode() }
-
-// SetConnMode says "Wireless connection priority"
-// in the language of msgs.
-func (msgs Messages) SetConnMode() string {
-	return Catalog.Format(msgs.locale, "SetConnMode", nil)
-}
-
-// SetConnModeSub says "Choose between Wireless debugging and the Companion service, or use Companion only"
-// in the language the app shows.
-func SetConnModeSub() string { return In(i18n.Locale()).SetConnModeSub() }
-
-// SetConnModeSub says "Choose between Wireless debugging and the Companion service, or use Companion only"
-// in the language of msgs.
-func (msgs Messages) SetConnModeSub() string {
-	return Catalog.Format(msgs.locale, "SetConnModeSub", nil)
-}
-
-// ConnModeBothADB says "ADB first"
-// in the language the app shows.
-func ConnModeBothADB() string { return In(i18n.Locale()).ConnModeBothADB() }
-
-// ConnModeBothADB says "ADB first"
-// in the language of msgs.
-func (msgs Messages) ConnModeBothADB() string {
-	return Catalog.Format(msgs.locale, "ConnModeBothADB", nil)
-}
-
-// ConnModeBothComp says "Companion first"
-// in the language the app shows.
-func ConnModeBothComp() string { return In(i18n.Locale()).ConnModeBothComp() }
-
-// ConnModeBothComp says "Companion first"
-// in the language of msgs.
-func (msgs Messages) ConnModeBothComp() string {
-	return Catalog.Format(msgs.locale, "ConnModeBothComp", nil)
-}
-
-// ConnModeCompOnly says "Companion only"
-// in the language the app shows.
-func ConnModeCompOnly() string { return In(i18n.Locale()).ConnModeCompOnly() }
-
-// ConnModeCompOnly says "Companion only"
-// in the language of msgs.
-func (msgs Messages) ConnModeCompOnly() string {
-	return Catalog.Format(msgs.locale, "ConnModeCompOnly", nil)
-}
-
-// SetAutoSwitch says "Auto fast-switch and upgrade back to ADB"
-// in the language the app shows.
-func SetAutoSwitch() string { return In(i18n.Locale()).SetAutoSwitch() }
-
-// SetAutoSwitch says "Auto fast-switch and upgrade back to ADB"
-// in the language of msgs.
-func (msgs Messages) SetAutoSwitch() string {
-	return Catalog.Format(msgs.locale, "SetAutoSwitch", nil)
-}
-
-// SetAutoSwitchSub says "Automatically fall back to Companion during 5G switches and upgrade back when Wi-Fi ADB returns"
-// in the language the app shows.
-func SetAutoSwitchSub() string { return In(i18n.Locale()).SetAutoSwitchSub() }
-
-// SetAutoSwitchSub says "Automatically fall back to Companion during 5G switches and upgrade back when Wi-Fi ADB returns"
-// in the language of msgs.
-func (msgs Messages) SetAutoSwitchSub() string {
-	return Catalog.Format(msgs.locale, "SetAutoSwitchSub", nil)
 }
 
 // CardSwitchingCompanion says "Switching {name} to Companion…"
@@ -5558,21 +5478,21 @@ func (msgs Messages) CardEnhancedReady() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedReady", nil)
 }
 
-// CardEnhancedWifiHint says "On Wi-Fi · click DeX or App window for one-time activation"
+// CardEnhancedWifiHint says "Wireless debugging is on · AndroFuse starts Enhanced mode over it once, then turns it off"
 // in the language the app shows.
 func CardEnhancedWifiHint() string { return In(i18n.Locale()).CardEnhancedWifiHint() }
 
-// CardEnhancedWifiHint says "On Wi-Fi · click DeX or App window for one-time activation"
+// CardEnhancedWifiHint says "Wireless debugging is on · AndroFuse starts Enhanced mode over it once, then turns it off"
 // in the language of msgs.
 func (msgs Messages) CardEnhancedWifiHint() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedWifiHint", nil)
 }
 
-// CardEnhancedNeedsSetup says "View screen works now · DeX needs one-time activation"
+// CardEnhancedNeedsSetup says "Enhanced mode stopped (the phone restarted) · plug it in with USB once to start it again"
 // in the language the app shows.
 func CardEnhancedNeedsSetup() string { return In(i18n.Locale()).CardEnhancedNeedsSetup() }
 
-// CardEnhancedNeedsSetup says "View screen works now · DeX needs one-time activation"
+// CardEnhancedNeedsSetup says "Enhanced mode stopped (the phone restarted) · plug it in with USB once to start it again"
 // in the language of msgs.
 func (msgs Messages) CardEnhancedNeedsSetup() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedNeedsSetup", nil)
@@ -6028,21 +5948,21 @@ func (msgs Messages) ActivateWifiPairBtn() string {
 	return Catalog.Format(msgs.locale, "ActivateWifiPairBtn", nil)
 }
 
-// ActivateWifiOffOptionA says "Option 1: Turn on Wireless debugging once"
+// ActivateWifiOffOptionA says "Or turn on Wireless debugging for a moment"
 // in the language the app shows.
 func ActivateWifiOffOptionA() string { return In(i18n.Locale()).ActivateWifiOffOptionA() }
 
-// ActivateWifiOffOptionA says "Option 1: Turn on Wireless debugging once"
+// ActivateWifiOffOptionA says "Or turn on Wireless debugging for a moment"
 // in the language of msgs.
 func (msgs Messages) ActivateWifiOffOptionA() string {
 	return Catalog.Format(msgs.locale, "ActivateWifiOffOptionA", nil)
 }
 
-// ActivateWifiOffOptionASub says "Open Settings › Developer options › Wireless debugging on your phone. This screen will continue automatically."
+// ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging. Once Enhanced mode runs, AndroFuse turns it off again."
 // in the language the app shows.
 func ActivateWifiOffOptionASub() string { return In(i18n.Locale()).ActivateWifiOffOptionASub() }
 
-// ActivateWifiOffOptionASub says "Open Settings › Developer options › Wireless debugging on your phone. This screen will continue automatically."
+// ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging. Once Enhanced mode runs, AndroFuse turns it off again."
 // in the language of msgs.
 func (msgs Messages) ActivateWifiOffOptionASub() string {
 	return Catalog.Format(msgs.locale, "ActivateWifiOffOptionASub", nil)
@@ -6058,11 +5978,11 @@ func (msgs Messages) ActivateUSBSub() string {
 	return Catalog.Format(msgs.locale, "ActivateUSBSub", nil)
 }
 
-// ActivateOptionUSBBrief says "Option 2: Connect briefly via USB cable"
+// ActivateOptionUSBBrief says "Or plug in a USB cable"
 // in the language the app shows.
 func ActivateOptionUSBBrief() string { return In(i18n.Locale()).ActivateOptionUSBBrief() }
 
-// ActivateOptionUSBBrief says "Option 2: Connect briefly via USB cable"
+// ActivateOptionUSBBrief says "Or plug in a USB cable"
 // in the language of msgs.
 func (msgs Messages) ActivateOptionUSBBrief() string {
 	return Catalog.Format(msgs.locale, "ActivateOptionUSBBrief", nil)
@@ -6078,11 +5998,11 @@ func (msgs Messages) ActivateCellularTitle() string {
 	return Catalog.Format(msgs.locale, "ActivateCellularTitle", nil)
 }
 
-// ActivateCellularBody says "Due to Android system rules, the first activation after a phone reboot needs a brief USB cable or Wi-Fi connection. A…"
+// ActivateCellularBody says "Android lets an app start Enhanced mode only over adb, so after each phone restart it needs a USB cable once (or Wire…"
 // in the language the app shows.
 func ActivateCellularBody() string { return In(i18n.Locale()).ActivateCellularBody() }
 
-// ActivateCellularBody says "Due to Android system rules, the first activation after a phone reboot needs a brief USB cable or Wi-Fi connection. A…"
+// ActivateCellularBody says "Android lets an app start Enhanced mode only over adb, so after each phone restart it needs a USB cable once (or Wire…"
 // in the language of msgs.
 func (msgs Messages) ActivateCellularBody() string {
 	return Catalog.Format(msgs.locale, "ActivateCellularBody", nil)
@@ -6118,16 +6038,6 @@ func (msgs Messages) CardOfflineSuggestCompanion() string {
 	return Catalog.Format(msgs.locale, "CardOfflineSuggestCompanion", nil)
 }
 
-// CardSuggestWirelessADB says "Enhanced mode is paired. Also pair Wireless debugging (ADB) for smoother Wi-Fi streaming."
-// in the language the app shows.
-func CardSuggestWirelessADB() string { return In(i18n.Locale()).CardSuggestWirelessADB() }
-
-// CardSuggestWirelessADB says "Enhanced mode is paired. Also pair Wireless debugging (ADB) for smoother Wi-Fi streaming."
-// in the language of msgs.
-func (msgs Messages) CardSuggestWirelessADB() string {
-	return Catalog.Format(msgs.locale, "CardSuggestWirelessADB", nil)
-}
-
 // ActionPairEnhancedShort says "Pair Enhanced"
 // in the language the app shows.
 func ActionPairEnhancedShort() string { return In(i18n.Locale()).ActionPairEnhancedShort() }
@@ -6136,16 +6046,6 @@ func ActionPairEnhancedShort() string { return In(i18n.Locale()).ActionPairEnhan
 // in the language of msgs.
 func (msgs Messages) ActionPairEnhancedShort() string {
 	return Catalog.Format(msgs.locale, "ActionPairEnhancedShort", nil)
-}
-
-// ActionPairWirelessADBShort says "Pair Wireless ADB"
-// in the language the app shows.
-func ActionPairWirelessADBShort() string { return In(i18n.Locale()).ActionPairWirelessADBShort() }
-
-// ActionPairWirelessADBShort says "Pair Wireless ADB"
-// in the language of msgs.
-func (msgs Messages) ActionPairWirelessADBShort() string {
-	return Catalog.Format(msgs.locale, "ActionPairWirelessADBShort", nil)
 }
 
 // ActionMenuPairEnhanced says "Pair Enhanced mode…"
@@ -6246,4 +6146,66 @@ func ActionDone() string { return In(i18n.Locale()).ActionDone() }
 // in the language of msgs.
 func (msgs Messages) ActionDone() string {
 	return Catalog.Format(msgs.locale, "ActionDone", nil)
+}
+
+// EnhancedNeedsUSB says "Plug {name} in with USB once to bring its Enhanced mode up to date."
+// in the language the app shows.
+func EnhancedNeedsUSB(name string) string { return In(i18n.Locale()).EnhancedNeedsUSB(name) }
+
+// EnhancedNeedsUSB says "Plug {name} in with USB once to bring its Enhanced mode up to date."
+// in the language of msgs.
+func (msgs Messages) EnhancedNeedsUSB(name string) string {
+	return Catalog.Format(msgs.locale, "EnhancedNeedsUSB", map[string]any{"name": name})
+}
+
+// EnhancedModeLabel says "Enhanced mode"
+// in the language the app shows.
+func EnhancedModeLabel() string { return In(i18n.Locale()).EnhancedModeLabel() }
+
+// EnhancedModeLabel says "Enhanced mode"
+// in the language of msgs.
+func (msgs Messages) EnhancedModeLabel() string {
+	return Catalog.Format(msgs.locale, "EnhancedModeLabel", nil)
+}
+
+// WirelessDebugTurnedOff says "Enhanced mode runs on {name}, so AndroFuse turned Wireless debugging off again."
+// in the language the app shows.
+func WirelessDebugTurnedOff(name string) string {
+	return In(i18n.Locale()).WirelessDebugTurnedOff(name)
+}
+
+// WirelessDebugTurnedOff says "Enhanced mode runs on {name}, so AndroFuse turned Wireless debugging off again."
+// in the language of msgs.
+func (msgs Messages) WirelessDebugTurnedOff(name string) string {
+	return Catalog.Format(msgs.locale, "WirelessDebugTurnedOff", map[string]any{"name": name})
+}
+
+// PhoneADBNotNeeded says "Enhanced mode runs, so this phone does not need Wireless debugging"
+// in the language the app shows.
+func PhoneADBNotNeeded() string { return In(i18n.Locale()).PhoneADBNotNeeded() }
+
+// PhoneADBNotNeeded says "Enhanced mode runs, so this phone does not need Wireless debugging"
+// in the language of msgs.
+func (msgs Messages) PhoneADBNotNeeded() string {
+	return Catalog.Format(msgs.locale, "PhoneADBNotNeeded", nil)
+}
+
+// PhoneADBTurnOff says "Turn off"
+// in the language the app shows.
+func PhoneADBTurnOff() string { return In(i18n.Locale()).PhoneADBTurnOff() }
+
+// PhoneADBTurnOff says "Turn off"
+// in the language of msgs.
+func (msgs Messages) PhoneADBTurnOff() string {
+	return Catalog.Format(msgs.locale, "PhoneADBTurnOff", nil)
+}
+
+// RouteUSBWithEnhanced says "USB · continues through Enhanced mode when unplugged"
+// in the language the app shows.
+func RouteUSBWithEnhanced() string { return In(i18n.Locale()).RouteUSBWithEnhanced() }
+
+// RouteUSBWithEnhanced says "USB · continues through Enhanced mode when unplugged"
+// in the language of msgs.
+func (msgs Messages) RouteUSBWithEnhanced() string {
+	return Catalog.Format(msgs.locale, "RouteUSBWithEnhanced", nil)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -102,39 +101,42 @@ type SessionWindow struct {
 	shown        int
 	updateQueued atomic.Bool
 
-	mu            sync.Mutex
-	services      ui.Services
-	scrcpySess    *scrcpy.Session
-	dexSess       *dex.LoopbackSession
-	appGuard      *dex.AppGuardSession
-	miracastSess  *dex.MiracastSession
-	audioPlayer   *core.AudioPlayer
-	audioMuted    bool
-	recording     bool
-	recordPath    string
-	lastClipText  string
-	clipSeq       uint64
-	noteTimer     *time.Timer
-	touchMode     bool
-	screenOff     bool
-	telemOpen     bool                  // the header's telemetry popover
-	closed        chan struct{}         // closed once Close released the stream, its leases and audio
-	camBridge     *avbridge.MJPEGServer // a camera session's loopback MJPEG bridge (set before streaming)
-	switching     bool                  // Switch camera or auto-upgrade is replacing the stream
-	reconnecting  bool
-	reconnectMsg  string
-	canReconnect  bool
-	statusNote    string
-	negotiatedW   int
-	negotiatedH   int
-	measuredFPS   float64
-	avgDecodeUs   int64
-	hwAccelerated bool
-	codecLabel    string
-	surfaceBox    ui.Rect
-	lastResizeBox ui.Rect
-	resizeTimer   *time.Timer
-	closing       bool
+	mu           sync.Mutex
+	services     ui.Services
+	scrcpySess   *scrcpy.Session
+	dexSess      *dex.LoopbackSession
+	appGuard     *dex.AppGuardSession
+	miracastSess *dex.MiracastSession
+	audioPlayer  *core.AudioPlayer
+	audioMuted   bool
+	recording    bool
+	recordPath   string
+	lastClipText string
+	clipSeq      uint64
+	noteTimer    *time.Timer
+	touchMode    bool
+	screenOff    bool
+	telemOpen    bool                  // the header's telemetry popover
+	closed       chan struct{}         // closed once Close released the stream, its leases and audio
+	camBridge    *avbridge.MJPEGServer // a camera session's loopback MJPEG bridge (set before streaming)
+	// daemonDexToken names the Native DeX desktop an Enhanced mode session shows; closing the
+	// window ends it at once instead of after the daemon's grace period.
+	daemonDexToken string
+	switching      bool // Switch camera or auto-upgrade is replacing the stream
+	reconnecting   bool
+	reconnectMsg   string
+	canReconnect   bool
+	statusNote     string
+	negotiatedW    int
+	negotiatedH    int
+	measuredFPS    float64
+	avgDecodeUs    int64
+	hwAccelerated  bool
+	codecLabel     string
+	surfaceBox     ui.Rect
+	lastResizeBox  ui.Rect
+	resizeTimer    *time.Timer
+	closing        bool
 	// docked sessions draw in a main-window pane; docking is set while their own window
 	// closes to dock, so closing it does not end the session.
 	docked     bool
@@ -354,7 +356,6 @@ func (sw *SessionWindow) watchScrcpyEnd(s *scrcpy.Session) {
 		sw.dexSess.Ready().CtrlPort > 0 &&
 		sw.app != nil
 	canReconn := sw.app != nil && sw.spec.DeviceKey != "" && sw.canAutoReconnectMode()
-	wasCompanion := sw.spec.Transport == "Companion"
 	sw.mu.Unlock()
 	if closing || !isCurrent || sw.switchingNow() {
 		return
@@ -363,14 +364,9 @@ func (sw *SessionWindow) watchScrcpyEnd(s *scrcpy.Session) {
 		sw.attemptDeXGraceHandoff(s)
 		return
 	}
-	if canReconn && (sw.app.autoSwitchOn() || wasCompanion) {
+	if canReconn {
 		sw.attemptFastReconnect(s)
 		return
-	}
-	if canReconn {
-		sw.mu.Lock()
-		sw.canReconnect = true
-		sw.mu.Unlock()
 	}
 	if err := s.Err(); err != nil {
 		if sw.app != nil {
@@ -383,8 +379,8 @@ func (sw *SessionWindow) watchScrcpyEnd(s *scrcpy.Session) {
 	sw.setStatusNote(L.SessionEnded())
 }
 
-// ReconnectNow manually re-establishes an interrupted DeX, mirror, or app session according to
-// the active ConnectionMode preference.
+// ReconnectNow manually re-establishes an interrupted DeX, mirror, or app session: over adb when
+// the phone may use it, else through Enhanced mode.
 func (sw *SessionWindow) ReconnectNow() {
 	sw.mu.Lock()
 	cur := sw.scrcpySess
@@ -422,38 +418,18 @@ func (sw *SessionWindow) attemptFastReconnect(failedSess *scrcpy.Session) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		mode := app.connectionMode()
-		switch mode {
-		case ConnBothCompanion:
-			if newSess, err := sw.openCompanionReplacement(ctx); err == nil {
-				cancel()
-				sw.replaceSession(failedSess, newSess, nil, "Companion", "", L.SessionReconnectedCompanion())
-				return
-			}
-			if newSess, newDex, tLbl, ser, err := sw.openADBReplacement(ctx, false); err == nil {
-				cancel()
-				sw.replaceSession(failedSess, newSess, newDex, tLbl, ser, L.SessionSwitchedADB(tLbl))
-				app.RefreshDevices()
-				return
-			}
-		case ConnCompanionOnly:
-			if newSess, err := sw.openCompanionReplacement(ctx); err == nil {
-				cancel()
-				sw.replaceSession(failedSess, newSess, nil, "Companion", "", L.SessionReconnectedCompanion())
-				return
-			}
-		default:
-			if newSess, newDex, tLbl, ser, err := sw.openADBReplacement(ctx, true); err == nil {
-				cancel()
-				sw.replaceSession(failedSess, newSess, newDex, tLbl, ser, L.SessionSwitchedADB(tLbl))
-				app.RefreshDevices()
-				return
-			}
-			if newSess, err := sw.openCompanionReplacement(ctx); err == nil {
-				cancel()
-				sw.replaceSession(failedSess, newSess, nil, "Companion", "", L.SessionReconnectedCompanion())
-				return
-			}
+		// adb first: a USB cable for a phone with Enhanced mode (mayUseWirelessADB keeps it off
+		// Wireless debugging), any adb route for one without; then Enhanced mode.
+		if newSess, newDex, tLbl, ser, err := sw.openADBReplacement(ctx, true); err == nil {
+			cancel()
+			sw.replaceSession(failedSess, newSess, newDex, tLbl, ser, L.SessionSwitchedADB(tLbl))
+			app.RefreshDevices()
+			return
+		}
+		if newSess, err := sw.openCompanionReplacement(ctx); err == nil {
+			cancel()
+			sw.replaceSession(failedSess, newSess, nil, "Companion", "", L.SessionReconnectedCompanion())
+			return
 		}
 		cancel()
 		time.Sleep(1500 * time.Millisecond)
@@ -469,8 +445,8 @@ func (sw *SessionWindow) attemptFastReconnect(failedSess *scrcpy.Session) {
 	sw.setStatusNote(L.SessionEnded())
 }
 
-// watchAutoUpgrade monitors a Companion session and automatically upgrades it back to Wi-Fi or USB
-// ADB when ConnectionMode is Both (ADB first) and AutoSwitch is enabled.
+// watchAutoUpgrade monitors a Companion session and moves it to adb once the phone is plugged in
+// over USB (mayUseWirelessADB keeps a phone with Enhanced mode off Wireless debugging).
 func (sw *SessionWindow) watchAutoUpgrade(compSess *scrcpy.Session) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -489,7 +465,7 @@ func (sw *SessionWindow) watchAutoUpgrade(compSess *scrcpy.Session) {
 			return
 		}
 		app := sw.app
-		if app == nil || app.connectionMode() != ConnBothADB || !app.autoSwitchOn() || reconn {
+		if app == nil || reconn {
 			continue
 		}
 		pCtx, pCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -807,28 +783,17 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 	}
 }
 
+// openCompanionReplacement opens sw's kind of session again through Enhanced mode (the
+// Companion and its UID 2000 daemon); a Native DeX desktop kept by the daemon after the stream
+// broke comes back as it was.
 func (sw *SessionWindow) openCompanionReplacement(ctx context.Context) (*scrcpy.Session, error) {
 	app := sw.app
-	devKey := sw.spec.DeviceKey
-	r, ok := app.RememberedFor(devKey)
-	if !ok || r.Companion == nil {
-		return nil, fmt.Errorf("companion not paired")
-	}
-	b := *r.Companion
-	tok, err := openSecret(b.SealedToken)
+	d, err := app.reachDaemon(ctx, sw.spec.DeviceKey)
 	if err != nil {
 		return nil, err
 	}
-	keys, addr, err := app.findCompanion(ctx, devKey, b, string(tok))
-	if err != nil {
-		return nil, err
-	}
-	st, stErr := keys.GetStatus(ctx)
-	_ = keys.Close()
-	if stErr != nil {
-		return nil, stErr
-	}
-	if !st.DaemonReady {
+	defer d.close()
+	if !d.st.DaemonReady {
 		return nil, fmt.Errorf("daemon not ready")
 	}
 	app.rt.coreMu.Lock()
@@ -837,130 +802,71 @@ func (sw *SessionWindow) openCompanionReplacement(ctx context.Context) (*scrcpy.
 	if err != nil {
 		return nil, err
 	}
-
-	desktop := sw.spec.Mode == SessionModeDeX || sw.spec.Mode == SessionModeDeXFallback
-	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := app.companionStreamProfile(b.MeshHost, addr, desktop)
 	var (
-		vidConn, ctrlConn net.Conn
-		cfg               scrcpy.LaunchConfig
+		ds  companion.DaemonStreams
+		cfg scrcpy.LaunchConfig
 	)
 	switch sw.spec.Mode {
 	case SessionModeDeX, SessionModeDeXFallback:
-		if !st.DaemonTrustedDisplay {
-			return nil, fmt.Errorf("daemon trusted display unavailable")
-		}
-		dexSpec, fallbackDisp := "dex:1920x1080/160", "1920x1080/200"
-		initW, initH := uint32(1920), uint32(1080)
-		if relayed {
-			dexSpec, fallbackDisp = "dex:1280x720/140", "1280x720/160"
-			initW, initH = 1280, 720
-		}
-		newDisplay, flexDisplay := fallbackDisp, true
-		if sw.spec.Mode == SessionModeDeX && isSamsungRemembered(r) {
-			vidConn, ctrlConn, err = companion.DialDaemonStream(ctx, addr, string(tok), b.Fingerprint, companion.DaemonStreamRequest{
-				BitRate:    bitRate,
-				MaxFPS:     maxFPS,
-				Codec:      codecStr,
-				NewDisplay: dexSpec,
-				Control:    true,
-			})
-			if err == nil {
-				newDisplay, flexDisplay = "", false
-			}
-		}
-		if vidConn == nil {
-			vidConn, ctrlConn, err = companion.DialDaemonStream(ctx, addr, string(tok), b.Fingerprint, companion.DaemonStreamRequest{
-				BitRate:     bitRate,
-				MaxFPS:      maxFPS,
-				Codec:       codecStr,
-				NewDisplay:  fallbackDisp,
-				FlexDisplay: true,
-				Control:     true,
-			})
-		}
-		cfg = scrcpy.LaunchConfig{
-			SessionID:     sw.spec.ID,
-			NewDisplay:    newDisplay,
-			FlexDisplay:   flexDisplay,
-			EnableControl: true,
-			MaxFPS:        float64(maxFPS),
-			CodecID:       codecID,
-			VideoBitRate:  bitRate,
-			InitialWidth:  initW,
-			InitialHeight: initH,
-		}
+		ds, cfg, _, _, err = app.daemonDesktopOpen(ctx, d, sw.spec.Mode == SessionModeDeX, "")
 	case SessionModeApp:
-		if !st.DaemonTrustedDisplay {
-			return nil, fmt.Errorf("daemon trusted display unavailable")
-		}
 		startArg := strings.TrimSpace(sw.spec.AppPackage)
 		if startArg != "" && !strings.HasPrefix(startArg, "+") {
 			startArg = "+" + startArg
 		}
-		newDisp := fmt.Sprintf("%dx%d/%d", appWinInitW, appWinInitH, appWinInitDPI)
-		vidConn, ctrlConn, err = companion.DialDaemonStream(ctx, addr, string(tok), b.Fingerprint, companion.DaemonStreamRequest{
-			BitRate:               bitRate,
-			MaxFPS:                maxFPS,
-			Codec:                 codecStr,
-			NewDisplay:            newDisp,
-			HideSystemDecorations: true,
-			FlexDisplay:           true,
-			StartApp:              startArg,
-			Control:               true,
-		})
-		cfg = scrcpy.LaunchConfig{
-			SessionID:             sw.spec.ID,
-			NewDisplay:            newDisp,
-			FlexDisplay:           true,
-			HideSystemDecorations: true,
-			StartAppPackage:       startArg,
-			EnableControl:         true,
-			MaxFPS:                float64(maxFPS),
-			CodecID:               codecID,
-			VideoBitRate:          bitRate,
-			InitialWidth:          uint32(appWinInitW),
-			InitialHeight:         uint32(appWinInitH),
-		}
+		ds, cfg, _, _, err = app.daemonAppOpen(ctx, d, startArg)
 	default:
-		vidConn, ctrlConn, err = companion.DialDaemonStream(ctx, addr, string(tok), b.Fingerprint, companion.DaemonStreamRequest{
-			MaxSize: maxSize,
-			BitRate: bitRate,
-			MaxFPS:  maxFPS,
-			Codec:   codecStr,
-			Control: true,
-		})
-		cfg = scrcpy.LaunchConfig{
-			SessionID:     sw.spec.ID,
-			EnableControl: true,
-			MaxSize:       maxSize,
-			MaxFPS:        float64(maxFPS),
-			CodecID:       codecID,
-			InitialWidth:  1080,
-			InitialHeight: 1920,
-		}
+		ds, cfg, _, err = app.daemonMirrorOpen(ctx, d)
 	}
 	if err != nil {
 		return nil, err
 	}
-	var vSess *scrcpy.Session
-	cfg.OnFrame = func(f core.NV12Frame) {
-		if vSess != nil {
-			st := vSess.Stats()
-			sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-		} else {
-			sw.PushNV12(f, 0, int64(f.DecodeUs))
-		}
+	cfg.SessionID = sw.spec.ID
+	return app.startDaemonScrcpy(lib, sw, ds, cfg, nil)
+}
+
+// handoffDeXToDaemon moves sw's adb Native DeX desktop to Enhanced mode after the cable came
+// out: the phone's daemon attaches to the DeX helper's loopback control port within its grace
+// window, so the same desktop keeps going without Wireless debugging.
+// Returns: whether the desktop now shows through Enhanced mode.
+func (sw *SessionWindow) handoffDeXToDaemon(failedSess *scrcpy.Session, dSess *dex.LoopbackSession) bool {
+	app := sw.app
+	if r, ok := app.RememberedFor(sw.spec.DeviceKey); !ok || r.Companion == nil {
+		return false
 	}
-	cfg.OnClipboard = sw.OnDeviceClipboard
-	vSess, err = scrcpy.StartFromConns(lib, nil, nil, 0, 0, nil, vidConn, ctrlConn, true, cfg)
+	spec := dSess.HandoffSpec()
+	if spec == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	d, err := app.reachDaemon(ctx, sw.spec.DeviceKey)
 	if err != nil {
-		_ = vidConn.Close()
-		if ctrlConn != nil {
-			_ = ctrlConn.Close()
-		}
-		return nil, err
+		return false
 	}
-	return vSess, nil
+	defer d.close()
+	if !d.st.DaemonReady || d.st.DaemonProto < companion.DaemonProtoAV {
+		return false
+	}
+	app.rt.coreMu.Lock()
+	lib, err := app.ensureCoreLocked()
+	app.rt.coreMu.Unlock()
+	if err != nil {
+		return false
+	}
+	// The adb pipe must end before the helper accepts another controller.
+	dSess.Release()
+	ds, cfg, _, _, err := app.daemonDesktopOpen(ctx, d, true, spec)
+	if err != nil {
+		return false
+	}
+	cfg.SessionID = sw.spec.ID + "-vid"
+	newSess, err := app.startDaemonScrcpy(lib, sw, ds, cfg, nil)
+	if err != nil {
+		return false
+	}
+	sw.replaceSession(failedSess, newSess, nil, "Companion", "", L.DeXReattached(L.EnhancedModeLabel()))
+	return true
 }
 
 func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
@@ -993,6 +899,7 @@ func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
 		graceSec = 30
 	}
 	deadline := time.Now().Add(time.Duration(graceSec) * time.Second)
+	triedDaemon := false
 	for time.Now().Before(deadline) {
 		sw.mu.Lock()
 		stillSame := !sw.closing && sw.scrcpySess == failedSess
@@ -1009,6 +916,13 @@ func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
 			cand, ok = app.findLiveTransportFor(qCtx, client, devKey, prevSerial)
 		}
 		qCancel()
+		if !ok && !triedDaemon {
+			// A phone with Enhanced mode continues through its daemon, not Wireless debugging.
+			triedDaemon = true
+			if sw.handoffDeXToDaemon(failedSess, dSess) {
+				return
+			}
+		}
 		if ok {
 			rCtx, rCancel := context.WithTimeout(context.Background(), 12*time.Second)
 			ready, rErr := dSess.Reattach(rCtx, cand.Serial)
@@ -1331,10 +1245,15 @@ func (sw *SessionWindow) Close() {
 	guard := sw.appGuard
 	m := sw.miracastSess
 	ap := sw.audioPlayer
+	dexToken := sw.daemonDexToken
 	sw.appGuard = nil
 	sw.audioPlayer = nil
 	win := sw.win
 	sw.mu.Unlock()
+
+	if dexToken != "" && sw.app != nil {
+		sw.app.dropDaemonDeX(sw.spec.DeviceKey, dexToken)
+	}
 
 	if sw.app != nil {
 		sw.app.removeSession(sw.spec.ID)

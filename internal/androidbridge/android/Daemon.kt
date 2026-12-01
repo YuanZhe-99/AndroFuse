@@ -12,8 +12,6 @@ package dev.mygo
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
-import android.net.LocalServerSocket
-import android.net.LocalSocket
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
@@ -26,12 +24,9 @@ import android.system.OsConstants
 import org.json.JSONObject
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.InputStream
-import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Arrays
-import java.util.concurrent.ConcurrentHashMap
 
 /** Exported ContentProvider receiving the daemon's scoped `IBinder` from UID 2000. */
 class AndroFuseDaemonProvider : ContentProvider() {
@@ -73,33 +68,14 @@ object AndroFuseDaemon {
     private const val TX_CLOSE_SESSION = IBinder.FIRST_CALL_TRANSACTION + 5
     private const val TX_LIST_APPS = IBinder.FIRST_CALL_TRANSACTION + 6
 
-    private class BridgeSession(
-        val id: String,
-        val videoPfd: ParcelFileDescriptor,
-        val ctrlPfd: ParcelFileDescriptor?,
-        val videoServer: LocalServerSocket,
-        val ctrlServer: LocalServerSocket?
-    ) {
-        @Volatile var closed = false
-        @Volatile var videoSock: LocalSocket? = null
-        @Volatile var ctrlSock: LocalSocket? = null
-
-        fun closeLocal() {
-            if (closed) return
-            closed = true
-            try { videoSock?.close() } catch (_: Throwable) {}
-            try { ctrlSock?.close() } catch (_: Throwable) {}
-            try { videoServer.close() } catch (_: Throwable) {}
-            try { ctrlServer?.close() } catch (_: Throwable) {}
-            try { videoPfd.close() } catch (_: Throwable) {}
-            try { ctrlPfd?.close() } catch (_: Throwable) {}
-        }
-    }
+    private const val TX_WIFI_DEBUG_OFF = IBinder.FIRST_CALL_TRANSACTION + 7
+    private const val TX_RESTORE_FILE = IBinder.FIRST_CALL_TRANSACTION + 8
+    private const val TX_INSTALL_APK = IBinder.FIRST_CALL_TRANSACTION + 9
+    private const val TX_DROP_DEX = IBinder.FIRST_CALL_TRANSACTION + 10
 
     private val lock = Any()
     private val rng = SecureRandom()
     private val clientToken = Binder()
-    private val sessions = ConcurrentHashMap<String, BridgeSession>()
     private var remote: IBinder? = null
     private var deathRecipient: IBinder.DeathRecipient? = null
     private var lastStatus: JSONObject = emptyStatus()
@@ -205,9 +181,6 @@ object AndroFuseDaemon {
 
     fun stopDaemon(): Boolean {
         val b = synchronized(lock) { remote } ?: return false
-        for (sid in sessions.keys.toList()) {
-            sessions.remove(sid)?.closeLocal()
-        }
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         return try {
@@ -228,6 +201,12 @@ object AndroFuseDaemon {
         }
     }
 
+    /**
+     * Opens a scrcpy-server session in the daemon and returns the local ends of its socketpairs as
+     * raw descriptors (`video_fd`, `ctrl_fd`, `audio_fd`) that the Go Companion in this same process
+     * adopts, so stream bytes cross no extra local socket or copy thread here.
+     * Ownership: each returned descriptor is detached and belongs to the caller, who must close it.
+     */
     fun openSession(
         maxSize: Int,
         bitRate: Int,
@@ -238,59 +217,33 @@ object AndroFuseDaemon {
         flexDisplay: Boolean,
         displayId: Int,
         control: Boolean,
-        startApp: String = ""
+        startApp: String = "",
+        audio: Boolean = false,
+        videoSource: String = "",
+        cameraFacing: String = "",
+        cameraSize: String = "",
+        cameraFps: Int = 0,
+        audioSource: String = ""
     ): JSONObject {
         val b = synchronized(lock) { remote }
             ?: return JSONObject().put("ok", false).put("error", "uid=2000 daemon is not attached")
         val sid = String.format("%08x", rng.nextInt(0x7fffffff))
-        val videoSockName = "androfuse-dvid-$sid"
-        val ctrlSockName = if (control) "androfuse-dctrl-$sid" else ""
-
-        var localVid: ParcelFileDescriptor? = null
-        var remoteVid: ParcelFileDescriptor? = null
-        var localCtrl: ParcelFileDescriptor? = null
-        var remoteCtrl: ParcelFileDescriptor? = null
-        var vidServer: LocalServerSocket? = null
-        var ctrlServer: LocalServerSocket? = null
-
+        var vid: Array<ParcelFileDescriptor>? = null
+        var ctrl: Array<ParcelFileDescriptor>? = null
+        var aud: Array<ParcelFileDescriptor>? = null
         try {
-            val v0 = java.io.FileDescriptor()
-            val v1 = java.io.FileDescriptor()
-            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_STREAM, 0, v0, v1)
-            try {
-                localVid = ParcelFileDescriptor.dup(v0)
-                remoteVid = ParcelFileDescriptor.dup(v1)
-            } finally {
-                try { Os.close(v0) } catch (_: Throwable) {}
-                try { Os.close(v1) } catch (_: Throwable) {}
-            }
-
-            if (control) {
-                val c0 = java.io.FileDescriptor()
-                val c1 = java.io.FileDescriptor()
-                Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_STREAM, 0, c0, c1)
-                try {
-                    localCtrl = ParcelFileDescriptor.dup(c0)
-                    remoteCtrl = ParcelFileDescriptor.dup(c1)
-                } finally {
-                    try { Os.close(c0) } catch (_: Throwable) {}
-                    try { Os.close(c1) } catch (_: Throwable) {}
-                }
-            }
-
-            vidServer = LocalServerSocket(videoSockName)
-            if (control) {
-                ctrlServer = LocalServerSocket(ctrlSockName)
-            }
-
+            vid = socketPair()
+            if (control) ctrl = socketPair()
+            if (audio) aud = socketPair()
             val data = Parcel.obtain()
             val reply = Parcel.obtain()
+            var res = ""
             try {
                 data.writeInterfaceToken(DESCRIPTOR)
                 data.writeString(sid)
-                remoteVid.writeToParcel(data, 0)
-                data.writeInt(if (remoteCtrl != null) 1 else 0)
-                remoteCtrl?.writeToParcel(data, 0)
+                vid[1].writeToParcel(data, 0)
+                data.writeInt(if (ctrl != null) 1 else 0)
+                ctrl?.get(1)?.writeToParcel(data, 0)
                 data.writeInt(maxSize)
                 data.writeInt(bitRate)
                 data.writeInt(maxFps)
@@ -300,42 +253,45 @@ object AndroFuseDaemon {
                 data.writeInt(if (flexDisplay) 1 else 0)
                 data.writeInt(displayId)
                 data.writeString(startApp)
+                data.writeInt(if (aud != null) 1 else 0)
+                aud?.get(1)?.writeToParcel(data, 0)
+                data.writeString(videoSource)
+                data.writeString(cameraFacing)
+                data.writeString(cameraSize)
+                data.writeInt(cameraFps)
+                data.writeString(audioSource)
                 b.transact(TX_OPEN_SESSION, data, reply, 0)
                 reply.readException()
+                if (reply.dataAvail() > 0) res = reply.readString() ?: ""
             } finally {
                 data.recycle()
                 reply.recycle()
-                try { remoteVid?.close() } catch (_: Throwable) {}
-                try { remoteCtrl?.close() } catch (_: Throwable) {}
-                remoteVid = null
-                remoteCtrl = null
+                for (p in listOfNotNull(vid[1], ctrl?.get(1), aud?.get(1))) {
+                    try { p.close() } catch (_: Throwable) {}
+                }
             }
-
-            val bs = BridgeSession(sid, localVid!!, localCtrl, vidServer, ctrlServer)
-            sessions[sid] = bs
-            startBridgeAccept(bs, vidServer, localVid, isVideo = true)
-            if (ctrlServer != null && localCtrl != null) {
-                startBridgeAccept(bs, ctrlServer, localCtrl, isVideo = false)
-            }
-
-            return JSONObject()
+            val out = JSONObject()
                 .put("ok", true)
                 .put("session_id", sid)
-                .put("video_socket", videoSockName)
-                .put("ctrl_socket", ctrlSockName)
+                .put("video_fd", vid[0].detachFd())
+                .put("ctrl_fd", ctrl?.get(0)?.detachFd() ?: -1)
+                .put("audio_fd", aud?.get(0)?.detachFd() ?: -1)
+            if (res.startsWith("{")) {
+                val r = JSONObject(res)
+                out.put("display_id", r.optInt("display_id", 0))
+                    .put("dex_resumed", r.optBoolean("dex_resumed", false))
+                    .put("dex_token", r.optString("dex_token", ""))
+            }
+            return out
         } catch (e: Exception) {
-            try { vidServer?.close() } catch (_: Throwable) {}
-            try { ctrlServer?.close() } catch (_: Throwable) {}
-            try { localVid?.close() } catch (_: Throwable) {}
-            try { localCtrl?.close() } catch (_: Throwable) {}
-            try { remoteVid?.close() } catch (_: Throwable) {}
-            try { remoteCtrl?.close() } catch (_: Throwable) {}
+            for (p in listOfNotNull(vid?.get(0), vid?.get(1), ctrl?.get(0), ctrl?.get(1), aud?.get(0), aud?.get(1))) {
+                try { p.close() } catch (_: Throwable) {}
+            }
             return JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
         }
     }
 
     fun closeSession(sessionId: String): Boolean {
-        sessions.remove(sessionId)?.closeLocal()
         val b = synchronized(lock) { remote } ?: return false
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
@@ -350,6 +306,89 @@ object AndroFuseDaemon {
         } finally {
             data.recycle()
             reply.recycle()
+        }
+    }
+
+    /** Ends the DeX desktop the daemon keeps for a while after its stream closed, when token names it. */
+    fun dropDeX(token: String): Boolean = simpleCall(TX_DROP_DEX) { it.writeString(token) } != null
+
+    /** Asks the daemon to turn Wireless debugging off (it never turns it on). */
+    fun wirelessDebugOff(): Boolean {
+        val reply = simpleCall(TX_WIFI_DEBUG_OFF) {} ?: return false
+        return reply == "1"
+    }
+
+    /**
+     * Streams the file at path to the daemon: kind "scrcpy" or "helper" restores that copy, "apk"
+     * installs a Companion update. Returns the daemon's JSON answer, or an error object.
+     */
+    fun sendFile(kind: String, path: String): JSONObject {
+        val b = synchronized(lock) { remote }
+            ?: return JSONObject().put("ok", false).put("error", "uid=2000 daemon is not attached")
+        var pair: Array<ParcelFileDescriptor>? = null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            pair = socketPair()
+            val local = pair[0]
+            Thread {
+                try {
+                    FileInputStream(path).use { fin ->
+                        FileOutputStream(local.fileDescriptor).use { fout -> fin.copyTo(fout, 64 * 1024) }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { local.close() } catch (_: Throwable) {}
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            data.writeInterfaceToken(DESCRIPTOR)
+            val code = if (kind == "apk") TX_INSTALL_APK else TX_RESTORE_FILE
+            if (code == TX_RESTORE_FILE) data.writeString(kind)
+            pair[1].writeToParcel(data, 0)
+            try { pair[1].close() } catch (_: Throwable) {}
+            b.transact(code, data, reply, 0)
+            reply.readException()
+            val raw = if (reply.dataAvail() > 0) reply.readString() ?: "" else ""
+            if (raw.startsWith("{")) JSONObject(raw) else JSONObject().put("ok", true)
+        } catch (e: Exception) {
+            try { pair?.get(0)?.close() } catch (_: Throwable) {}
+            JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    private fun simpleCall(code: Int, write: (Parcel) -> Unit): String? {
+        val b = synchronized(lock) { remote } ?: return null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(DESCRIPTOR)
+            write(data)
+            b.transact(code, data, reply, 0)
+            reply.readException()
+            if (reply.dataAvail() >= 4) reply.readInt().toString() else ""
+        } catch (_: Exception) {
+            null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    private fun socketPair(): Array<ParcelFileDescriptor> {
+        val fd0 = java.io.FileDescriptor()
+        val fd1 = java.io.FileDescriptor()
+        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_STREAM, 0, fd0, fd1)
+        try {
+            return arrayOf(ParcelFileDescriptor.dup(fd0), ParcelFileDescriptor.dup(fd1))
+        } finally {
+            try { Os.close(fd0) } catch (_: Throwable) {}
+            try { Os.close(fd1) } catch (_: Throwable) {}
         }
     }
 
@@ -401,49 +440,6 @@ object AndroFuseDaemon {
         }
     }
 
-    private fun startBridgeAccept(bs: BridgeSession, srv: LocalServerSocket, pfd: ParcelFileDescriptor, isVideo: Boolean) {
-        Thread({
-            try {
-                val sock = srv.accept()
-                if (bs.closed) {
-                    try { sock.close() } catch (_: Throwable) {}
-                    return@Thread
-                }
-                if (isVideo) {
-                    try { sock.receiveBufferSize = 64 * 1024 } catch (_: Throwable) {}
-                    try { sock.sendBufferSize = 64 * 1024 } catch (_: Throwable) {}
-                }
-                if (isVideo) bs.videoSock = sock else bs.ctrlSock = sock
-                pumpStreams(bs, FileInputStream(pfd.fileDescriptor), sock.outputStream, isVideo)
-                pumpStreams(bs, sock.inputStream, FileOutputStream(pfd.fileDescriptor), isVideo)
-            } catch (_: Throwable) {
-                if (isVideo) closeSession(bs.id)
-            }
-        }, "AndroFuse-Bridge-${if (isVideo) "vid" else "ctrl"}-${bs.id}").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    private fun pumpStreams(bs: BridgeSession, src: InputStream, dst: OutputStream, isVideo: Boolean) {
-        Thread({
-            val buf = ByteArray(32 * 1024)
-            try {
-                while (!bs.closed) {
-                    val n = src.read(buf)
-                    if (n <= 0) break
-                    dst.write(buf, 0, n)
-                }
-            } catch (_: Throwable) {
-            } finally {
-                if (isVideo) closeSession(bs.id)
-            }
-        }, "AndroFuse-Pipe-${bs.id}").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
     private fun registerClient(binder: IBinder) {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
@@ -472,6 +468,8 @@ object AndroFuseDaemon {
                 .put("ready", parsed.optBoolean("ok", false))
                 .put("pid", parsed.optInt("pid", 0))
                 .put("has_trusted_display", parsed.optBoolean("has_trusted_display", false))
+                .put("proto", parsed.optInt("proto", 1))
+                .put("parked_dex", parsed.optBoolean("parked_dex", false))
             synchronized(lock) {
                 out.put("fd_verified", lastStatus.optBoolean("fd_verified", false))
                 lastStatus = out

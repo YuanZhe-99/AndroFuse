@@ -19,6 +19,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math/big"
 	"net"
@@ -51,9 +52,18 @@ type Handler struct {
 	// OnTunnel opens a loopback connection to this phone's Wireless debugging port for a
 	// "tunnel.open" request; it refuses any other port (`INV-07`).
 	OnTunnel func(port int) (net.Conn, error)
-	// OnDaemonStream opens a scrcpy-server video (and optional control) stream through the
-	// persistent UID 2000 daemon for a `daemon.open` request (`PLAN` §9.2).
-	OnDaemonStream func(DaemonStreamRequest) (sessionID string, video net.Conn, ctrl net.Conn, closeFn func(), err error)
+	// OnDaemonStream opens a scrcpy-server video (and optional control and audio) stream through
+	// the persistent UID 2000 daemon for a `daemon.open` request (`PLAN` §9.2).
+	OnDaemonStream func(DaemonStreamRequest) (DaemonStream, error)
+	// OnDaemonDropDeX ends the Native DeX desktop the daemon keeps after its stream ended, when
+	// token names it (`daemon.dex.drop`).
+	OnDaemonDropDeX func(token string)
+	// OnWirelessDebugOff turns the phone's Wireless debugging off through the daemon and reports
+	// whether it is off (`adb.wireless_off`, `INV-07`).
+	OnWirelessDebugOff func() bool
+	// OnDaemonFile receives req.Size bytes from r, already checked against req.SHA256, and hands
+	// them to the daemon (`daemon.file`).
+	OnDaemonFile func(req DaemonFileRequest, r io.Reader) error
 	// OnListApps returns launchable applications on the phone for an `apps.list` request.
 	OnListApps func(AppListRequest) ([]DaemonAppEntry, error)
 	// OnPairRequest asks the phone's user to allow an adb-connected desktop; it blocks until
@@ -101,8 +111,26 @@ type authFailEntry struct {
 
 type pendingCtrlEntry struct {
 	conn      net.Conn
-	stop      func()
 	ownerHash string
+}
+
+// DaemonStream is one daemon session the phone side opened: its streams (Ctrl and Audio nil when
+// not asked for), what DaemonStreamResponse reports, and Close, which ends the session.
+type DaemonStream struct {
+	SessionID          string
+	Video, Ctrl, Audio net.Conn
+	DisplayID          int
+	DexResumed         bool
+	DexToken           string
+	Close              func()
+}
+
+// DaemonStreams is the desktop side of a daemon session (OpenDaemonStream).
+type DaemonStreams struct {
+	Video, Ctrl, Audio net.Conn
+	DisplayID          int
+	DexResumed         bool
+	DexToken           string
 }
 
 type bufferedConn struct {
@@ -546,6 +574,10 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			s.serveDaemonCtrl(streamConn, enc, env, ownerHash)
 			return
 		}
+		if env.Type == "daemon.file" {
+			s.serveDaemonFile(streamConn, enc, env)
+			return
+		}
 		resp := s.dispatch(env)
 		if err := enc.Encode(resp); err != nil {
 			return
@@ -736,6 +768,24 @@ func (s *Server) dispatch(env Envelope) Envelope {
 			return Envelope{ID: env.ID, Type: "av.push.res", Error: err.Error()}
 		}
 		return mustEnvelope(env.ID, "av.push.res", res)
+
+	case "daemon.dex.drop":
+		var req struct {
+			Token string `json:"token"`
+		}
+		_ = json.Unmarshal(env.Payload, &req)
+		if perms.ScreenShare && s.handler.OnDaemonDropDeX != nil && req.Token != "" {
+			s.handler.OnDaemonDropDeX(req.Token)
+		}
+		return mustEnvelope(env.ID, "daemon.dex.drop.res", map[string]any{"ok": true})
+
+	case "adb.wireless_off":
+		// Turning Wireless debugging off only narrows what the phone exposes, so any paired
+		// computer may ask (`INV-07`).
+		if s.handler.OnWirelessDebugOff == nil {
+			return Envelope{ID: env.ID, Type: "adb.wireless_off.res", Error: "uid=2000 daemon is unavailable"}
+		}
+		return mustEnvelope(env.ID, "adb.wireless_off.res", map[string]bool{"off": s.handler.OnWirelessDebugOff()})
 
 	default:
 		return Envelope{ID: env.ID, Type: "error", Error: fmt.Sprintf("unknown request %q", env.Type)}
@@ -1338,46 +1388,64 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 	var req DaemonStreamRequest
 	_ = json.Unmarshal(env.Payload, &req)
 	_ = conn.SetDeadline(time.Time{})
-	sid, video, ctrl, closeFn, err := s.handler.OnDaemonStream(req)
+	ds, err := s.handler.OnDaemonStream(req)
 	if err != nil {
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.open.res", Error: err.Error()})
 		return
 	}
 	defer func() {
-		_ = video.Close()
-		if closeFn != nil {
-			closeFn()
+		_ = ds.Video.Close()
+		if ds.Close != nil {
+			ds.Close()
 		}
 	}()
-	if ctrl != nil {
-		s.mu.Lock()
-		if s.pendingCtrl == nil {
-			s.pendingCtrl = make(map[string]pendingCtrlEntry)
-		}
-		s.pendingCtrl[sid] = pendingCtrlEntry{conn: ctrl, stop: closeFn, ownerHash: ownerHash}
-		s.mu.Unlock()
-		time.AfterFunc(15*time.Second, func() {
-			s.mu.Lock()
-			if e, ok := s.pendingCtrl[sid]; ok {
-				delete(s.pendingCtrl, sid)
-				s.mu.Unlock()
-				_ = e.conn.Close()
-				return
-			}
-			s.mu.Unlock()
-		})
+	pending := map[string]net.Conn{}
+	if ds.Ctrl != nil {
+		pending[ds.SessionID] = ds.Ctrl
 	}
-	if err := writeEnvelope(enc, env.ID, "daemon.open.res", DaemonStreamResponse{SessionID: sid}, ""); err != nil {
-		if ctrl != nil {
-			s.mu.Lock()
-			delete(s.pendingCtrl, sid)
-			s.mu.Unlock()
-			_ = ctrl.Close()
+	if ds.Audio != nil {
+		pending[ds.SessionID+"/audio"] = ds.Audio
+	}
+	s.mu.Lock()
+	if s.pendingCtrl == nil {
+		s.pendingCtrl = make(map[string]pendingCtrlEntry)
+	}
+	for key, c := range pending {
+		s.pendingCtrl[key] = pendingCtrlEntry{conn: c, ownerHash: ownerHash}
+	}
+	s.mu.Unlock()
+	dropPending := func() {
+		s.mu.Lock()
+		var stale []net.Conn
+		for key := range pending {
+			if e, ok := s.pendingCtrl[key]; ok {
+				delete(s.pendingCtrl, key)
+				stale = append(stale, e.conn)
+			}
 		}
+		s.mu.Unlock()
+		for _, c := range stale {
+			_ = c.Close()
+		}
+	}
+	if len(pending) > 0 {
+		time.AfterFunc(15*time.Second, dropPending)
+	}
+	res := DaemonStreamResponse{
+		SessionID:  ds.SessionID,
+		DisplayID:  ds.DisplayID,
+		DexResumed: ds.DexResumed,
+		DexToken:   ds.DexToken,
+		Audio:      ds.Audio != nil,
+	}
+	if err := writeEnvelope(enc, env.ID, "daemon.open.res", res, ""); err != nil {
+		dropPending()
 		return
 	}
 	tuneVideoConn(conn)
-	pipe(conn, video)
+	pipe(conn, ds.Video)
+	// The session is over: an audio or control stream nobody attached goes too.
+	dropPending()
 }
 
 func (s *Server) serveDaemonCtrl(conn net.Conn, enc *json.Encoder, env Envelope, ownerHash string) {
@@ -1387,8 +1455,17 @@ func (s *Server) serveDaemonCtrl(conn net.Conn, enc *json.Encoder, env Envelope,
 	}
 	var req DaemonCtrlRequest
 	_ = json.Unmarshal(env.Payload, &req)
+	key := req.SessionID
+	switch req.Stream {
+	case "", "control":
+	case "audio":
+		key += "/audio"
+	default:
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.ctrl.res", Error: "unknown daemon stream"})
+		return
+	}
 	s.mu.Lock()
-	e, ok := s.pendingCtrl[req.SessionID]
+	e, ok := s.pendingCtrl[key]
 	if !ok {
 		s.mu.Unlock()
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.ctrl.res", Error: "daemon control session not found or timed out"})
@@ -1399,46 +1476,199 @@ func (s *Server) serveDaemonCtrl(conn net.Conn, enc *json.Encoder, env Envelope,
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.ctrl.res", Error: "daemon control session unauthorized"})
 		return
 	}
-	delete(s.pendingCtrl, req.SessionID)
+	delete(s.pendingCtrl, key)
 	s.mu.Unlock()
 	defer e.conn.Close()
 	_ = conn.SetDeadline(time.Time{})
 	if err := enc.Encode(Envelope{ID: env.ID, Type: "daemon.ctrl.res"}); err != nil {
 		return
 	}
+	if req.Stream == "audio" {
+		tuneVideoConn(conn)
+	}
 	pipe(conn, e.conn)
 }
 
-// DialDaemonStream opens a scrcpy-server video (and optional control) stream through the phone's
-// persistent UID 2000 daemon over Companion TLS 1.3 (`PLAN` §9.2 Phase 2).
-func DialDaemonStream(ctx context.Context, addr, token, fingerprint string, req DaemonStreamRequest) (videoConn, ctrlConn net.Conn, err error) {
-	vc, err := Dial(ctx, addr, token, fingerprint)
+// serveDaemonFile answers "daemon.file": it reads exactly req.Size raw bytes after the request,
+// checks their SHA-256 and passes them to the handler, then replies.
+// Notes: needs ScreenShare (Enhanced mode); the daemon itself accepts only its pinned copies or an
+// update of this Companion's own package and signer.
+func (s *Server) serveDaemonFile(conn net.Conn, enc *json.Encoder, env Envelope) {
+	var req DaemonFileRequest
+	if err := json.Unmarshal(env.Payload, &req); err != nil || req.Size <= 0 || req.Size > MaxDaemonFileBytes ||
+		(req.Kind != "scrcpy" && req.Kind != "helper" && req.Kind != "apk") || len(req.SHA256) != 64 {
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.file.res", Error: "invalid daemon file request"})
+		return
+	}
+	if !s.permissions().ScreenShare || s.handler.OnDaemonFile == nil {
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.file.res", Error: "uid=2000 daemon file transfer is unavailable"})
+		return
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Minute))
+	// The desktop waits for this go-ahead, so no file bytes sit in the line reader.
+	if err := enc.Encode(Envelope{ID: env.ID, Type: "daemon.file.ready"}); err != nil {
+		return
+	}
+	h := sha256.New()
+	err := s.handler.OnDaemonFile(req, &digestReader{r: io.LimitReader(conn, req.Size), h: h, want: req.SHA256, size: req.Size})
 	if err != nil {
-		return nil, nil, err
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.file.res", Error: err.Error()})
+		return
+	}
+	_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.file.res"})
+}
+
+// digestReader reads exactly size bytes and fails the final read unless their SHA-256 is want.
+type digestReader struct {
+	r    io.Reader
+	h    hash.Hash
+	want string
+	size int64
+	n    int64
+}
+
+func (d *digestReader) Read(p []byte) (int, error) {
+	n, err := d.r.Read(p)
+	d.h.Write(p[:n])
+	d.n += int64(n)
+	if errors.Is(err, io.EOF) {
+		if d.n != d.size {
+			return n, io.ErrUnexpectedEOF
+		}
+		if !strings.EqualFold(hex.EncodeToString(d.h.Sum(nil)), d.want) {
+			return n, errors.New("file SHA-256 mismatch")
+		}
+	}
+	return n, err
+}
+
+// OpenDaemonStream turns c, an authenticated connection, into the video stream of a new daemon
+// session, dialing the control and audio streams the request asks for at the same time, so a
+// session needs one round trip more than the status check that usually precedes it.
+// Returns: the streams, which the caller closes; c is consumed either way.
+func OpenDaemonStream(ctx context.Context, c *Client, addr, token, fingerprint string, req DaemonStreamRequest) (DaemonStreams, error) {
+	type side struct {
+		c   *Client
+		err error
+	}
+	extra := func(want bool) chan side {
+		ch := make(chan side, 1)
+		if !want {
+			ch <- side{}
+			return ch
+		}
+		go func() {
+			sc, err := Dial(ctx, addr, token, fingerprint)
+			ch <- side{sc, err}
+		}()
+		return ch
+	}
+	ctrlCh, audCh := extra(req.Control), extra(req.Audio)
+	closeSides := func() {
+		for _, ch := range []chan side{ctrlCh, audCh} {
+			if s := <-ch; s.c != nil {
+				_ = s.c.Close()
+			}
+		}
 	}
 	wait, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var res DaemonStreamResponse
-	if err := vc.call(wait, "daemon.open", req, &res); err != nil {
-		_ = vc.Close()
-		return nil, nil, err
+	if err := c.call(wait, "daemon.open", req, &res); err != nil {
+		_ = c.Close()
+		closeSides()
+		return DaemonStreams{}, err
 	}
-	if !req.Control {
-		return vc.conn, nil, nil
+	out := DaemonStreams{Video: c.conn, DisplayID: res.DisplayID, DexResumed: res.DexResumed, DexToken: res.DexToken}
+	attach := func(ch chan side, stream string) (net.Conn, error) {
+		s := <-ch
+		if s.err != nil {
+			return nil, s.err
+		}
+		if s.c == nil {
+			return nil, nil
+		}
+		cWait, cCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cCancel()
+		if err := s.c.call(cWait, "daemon.ctrl", DaemonCtrlRequest{SessionID: res.SessionID, Stream: stream}, nil); err != nil {
+			_ = s.c.Close()
+			return nil, err
+		}
+		return s.c.conn, nil
 	}
-	cc, err := Dial(ctx, addr, token, fingerprint)
+	ctrl, err := attach(ctrlCh, "")
 	if err != nil {
-		_ = vc.Close()
-		return nil, nil, err
+		_ = out.Video.Close()
+		if a := <-audCh; a.c != nil {
+			_ = a.c.Close()
+		}
+		return DaemonStreams{}, err
 	}
-	cWait, cCancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cCancel()
-	if err := cc.call(cWait, "daemon.ctrl", DaemonCtrlRequest{SessionID: res.SessionID}, nil); err != nil {
-		_ = cc.Close()
-		_ = vc.Close()
-		return nil, nil, err
+	out.Ctrl = ctrl
+	if res.Audio {
+		// Sound is optional: a session without it still shows the screen.
+		out.Audio, _ = attach(audCh, "audio")
+	} else if a := <-audCh; a.c != nil {
+		_ = a.c.Close()
 	}
-	return vc.conn, cc.conn, nil
+	return out, nil
+}
+
+// DialDaemonStream connects to the Companion at addr and opens a daemon session on it
+// (OpenDaemonStream).
+func DialDaemonStream(ctx context.Context, addr, token, fingerprint string, req DaemonStreamRequest) (DaemonStreams, error) {
+	c, err := Dial(ctx, addr, token, fingerprint)
+	if err != nil {
+		return DaemonStreams{}, err
+	}
+	return OpenDaemonStream(ctx, c, addr, token, fingerprint, req)
+}
+
+// DropDaemonDeX asks the phone to end the Native DeX desktop its daemon keeps after a stream
+// ended (the desktop closed that window), when token names it.
+func (c *Client) DropDaemonDeX(ctx context.Context, token string) error {
+	return c.call(ctx, "daemon.dex.drop", map[string]string{"token": token}, nil)
+}
+
+// WirelessDebugOff asks the phone to turn Wireless debugging off through its daemon.
+// Returns: whether the phone reports it off.
+func (c *Client) WirelessDebugOff(ctx context.Context) (bool, error) {
+	var res struct {
+		Off bool `json:"off"`
+	}
+	err := c.call(ctx, "adb.wireless_off", struct{}{}, &res)
+	return res.Off, err
+}
+
+// SendDaemonFile streams data to the phone's daemon (`daemon.file`): kind "scrcpy" or "helper"
+// restores that copy, "apk" installs a Companion update. c cannot be used afterwards.
+func (c *Client) SendDaemonFile(ctx context.Context, kind string, data []byte) error {
+	sum := sha256.Sum256(data)
+	if err := c.call(ctx, "daemon.file", DaemonFileRequest{Kind: kind, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}, nil); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetDeadline(deadline)
+	}
+	if _, err := c.conn.Write(data); err != nil {
+		return err
+	}
+	if !c.sc.Scan() {
+		if err := c.sc.Err(); err != nil {
+			return err
+		}
+		return errors.New("companion closed connection")
+	}
+	var resp Envelope
+	if err := json.Unmarshal(c.sc.Bytes(), &resp); err != nil {
+		return err
+	}
+	if resp.Error != "" {
+		return errors.New(resp.Error)
+	}
+	return nil
 }
 
 // MarshalIdentity encodes cert (certificate and private key) as PEM, for the phone to keep sealed.

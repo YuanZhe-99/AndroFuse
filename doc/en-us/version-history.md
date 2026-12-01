@@ -1,5 +1,12 @@
 # Version History
 
+## v0.2.6 (2026-11-30)
+
+- **Enhanced mode replaces Wireless debugging for paired phones**: a phone with Enhanced mode uses a USB cable or its Companion and UID 2000 daemon, never Wireless debugging by itself (`mayUseWirelessADB`); the three-way connection priority setting is gone. Activation asks for a USB cable first; when the phone's user turns Wireless debugging on for a one-time activation instead, AndroFuse turns it off again once the daemon runs (`adb_wifi_enabled 0`). Prompts to pair Wireless debugging are removed for phones with Enhanced mode; phones without the Companion keep Wireless debugging under Add a phone › Advanced.
+- **Daemon feature level 2** (`Daemon.java` `PROTO 2`, `companion.DaemonProtoAV`): sessions carry the phone's sound (raw PCM, not over relays) and can stream a phone camera with its microphone; a Native DeX desktop is kept for 30 s after its stream ends and the next DeX session resumes it, closing the window ends it (`daemon.dex.drop`); after a USB unplug the daemon attaches to the adb-started DeX helper (`attach:<token>:<port>`), so the same desktop continues through Enhanced mode; the daemon turns Wireless debugging off on request (`adb.wireless_off`, never on); it restores its scrcpy-server or helper copy from the computer (`daemon.file`, only the pinned originals) and installs Companion updates without adb (only of the Companion's own package and signer).
+- **Faster Enhanced mode streams**: the Companion adopts the daemon's socketpair descriptors directly (`net.FileConn`), removing a local socket hop and two copy threads per stream; a session opens on the connection its status check used and dials its control and audio streams in parallel.
+- **Companion**: shows that Wireless debugging is not needed while Enhanced mode runs, with a Turn off button, and that a restarted phone needs one USB connection.
+
 ## v0.2.5 (2026-11-28)
 
 - **App names and icons in the `+` picker**:

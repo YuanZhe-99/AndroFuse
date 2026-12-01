@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"os"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -200,23 +203,102 @@ func StopDaemon() bool {
 	return ok
 }
 
-// OpenDaemonSession launches a `scrcpy-server` stream inside the UID 2000 daemon and bridges
-// its video and optional control `Os.socketpair` FDs onto local abstract sockets (`PLAN` §9.2).
-func OpenDaemonSession(cfg DaemonSessionConfig) (DaemonSessionHandles, error) {
+// OpenDaemonSession launches a `scrcpy-server` stream inside the UID 2000 daemon and adopts the
+// local ends of its `Os.socketpair` descriptors as connections (`PLAN` §9.2).
+// Notes: the descriptors come straight from the plugin in this process, so stream bytes go from
+// the daemon to the Companion's TLS connection without another local socket or copy thread.
+func OpenDaemonSession(cfg DaemonSessionConfig) (DaemonSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	var h DaemonSessionHandles
+	var h daemonSessionHandles
 	if err := power.Call(ctx, "daemonOpenSession", cfg, &h); err != nil {
-		return DaemonSessionHandles{}, err
+		return DaemonSession{}, err
 	}
 	if !h.OK {
 		msg := h.Error
 		if msg == "" {
 			msg = "daemon failed to open session"
 		}
-		return DaemonSessionHandles{}, errors.New(msg)
+		return DaemonSession{}, errors.New(msg)
 	}
-	return h, nil
+	conns := make([]net.Conn, 3)
+	var adoptErr error
+	for i, fd := range []int{h.VideoFD, h.CtrlFD, h.AudioFD} {
+		if fd <= 2 { // -1: not asked for; 0-2 never come from a detached socketpair
+			continue
+		}
+		f := os.NewFile(uintptr(fd), fmt.Sprintf("androfuse-daemon-%s-%d", h.SessionID, i))
+		c, err := net.FileConn(f)
+		_ = f.Close()
+		if err != nil && adoptErr == nil {
+			adoptErr = err
+		}
+		conns[i] = c
+	}
+	if adoptErr != nil || conns[0] == nil {
+		for _, c := range conns {
+			if c != nil {
+				_ = c.Close()
+			}
+		}
+		CloseDaemonSession(h.SessionID)
+		if adoptErr == nil {
+			adoptErr = errors.New("daemon returned no video stream")
+		}
+		return DaemonSession{}, adoptErr
+	}
+	return DaemonSession{
+		SessionID:  h.SessionID,
+		Video:      conns[0],
+		Ctrl:       conns[1],
+		Audio:      conns[2],
+		DisplayID:  h.DisplayID,
+		DexResumed: h.DexResumed,
+		DexToken:   h.DexToken,
+	}, nil
+}
+
+// DropDaemonDeX ends the Native DeX desktop the daemon keeps after its stream ended, when token
+// names it (the desktop closed that window on purpose).
+func DropDaemonDeX(token string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var ok bool
+	_ = power.Call(ctx, "daemonDropDeX", map[string]string{"token": token}, &ok)
+	return ok
+}
+
+// DaemonWirelessDebugOff asks the UID 2000 daemon to turn Wireless debugging off (`INV-07`).
+// Returns: whether Android reports it off afterwards.
+func DaemonWirelessDebugOff() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var ok bool
+	_ = power.Call(ctx, "daemonWirelessDebugOff", nil, &ok)
+	return ok
+}
+
+// DaemonSendFile streams the file at path to the UID 2000 daemon: kind "scrcpy" or "helper"
+// restores that copy (only the pinned original is accepted), "apk" installs a Companion update.
+// Returns: the SHA-256 the daemon received.
+func DaemonSendFile(kind, path string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	var res struct {
+		OK     bool   `json:"ok"`
+		SHA256 string `json:"sha256"`
+		Error  string `json:"error"`
+	}
+	if err := power.Call(ctx, "daemonSendFile", map[string]string{"kind": kind, "path": path}, &res); err != nil {
+		return "", err
+	}
+	if !res.OK {
+		if res.Error == "" {
+			res.Error = "daemon refused the file"
+		}
+		return "", errors.New(res.Error)
+	}
+	return res.SHA256, nil
 }
 
 // CloseDaemonSession stops a running daemon scrcpy-server session cleanly (`INV-03`).

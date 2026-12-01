@@ -1,15 +1,18 @@
 package companion
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -411,14 +414,12 @@ func TestScreenShareGatesDaemonAndAppsAndCtrlOwnership(t *testing.T) {
 		OnListApps: func(_ AppListRequest) ([]DaemonAppEntry, error) {
 			return []DaemonAppEntry{{Package: "com.example.app", Label: "App"}}, nil
 		},
-		OnDaemonStream: func(_ DaemonStreamRequest) (string, net.Conn, net.Conn, func(), error) {
+		OnDaemonStream: func(_ DaemonStreamRequest) (DaemonStream, error) {
 			va, vb := net.Pipe()
 			ca, cb := net.Pipe()
-			go func() {
-				_, _ = va.Write([]byte("VID"))
-				_ = va.Close()
-			}()
-			return "sess1234", vb, cb, func() { _ = ca.Close() }, nil
+			// The session lasts while its video stream is open.
+			go func() { _, _ = va.Write([]byte("VID")) }()
+			return DaemonStream{SessionID: "sess1234", Video: vb, Ctrl: cb, Close: func() { _ = ca.Close(); _ = va.Close() }}, nil
 		},
 	})
 	if err != nil {
@@ -448,7 +449,7 @@ func TestScreenShareGatesDaemonAndAppsAndCtrlOwnership(t *testing.T) {
 	if _, err := cA.ListApps(ctx); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("expected apps.list gated by ScreenShare, got %v", err)
 	}
-	if _, _, err := DialDaemonStream(ctx, srv.Addr(), tokA, srv.Fingerprint(), DaemonStreamRequest{}); err == nil || !strings.Contains(err.Error(), "disabled") {
+	if _, err := DialDaemonStream(ctx, srv.Addr(), tokA, srv.Fingerprint(), DaemonStreamRequest{}); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("expected daemon.open gated by ScreenShare, got %v", err)
 	}
 
@@ -481,5 +482,131 @@ func TestScreenShareGatesDaemonAndAppsAndCtrlOwnership(t *testing.T) {
 	defer ccA.Close()
 	if err := ccA.call(ctx, "daemon.ctrl", DaemonCtrlRequest{SessionID: openRes.SessionID}, nil); err != nil {
 		t.Fatalf("expected rightful owner tokA to attach daemon.ctrl after hijack attempt, got %v", err)
+	}
+}
+
+// TestDaemonStreamsAudioFileAndWirelessOff opens a session with control and audio on the same
+// connection the status came over, streams a file to the daemon handler with its SHA-256 checked,
+// and asks for Wireless debugging off and a parked DeX to go.
+func TestDaemonStreamsAudioFileAndWirelessOff(t *testing.T) {
+	tok, _ := GeneratePairingToken()
+	var (
+		mu       sync.Mutex
+		gotFile  []byte
+		gotKind  string
+		dropped  string
+		offAsked bool
+	)
+	srv, err := NewServer(tok, "Pixel", "16", 36, Handler{
+		GetPermissions: func() Permissions { return Permissions{Telemetry: true, ScreenShare: true} },
+		GetStatus:      func() DeviceStatus { return DeviceStatus{DaemonReady: true, DaemonProto: DaemonProtoAV} },
+		OnDaemonStream: func(req DaemonStreamRequest) (DaemonStream, error) {
+			if !req.Audio || !req.Control {
+				return DaemonStream{}, errors.New("expected audio and control")
+			}
+			vPhone, vSrv := net.Pipe()
+			cPhone, cSrv := net.Pipe()
+			aPhone, aSrv := net.Pipe()
+			go func() { _, _ = vPhone.Write([]byte("VID")) }()
+			go func() { _, _ = aPhone.Write([]byte("AUD")); _ = aPhone.Close() }()
+			go func() {
+				buf := make([]byte, 4)
+				n, _ := io.ReadFull(cPhone, buf)
+				_, _ = cPhone.Write(buf[:n])
+				_ = cPhone.Close()
+			}()
+			return DaemonStream{SessionID: "sessabcd", Video: vSrv, Ctrl: cSrv, Audio: aSrv, DisplayID: 7, Close: func() { _ = vPhone.Close() }, DexToken: "0123456789abcdef"}, nil
+		},
+		OnDaemonFile: func(req DaemonFileRequest, r io.Reader) error {
+			b, err := io.ReadAll(r)
+			mu.Lock()
+			gotFile, gotKind = b, req.Kind
+			mu.Unlock()
+			return err
+		},
+		OnDaemonDropDeX:    func(token string) { mu.Lock(); dropped = token; mu.Unlock() },
+		OnWirelessDebugOff: func() bool { mu.Lock(); offAsked = true; mu.Unlock(); return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+	defer srv.Close()
+
+	c, err := Dial(ctx, srv.Addr(), tok, srv.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetStatus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := OpenDaemonStream(ctx, c, srv.Addr(), tok, srv.Fingerprint(), DaemonStreamRequest{Control: true, Audio: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds.DisplayID != 7 || ds.DexToken != "0123456789abcdef" || ds.Ctrl == nil || ds.Audio == nil {
+		t.Fatalf("unexpected streams %+v", ds)
+	}
+	for name, conn := range map[string]net.Conn{"VID": ds.Video, "AUD": ds.Audio} {
+		got := make([]byte, 3)
+		if _, err := io.ReadFull(conn, got); err != nil || string(got) != name {
+			t.Fatalf("%s stream carried %q", name, got)
+		}
+	}
+	if _, err := ds.Ctrl.Write([]byte("PING")); err != nil {
+		t.Fatal(err)
+	}
+	echo := make([]byte, 4)
+	if _, err := io.ReadFull(ds.Ctrl, echo); err != nil || string(echo) != "PING" {
+		t.Fatalf("control stream echo %q, %v", echo, err)
+	}
+
+	payload := bytes.Repeat([]byte("apk-fixture"), 50_000)
+	fc, err := Dial(ctx, srv.Addr(), tok, srv.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.SendDaemonFile(ctx, "apk", payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = fc.Close()
+	mu.Lock()
+	if gotKind != "apk" || !bytes.Equal(gotFile, payload) {
+		t.Fatalf("daemon file kind %q, %d bytes", gotKind, len(gotFile))
+	}
+	mu.Unlock()
+
+	oc, err := Dial(ctx, srv.Addr(), tok, srv.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oc.Close()
+	if off, err := oc.WirelessDebugOff(ctx); err != nil || !off {
+		t.Fatalf("wireless off = %v, %v", off, err)
+	}
+	if err := oc.DropDaemonDeX(ctx, "0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !offAsked || dropped != "0123456789abcdef" {
+		t.Fatalf("off=%v dropped=%q", offAsked, dropped)
+	}
+}
+
+// TestDaemonFileRejectsWrongDigest checks that bytes not matching the announced SHA-256 fail.
+func TestDaemonFileRejectsWrongDigest(t *testing.T) {
+	r := &digestReader{r: strings.NewReader("fake-copy"), h: sha256.New(), want: strings.Repeat("0", 64), size: 9}
+	if _, err := io.ReadAll(r); err == nil {
+		t.Fatal("expected a digest mismatch")
+	}
+	r = &digestReader{r: strings.NewReader("fake"), h: sha256.New(), want: strings.Repeat("0", 64), size: 9}
+	if _, err := io.ReadAll(r); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected a short read error, got %v", err)
 	}
 }

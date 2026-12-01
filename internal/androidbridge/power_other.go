@@ -61,12 +61,23 @@ func TestDaemonFD() (bool, error) { return false, nil }
 func StopDaemon() bool { return false }
 
 // OpenDaemonSession is unavailable outside Android.
-func OpenDaemonSession(DaemonSessionConfig) (DaemonSessionHandles, error) {
-	return DaemonSessionHandles{}, errors.New("daemon sessions run on Android only")
+func OpenDaemonSession(DaemonSessionConfig) (DaemonSession, error) {
+	return DaemonSession{}, errors.New("daemon sessions run on Android only")
 }
 
 // CloseDaemonSession is a no-op outside Android.
 func CloseDaemonSession(string) bool { return false }
+
+// DropDaemonDeX is a no-op outside Android.
+func DropDaemonDeX(string) bool { return false }
+
+// DaemonWirelessDebugOff is unavailable outside Android.
+func DaemonWirelessDebugOff() bool { return false }
+
+// DaemonSendFile is unavailable outside Android.
+func DaemonSendFile(string, string) (string, error) {
+	return "", errors.New("the daemon runs on Android only")
+}
 
 // APKHash returns "" outside Android.
 func APKHash() string { return "" }

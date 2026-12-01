@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -84,6 +86,7 @@ type Host struct {
 	daemonPID            int
 	daemonTrustedDisplay bool
 	daemonFDVerified     bool
+	daemonProto          int
 	apkHash              string
 	// meshForm is the network editor on the phone's network card while it is open; the pointer is
 	// swapped under mu, its fields are edited by the view.
@@ -231,9 +234,19 @@ func (h *Host) StartServer() error {
 			}
 			return apps, nil
 		},
-		OnDaemonStream: func(req companion.DaemonStreamRequest) (string, net.Conn, net.Conn, func(), error) {
+		OnDaemonStream: func(req companion.DaemonStreamRequest) (companion.DaemonStream, error) {
 			androidbridge.TouchActive()
-			handles, err := androidbridge.OpenDaemonSession(androidbridge.DaemonSessionConfig{
+			h.mu.Lock()
+			proto := h.daemonProto
+			h.mu.Unlock()
+			if proto < companion.DaemonProtoAV {
+				// An older daemon knows neither audio nor the camera; it would show the screen instead.
+				if req.VideoSource == "camera" {
+					return companion.DaemonStream{}, errors.New("this phone's Enhanced mode is too old for the camera; connect it over USB once")
+				}
+				req.Audio = false
+			}
+			ds, err := androidbridge.OpenDaemonSession(androidbridge.DaemonSessionConfig{
 				MaxSize:               req.MaxSize,
 				BitRate:               req.BitRate,
 				MaxFPS:                req.MaxFPS,
@@ -244,23 +257,15 @@ func (h *Host) StartServer() error {
 				DisplayID:             req.DisplayID,
 				StartApp:              req.StartApp,
 				Control:               req.Control,
+				Audio:                 req.Audio,
+				AudioSource:           req.AudioSource,
+				VideoSource:           req.VideoSource,
+				CameraFacing:          req.CameraFacing,
+				CameraSize:            req.CameraSize,
+				CameraFPS:             req.CameraFPS,
 			})
 			if err != nil {
-				return "", nil, nil, nil, err
-			}
-			videoConn, err := net.Dial("unix", "@"+handles.VideoSocket)
-			if err != nil {
-				androidbridge.CloseDaemonSession(handles.SessionID)
-				return "", nil, nil, nil, err
-			}
-			var ctrlConn net.Conn
-			if req.Control && handles.CtrlSocket != "" {
-				ctrlConn, err = net.Dial("unix", "@"+handles.CtrlSocket)
-				if err != nil {
-					_ = videoConn.Close()
-					androidbridge.CloseDaemonSession(handles.SessionID)
-					return "", nil, nil, nil, err
-				}
+				return companion.DaemonStream{}, err
 			}
 			stopTouch := make(chan struct{})
 			var closeOnce sync.Once
@@ -277,13 +282,38 @@ func (h *Host) StartServer() error {
 				}
 			}()
 			h.mu.Lock()
-			h.appendAuditLocked("uid=2000 daemon opened session " + handles.SessionID)
+			h.appendAuditLocked("uid=2000 daemon opened session " + ds.SessionID)
 			h.mu.Unlock()
 			h.notify()
-			return handles.SessionID, videoConn, ctrlConn, func() {
-				closeOnce.Do(func() { close(stopTouch) })
-				androidbridge.CloseDaemonSession(handles.SessionID)
+			return companion.DaemonStream{
+				SessionID:  ds.SessionID,
+				Video:      ds.Video,
+				Ctrl:       ds.Ctrl,
+				Audio:      ds.Audio,
+				DisplayID:  ds.DisplayID,
+				DexResumed: ds.DexResumed,
+				DexToken:   ds.DexToken,
+				Close: func() {
+					closeOnce.Do(func() { close(stopTouch) })
+					androidbridge.CloseDaemonSession(ds.SessionID)
+				},
 			}, nil
+		},
+		OnDaemonDropDeX: func(token string) {
+			androidbridge.DropDaemonDeX(token)
+		},
+		OnWirelessDebugOff: func() bool {
+			off := androidbridge.DaemonWirelessDebugOff()
+			if off {
+				h.mu.Lock()
+				h.appendAuditLocked("uid=2000 daemon turned Wireless debugging off")
+				h.mu.Unlock()
+				h.notify()
+			}
+			return off
+		},
+		OnDaemonFile: func(req companion.DaemonFileRequest, r io.Reader) error {
+			return h.sendDaemonFile(req, r)
 		},
 		OnTunnel: func(port int) (net.Conn, error) {
 			h.mu.Lock()
@@ -618,6 +648,7 @@ func (h *Host) Status() companion.DeviceStatus {
 	st.DaemonPID = h.daemonPID
 	st.DaemonTrustedDisplay = h.daemonTrustedDisplay
 	st.DaemonFDVerified = h.daemonFDVerified
+	st.DaemonProto = h.daemonProto
 	st.AppVersion = version.Version
 	st.AppBuildHash = h.apkHash
 	st.CompanionPort = h.ListenPortLocked()
@@ -667,12 +698,57 @@ func localWifiIPv4() string {
 	return fallback
 }
 
+// sendDaemonFile spools a `daemon.file` transfer into the Companion's own storage and streams it
+// to the UID 2000 daemon, which restores its copy or installs the Companion update.
+// Side effects: writes and removes `<stateDir>/daemon-upload.tmp`; an "apk" install stops and
+// restarts this app.
+func (h *Host) sendDaemonFile(req companion.DaemonFileRequest, r io.Reader) error {
+	h.mu.Lock()
+	ready, proto := h.daemonReady, h.daemonProto
+	h.mu.Unlock()
+	if !ready || proto < companion.DaemonProtoAV {
+		return errors.New("this phone's Enhanced mode cannot take files; connect it over USB once")
+	}
+	if h.stateDir == "" {
+		return errors.New("no Companion storage")
+	}
+	path := filepath.Join(h.stateDir, "daemon-upload.tmp")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	_, err = io.Copy(f, r)
+	if cErr := f.Close(); err == nil {
+		err = cErr
+	}
+	if err != nil {
+		return err
+	}
+	sum, err := androidbridge.DaemonSendFile(req.Kind, path)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(sum, req.SHA256) {
+		return errors.New("the daemon received a different file")
+	}
+	h.mu.Lock()
+	h.appendAuditLocked("uid=2000 daemon received " + req.Kind)
+	h.mu.Unlock()
+	h.notify()
+	return nil
+}
+
 func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 	h.mu.Lock()
 	wasReady := h.daemonReady
 	h.daemonReady = st.Ready
 	h.daemonPID = st.PID
 	h.daemonTrustedDisplay = st.HasTrustedDisplay
+	h.daemonProto = 0
+	if st.Ready {
+		h.daemonProto = max(st.Proto, 1)
+	}
 	if !st.Ready {
 		h.daemonFDVerified = false
 	} else if st.FDVerified {

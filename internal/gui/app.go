@@ -54,16 +54,12 @@ type Prefs struct {
 	MaxFPS    int    `json:"max_fps,omitempty"`
 	Codec     string `json:"codec,omitempty"`
 	MuteSound bool   `json:"mute_sound,omitempty"`
-	// NoUSBHandoff turns off switching to Wi-Fi when USB is unplugged; NoCompanionOffer stops asking
+	// NoUSBHandoff turns off continuing a session over Enhanced mode (or, for a phone without it,
+	// Wireless debugging) when USB is unplugged; NoCompanionOffer stops asking
 	// to install the Companion on a first USB connection.
 	NoUSBHandoff     bool `json:"no_usb_handoff,omitempty"`
 	NoCompanionOffer bool `json:"no_companion_offer,omitempty"`
-	// ConnectionMode picks how phones connect wirelessly: "both_adb" (default), "both_companion",
-	// or "companion_only". NoAutoSwitch turns off automatic fast fallback to Companion and
-	// automatic upgrade back to ADB when Wi-Fi returns.
-	ConnectionMode string `json:"connection_mode,omitempty"`
-	NoAutoSwitch   bool   `json:"no_auto_switch,omitempty"`
-	FrontCamera    bool   `json:"front_camera,omitempty"`
+	FrontCamera      bool `json:"front_camera,omitempty"`
 	// Updates: NoDailyCheck stops the daily check; AutoInstall is "", "idle" or "night".
 	NoDailyCheck bool   `json:"no_daily_check,omitempty"`
 	AutoInstall  string `json:"auto_install,omitempty"`
@@ -425,42 +421,6 @@ func (a *App) syncControlIndices() {
 	default:
 		a.langIndex = 0
 	}
-}
-
-// Connection strategy constants stored in Prefs.ConnectionMode.
-const (
-	ConnBothADB       = "both_adb"
-	ConnBothCompanion = "both_companion"
-	ConnCompanionOnly = "companion_only"
-)
-
-func (a *App) connectionMode() string {
-	a.mu.Lock()
-	m := a.prefs.ConnectionMode
-	a.mu.Unlock()
-	switch m {
-	case ConnBothCompanion, ConnCompanionOnly:
-		return m
-	default:
-		return ConnBothADB
-	}
-}
-
-func (a *App) autoSwitchOn() bool {
-	a.mu.Lock()
-	m := a.prefs.ConnectionMode
-	noAuto := a.prefs.NoAutoSwitch
-	a.mu.Unlock()
-	return m != ConnCompanionOnly && !noAuto
-}
-
-func (a *App) prefersCompanion() bool {
-	m := a.connectionMode()
-	return m == ConnCompanionOnly || m == ConnBothCompanion
-}
-
-func (a *App) allowsWirelessADB() bool {
-	return a.connectionMode() != ConnCompanionOnly
 }
 
 func (a *App) appIconFor(iconPath string) *ui.Bitmap {
