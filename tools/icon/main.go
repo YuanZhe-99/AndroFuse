@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -65,8 +66,8 @@ func main() {
 }
 
 func renderMatte(svg *ui.SVG, size int) *image.NRGBA {
-	black := render(svg, ui.Hex("#000000"), size)
-	white := render(svg, ui.Hex("#FFFFFF"), size)
+	black := render(svg, s.Hex("#000000"), size)
+	white := render(svg, s.Hex("#FFFFFF"), size)
 	return matte(black, white)
 }
 
@@ -87,12 +88,12 @@ func writePNG(img image.Image, dst string) {
 	fmt.Println("wrote", dst)
 }
 
-func render(svg *ui.SVG, bg ui.Color, size int) *image.RGBA {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(bg).Children(func() {
-			ui.Image(c, svg).Width(float32(size)).Height(float32(size))
+func render(svg *ui.SVG, bg s.Color, size int) *image.RGBA {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg)).Children(func() {
+			ui.Image(svg).Style(s.Width(float32(size)), s.Height(float32(size)))
 		})
-	}, size, size)
+	}, float32(size), float32(size))
 	tt.SetScale(1)
 	tt.Frame()
 	return tt.Image()

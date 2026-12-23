@@ -72,6 +72,9 @@ func main() {
 		fail(err)
 	}
 	fmt.Printf("verified %s %s\n", scrcpyServerName, scrcpyServerVersion)
+	if err := fetchFile("https://codeload.github.com/Genymobile/scrcpy/zip/refs/tags/v5.0.1", filepath.Join(cacheDir, "scrcpy-source-v5.0.1.zip"), "79cd9d6eaf874f41cbff081014ddc15a4e4a3e156c7b338dd199b3bcb701302d"); err != nil {
+		fail(err)
+	}
 	if err := fetchProtoc(cacheDir); err != nil {
 		fail(err)
 	}

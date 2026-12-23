@@ -1,5 +1,7 @@
 package com.androfuse.dexhelper;
 
+import android.os.SystemClock;
+
 import android.content.AttributionSource;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -84,7 +86,9 @@ final class Daemon {
      * sources, the open-session reply, DeX grace/resume/attach, Wireless debugging off, copy
      * restore and Companion updates.
      */
-    private static final int PROTO = 2;
+    private static final int PROTO = 3;
+    private static final String APP_SERVER = "/data/local/tmp/androfuse-app-server.jar";
+    private static final String APP_SHA256 = "b284df76f1d06b783cb215492a60f330e236f1664b3fe1fde22a6df74b9e350e";
     /** SCRCPY_SHA256 pins the official scrcpy-server v5.0.1 release (tools/fetchdeps). */
     private static final String SCRCPY_SHA256 = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536";
     private static final String UPDATE_APK_PATH = "/data/local/tmp/androfuse-companion-update.apk";
@@ -302,6 +306,7 @@ final class Daemon {
         boolean flexDisplay;
         int displayId;
         String startApp = "";
+        String generation = "", policy = "";
         ParcelFileDescriptor audioPfd;
         String videoSource = "";
         String cameraFacing = "";
@@ -545,6 +550,10 @@ final class Daemon {
                         o.cameraSize = data.readString();
                         o.cameraFps = data.readInt();
                         o.audioSource = data.readString();
+                        if (data.dataAvail() > 0 && data.readInt() == 3) {
+                            o.policy = data.readString();
+                            o.generation = data.readString();
+                        }
                     }
                     String res = openSession(sessionId, videoPfd, ctrlPfd, o);
                     reply.writeNoException();
@@ -648,7 +657,9 @@ final class Daemon {
             String safeCodec = "h265".equalsIgnoreCase(o.codec) ? "h265" : "h264";
             String safeNewDisplay = o.newDisplay == null ? "" : o.newDisplay.trim();
             String safeStartApp = o.startApp == null ? "" : o.startApp.trim();
-            if (!safeStartApp.isEmpty() && !safeStartApp.matches("\\+?[A-Za-z0-9_.-]{2,128}")) {
+            if (!safeStartApp.isEmpty() && (!safeStartApp.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") || safeStartApp.length() > 128
+                || !"isolated".equals(o.policy) || o.generation == null || !o.generation.matches("[0-9a-f]{16}")
+                || !safeNewDisplay.matches("[0-9]+x[0-9]+/[0-9]+") || ctrlPfd == null || "camera".equals(o.videoSource))) {
                 closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 throw new IllegalArgumentException("invalid start_app spec");
             }
@@ -795,28 +806,27 @@ final class Daemon {
                 } else if (targetDisplayId > 0) {
                     cmd.add("display_id=" + targetDisplayId);
                 }
-                if (!safeStartApp.isEmpty()) {
-                    cmd.add("start_app=" + safeStartApp);
-                }
             }
-
-            Set<Integer> existingDisplayIds = isAppMode ? snapshotDisplayIds(sysCtx) : null;
 
             java.lang.Process proc = null;
             LocalSocket videoSock = null;
             LocalSocket audioSock = null;
             LocalSocket ctrlSock = null;
             StringBuilder serverLog = new StringBuilder();
-            int[] parsedNewDisplayId = new int[] { 0 };
+            String[] receipt = new String[1];
+            int appId = 0;
             try {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
-                pb.environment().put("CLASSPATH", SCRCPY_SERVER_PATH);
+                if (isAppMode) {
+                    verifyPinnedJar(APP_SERVER, APP_SHA256);
+                    pb.environment().put("AF_GENERATION", o.generation);
+                    pb.environment().put("AF_PACKAGE", safeStartApp);
+                }
+                pb.environment().put("CLASSPATH", isAppMode ? APP_SERVER : SCRCPY_SERVER_PATH);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
 
-                ActiveSession s = new ActiveSession(sessionId, proc, null, 0, "", videoPfd, ctrlPfd, audioPfd, null, null, null);
-                drainProcessOutput(proc, serverLog, isAppMode ? parsedNewDisplayId : null,
-                    isAppMode ? (vdId -> attachAppGuardAsync(s, vdId, safeStartApp)) : null);
+                drainProcessOutput(proc, serverLog, receipt, o.generation);
 
                 // scrcpy-server accepts its sockets in this order: video, audio, control.
                 String sockName = "scrcpy_" + scidHex;
@@ -832,37 +842,20 @@ final class Daemon {
 
                 ActiveSession bound = new ActiveSession(sessionId, proc, dexProc, isNativeDeX ? targetDisplayId : 0, dexToken,
                     videoPfd, ctrlPfd, audioPfd, videoSock, ctrlSock, audioSock);
-                // Transfer any AppGuard already attached while sockets were connecting, or poll fallback display ID.
-                ActiveSession prev;
-                synchronized (sessionLock) {
-                    prev = sessions.put(sessionId, bound);
-                }
-                if (prev != null) {
-                    prev.close();
-                }
                 if (isAppMode) {
-                    // Retire the pre-session holder first (only the flag: it shares bound's process and
-                    // descriptors), so an AppGuard its async attach finishes later closes itself instead
-                    // of running beside bound's and holding a second set of screen wake locks.
-                    AppGuard existingGuard;
-                    synchronized (s) {
-                        s.closed = true;
-                        existingGuard = s.appGuard;
-                        s.appGuard = null;
+                    // The child prints its receipt after wiring the input mapper, independent of first frame.
+                    synchronized (receipt) {
+                        long until = SystemClock.elapsedRealtime() + 6000;
+                        while (receipt[0] == null && proc.isAlive() && SystemClock.elapsedRealtime() < until) receipt.wait(100);
                     }
-                    if (existingGuard != null) {
-                        if (!bound.closed) {
-                            bound.appGuard = existingGuard;
-                        } else {
-                            existingGuard.close();
-                        }
-                    } else if (parsedNewDisplayId[0] > 0) {
-                        attachAppGuardAsync(bound, parsedNewDisplayId[0], safeStartApp);
-                    } else {
-                        pollAndAttachAppGuardAsync(bound, existingDisplayIds, safeStartApp);
-                    }
+                    if (receipt[0] == null) throw new SecurityException("missing isolated display receipt");
+                    appId = Integer.parseInt(receipt[0].split("\\|")[3]);
+                    bound.appGuard = AppGuard.start(sysCtx, appId, safeStartApp, null);
                 }
-
+                synchronized (sessionLock) {
+                    if (sessions.containsKey(sessionId)) { bound.close(); throw new IllegalStateException("duplicate session"); }
+                    sessions.put(sessionId, bound);
+                }
                 pumpPair(bound, videoSock.getInputStream(), new FileOutputStream(videoPfd.getFileDescriptor()), true);
                 pumpPair(bound, new FileInputStream(videoPfd.getFileDescriptor()), videoSock.getOutputStream(), true);
                 if (audioSock != null) {
@@ -872,7 +865,7 @@ final class Daemon {
                 if (wantCtrl && ctrlSock != null) {
                     pumpPair(bound, ctrlSock.getInputStream(), new FileOutputStream(ctrlPfd.getFileDescriptor()), false);
                     if (isAppMode) {
-                        pumpCtrlForAppSession(bound, new FileInputStream(ctrlPfd.getFileDescriptor()), ctrlSock.getOutputStream(), parsedNewDisplayId);
+                        pumpCtrlForAppSession(bound, new FileInputStream(ctrlPfd.getFileDescriptor()), ctrlSock.getOutputStream(), safeStartApp);
                     } else {
                         pumpPair(bound, new FileInputStream(ctrlPfd.getFileDescriptor()), ctrlSock.getOutputStream(), false);
                     }
@@ -890,7 +883,8 @@ final class Daemon {
                 }
                 throw new IllegalStateException("scrcpy daemon session failed: " + t.getMessage() + " (" + serverLog + ")", t);
             }
-            return "{\"display_id\":" + (isNativeDeX ? targetDisplayId : parsedNewDisplayId[0])
+            return "{\"display_id\":" + (isNativeDeX ? targetDisplayId : appId)
+                + ",\"app_receipt\":\"" + (receipt[0] == null ? "" : receipt[0]) + "\""
                 + ",\"dex_resumed\":" + resumed
                 + ",\"dex_token\":\"" + dexToken + "\"}";
         }
@@ -1018,6 +1012,9 @@ final class Daemon {
             if ("scrcpy".equals(kind)) {
                 target = SCRCPY_SERVER_PATH;
                 want = SCRCPY_SHA256;
+            } else if ("app-server".equals(kind)) {
+                target = APP_SERVER;
+                want = APP_SHA256;
             } else if ("helper".equals(kind)) {
                 target = DEX_HELPER_PATH;
                 want = helperSha256;
@@ -1136,94 +1133,11 @@ final class Daemon {
             return hex.toString();
         }
 
-        private static final Pattern NEW_DISPLAY_ID_PATTERN = Pattern.compile("New display: .*\\(id=(\\d+)\\)");
-
-        private interface IntConsumer {
-            void accept(int value);
-        }
-
-        private void attachAppGuardAsync(ActiveSession s, int vdId, String startApp) {
-            if (vdId <= 0 || s == null || s.closed) {
-                return;
-            }
-            Thread t = new Thread(() -> {
-                if (s.closed || s.appGuard != null) {
-                    return;
-                }
-                try {
-                    AppGuard guard = AppGuard.start(sysCtx, vdId, startApp, null);
-                    synchronized (s) {
-                        if (!s.closed && s.appGuard == null) {
-                            s.appGuard = guard;
-                            guard = null;
-                        }
-                    }
-                    if (guard != null) {
-                        guard.close();
-                    }
-                } catch (Throwable ignored) {}
-            }, "AndroFuse-Daemon-AppGuard-" + vdId);
-            t.setDaemon(true);
-            t.start();
-        }
-
-        private void pollAndAttachAppGuardAsync(ActiveSession s, Set<Integer> beforeIds, String startApp) {
-            Thread t = new Thread(() -> {
-                long deadline = System.currentTimeMillis() + 3000L;
-                while (!s.closed && s.appGuard == null && System.currentTimeMillis() < deadline) {
-                    int found = findNewScrcpyDisplayId(sysCtx, beforeIds);
-                    if (found > 0) {
-                        attachAppGuardAsync(s, found, startApp);
-                        return;
-                    }
-                    try { Thread.sleep(100L); } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-            }, "AndroFuse-Daemon-AppGuardPoll");
-            t.setDaemon(true);
-            t.start();
-        }
-
-        private static Set<Integer> snapshotDisplayIds(Context ctx) {
-            Set<Integer> ids = new HashSet<>();
-            try {
-                DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
-                if (dm != null) {
-                    for (Display d : dm.getDisplays()) {
-                        ids.add(d.getDisplayId());
-                    }
-                }
-            } catch (Throwable ignored) {}
-            return ids;
-        }
-
-        private static int findNewScrcpyDisplayId(Context ctx, Set<Integer> beforeIds) {
-            try {
-                DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
-                if (dm != null) {
-                    for (Display d : dm.getDisplays()) {
-                        int id = d.getDisplayId();
-                        if (id > 0 && (beforeIds == null || !beforeIds.contains(id)) && "scrcpy".equals(d.getName())) {
-                            return id;
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {}
-            return 0;
-        }
-
-        /**
-         * Filters scrcpy v5.0.1 client-to-server control messages for Independent App Window sessions.
-         *
-         * <p>Notes: Drops Home (3) and Recents (187), and evaluates {@link AppGuard#shouldAllowBack()} on
-         * KEYCODE_BACK (4) and TYPE_BACK_OR_SCREEN_ON (4) key-down before forwarding the matching up event.
-         */
-        private void pumpCtrlForAppSession(ActiveSession s, InputStream rawIn, OutputStream out, int[] displayIdRef) {
+        /** Accept one launch of the requested package and restrict input to the app's display. */
+        private void pumpCtrlForAppSession(ActiveSession s, InputStream rawIn, OutputStream out, String expectedPackage) {
             Thread t = new Thread(() -> {
                 DataInputStream in = new DataInputStream(rawIn);
-                boolean allowBackDown = true;
+                boolean allowBackDown = false, launched = false;
                 try {
                     while (!s.closed) {
                         int type;
@@ -1238,13 +1152,13 @@ final class Daemon {
                                 int keycode = in.readInt();
                                 int repeat = in.readInt();
                                 int meta = in.readInt();
-                                if (keycode == 3 || keycode == 187) {
+                                if (keycode == 3 || keycode == 187 || keycode == 26 || keycode == 223 || keycode == 224) {
                                     continue;
                                 }
                                 if (keycode == 4) {
                                     if (action == 0) {
                                         AppGuard g = s.appGuard;
-                                        allowBackDown = (g == null) || g.shouldAllowBack();
+                                        allowBackDown = g != null && g.shouldAllowBack();
                                     }
                                     if (!allowBackDown) {
                                         continue;
@@ -1260,19 +1174,9 @@ final class Daemon {
                                 out.flush();
                                 break;
                             }
-                            case 4: { // TYPE_BACK_OR_SCREEN_ON (2 bytes total)
-                                int action = in.readUnsignedByte();
-                                if (action == 0) {
-                                    AppGuard g = s.appGuard;
-                                    allowBackDown = (g == null) || g.shouldAllowBack();
-                                }
-                                if (!allowBackDown) {
-                                    continue;
-                                }
-                                out.write(new byte[] { 4, (byte) action });
-                                out.flush();
-                                break;
-                            }
+                            case 4: case 10:
+                                in.readUnsignedByte();
+                                continue;
                             case 1: // TYPE_INJECT_TEXT: u32 len + payload
                             case 22: { // TYPE_SCAN_FILE: u32 len + payload
                                 int len = in.readInt();
@@ -1305,7 +1209,6 @@ final class Daemon {
                                 out.flush();
                                 break;
                             case 8: // GET_CLIPBOARD
-                            case 10: // SET_DISPLAY_POWER
                             case 20: // CAMERA_SET_TORCH
                                 forwardFixedControl(type, 1, in, out);
                                 break;
@@ -1365,16 +1268,14 @@ final class Daemon {
                                 pkt[0] = 16;
                                 pkt[1] = (byte) len;
                                 in.readFully(pkt, 2, len);
+                                if (launched || !expectedPackage.equals(new String(pkt, 2, len, StandardCharsets.UTF_8))) return;
+                                launched = true;
                                 out.write(pkt);
                                 out.flush();
                                 break;
                             }
                             case 21: // TYPE_RESIZE_DISPLAY (5 bytes total)
                                 forwardFixedControl(type, 4, in, out);
-                                // A flex resize restarts capture without logging it: re-power the display too.
-                                if (displayIdRef != null && displayIdRef[0] > 0) {
-                                    repowerVirtualDisplay(displayIdRef[0], 500L);
-                                }
                                 break;
                             default:
                                 return;
@@ -1534,69 +1435,24 @@ final class Daemon {
             t.start();
         }
 
-        /**
-         * Power-cycles one app-window virtual display through the display service (`cmd display
-         * power-off` then `power-reset`), which the shell user may do without touching any other display.
-         *
-         * <p>Notes: on Samsung One UI (Galaxy Z Fold8, Android 17), when an app window opened while the phone
-         * slept, every scrcpy capture reset (a flex resize, or RESET_VIDEO) left SurfaceFlinger's copy of the
-         * virtual display powered off while the display service still counted it on, so the window drew
-         * nothing until the phone was locked and unlocked; the cycle makes the service send "on" again.
-         * It runs after a logged capture reset and, since a flex resize restarts capture silently, after
-         * forwarding TYPE_RESIZE_DISPLAY.
-         */
-        private static void repowerVirtualDisplay(int displayId, long delayMs) {
-            Thread t = new Thread(() -> {
-                try {
-                    Thread.sleep(delayMs);
-                    for (String step : new String[] {"power-off", "power-reset"}) {
-                        java.lang.Process p = new ProcessBuilder("/system/bin/cmd", "display", step, String.valueOf(displayId))
-                            .redirectErrorStream(true).start();
-                        p.getInputStream().close();
-                        if (!p.waitFor(2, TimeUnit.SECONDS)) {
-                            p.destroyForcibly();
-                        }
-                    }
-                } catch (Throwable ignored) {}
-            }, "AndroFuse-Daemon-Repower-" + displayId);
-            t.setDaemon(true);
-            t.start();
-        }
-
-        private static void drainProcessOutput(java.lang.Process proc, StringBuilder log, int[] outDisplayId, IntConsumer onDisplayId) {
-            Thread t = new Thread(() -> {
-                boolean notified = false;
+        /** Only an exact receipt on this child process's output can authorize its app session. */
+        private static void drainProcessOutput(java.lang.Process proc, StringBuilder log, String[] receipt, String generation) {
+            Thread reader = new Thread(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = br.readLine()) != null) {
-                        synchronized (log) {
-                            if (log.length() < 1024) {
-                                log.append(line).append('\n');
+                        if (line.startsWith("AFAPP2|") && generation != null && line.matches("AFAPP2[|]" + Pattern.quote(generation)
+                                + "[|]vdm[|][1-9][0-9]{0,8}[|][1-9][0-9]{0,8}[|]isolated[|]stream[|]ok")) {
+                            synchronized (receipt) {
+                                if (receipt[0] == null) receipt[0] = line;
+                                receipt.notifyAll();
                             }
-                        }
-                        if (!notified && onDisplayId != null) {
-                            Matcher m = NEW_DISPLAY_ID_PATTERN.matcher(line);
-                            if (m.find()) {
-                                try {
-                                    int id = Integer.parseInt(m.group(1));
-                                    if (id > 0) {
-                                        notified = true;
-                                        if (outDisplayId != null) {
-                                            outDisplayId[0] = id;
-                                        }
-                                        onDisplayId.accept(id);
-                                    }
-                                } catch (NumberFormatException ignored) {}
-                            }
-                        }
-                        if (outDisplayId != null && outDisplayId[0] > 0 && line.contains("Video capture reset")) {
-                            repowerVirtualDisplay(outDisplayId[0], 150L);
                         }
                     }
-                } catch (Throwable ignored) {}
-            }, "AndroFuse-Scrcpy-Log");
-            t.setDaemon(true);
-            t.start();
+                } catch (IOException ignored) {}
+            }, "AndroFuse-Receipt");
+            reader.setDaemon(true);
+            reader.start();
         }
 
         private void streamAppsJsonToFd(ParcelFileDescriptor outPfd, String skipCsv) {

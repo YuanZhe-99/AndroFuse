@@ -17,6 +17,13 @@ import (
 // power is the Kotlin half in android/Power.kt (mygo-plugin.json id "androfusePower").
 var power = mygo.Native("androfusePower")
 
+// SharedContent sends a user-requested sharing operation to the Android main thread.
+func SharedContent(method string, args, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return power.Call(ctx, method, args, out)
+}
+
 func callPower(method string, args any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -248,6 +255,7 @@ func OpenDaemonSession(cfg DaemonSessionConfig) (DaemonSession, error) {
 		return DaemonSession{}, adoptErr
 	}
 	return DaemonSession{
+		AppReceipt: h.AppReceipt,
 		SessionID:  h.SessionID,
 		Video:      conns[0],
 		Ctrl:       conns[1],

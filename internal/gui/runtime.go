@@ -479,11 +479,8 @@ func (a *App) setDexRoutePref(hwHash string, pref dex.RoutePreference) {
 			d.Route = dex.SelectRoute(d.Profile, d.DexProbe, d.Target.Transport, pref)
 		}
 	}
-	w := a.window
 	a.mu.Unlock()
-	if w != nil {
-		w.Update(func() {})
-	}
+	a.refreshViews()
 }
 
 func (a *App) activeStreamCountFor(hwHash string) int {
@@ -742,7 +739,7 @@ func (a *App) RefreshDevices() {
 			a.devices = inspected
 			// A phone that is online again drops the last failure its card showed.
 			for _, d := range inspected {
-				if w, ok := a.cardWork[d.HardwareHash]; ok && d.Target.State == "device" && w.Busy == "" {
+				if w, ok := a.cardWork[d.HardwareHash]; ok && d.Target.State == "device" && w.Busy == "" && w.Note != L.DisplayUnsupported() && w.Note != L.IsolationUnavailable() {
 					delete(a.cardWork, d.HardwareHash)
 				}
 			}
@@ -756,6 +753,7 @@ func (a *App) RefreshDevices() {
 			}
 		})
 		a.openPending(inspected)
+		a.followShortcut()
 		a.syncCompanions(inspected)
 		a.refreshTray()
 	}()
@@ -792,7 +790,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 	wirelessADB := d.Target.Transport != adb.TransportUSB && d.Target.Transport != adb.TransportEmulator
 	if wirelessADB {
 		if r, ok := a.RememberedFor(devKey); ok && r.Companion != nil {
-			a.LaunchDaemonDesktop(devKey, open)
+			a.launchRemoteDesktop(devKey, open, !forceFallback)
 			return
 		}
 	}
@@ -855,16 +853,9 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 				Audio:         sp.audio,
 				InitialWidth:  uint32(ready.Width),
 				InitialHeight: uint32(ready.Height),
-				OnFrame: func(f core.NV12Frame) {
-					if vSess != nil {
-						st := vSess.Stats()
-						sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-					} else {
-						sw.PushNV12(f, 0, int64(f.DecodeUs))
-					}
-				},
-				OnClipboard: sw.OnDeviceClipboard,
-				OnAudioPCM:  sw.PushAudioPCM,
+				OnDecoded:     sw.decoded,
+				OnClipboard:   sw.OnDeviceClipboard,
+				OnAudioPCM:    sw.PushAudioPCM,
 			})
 			if err != nil {
 				if ap != nil {
@@ -913,16 +904,9 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 			Audio:         sp.audio,
 			InitialWidth:  1600,
 			InitialHeight: 900,
-			OnFrame: func(f core.NV12Frame) {
-				if vSess != nil {
-					st := vSess.Stats()
-					sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-				} else {
-					sw.PushNV12(f, 0, int64(f.DecodeUs))
-				}
-			},
-			OnClipboard: sw.OnDeviceClipboard,
-			OnAudioPCM:  sw.PushAudioPCM,
+			OnDecoded:     sw.decoded,
+			OnClipboard:   sw.OnDeviceClipboard,
+			OnAudioPCM:    sw.PushAudioPCM,
 		})
 		if err != nil {
 			if ap != nil {
@@ -1005,16 +989,9 @@ func (a *App) LaunchMirror(d DiscoveredDevice, open OpenIn) {
 			Audio:         sp.audio,
 			InitialWidth:  1080,
 			InitialHeight: 1920,
-			OnFrame: func(f core.NV12Frame) {
-				if vSess != nil {
-					st := vSess.Stats()
-					sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-				} else {
-					sw.PushNV12(f, 0, int64(f.DecodeUs))
-				}
-			},
-			OnClipboard: sw.OnDeviceClipboard,
-			OnAudioPCM:  sw.PushAudioPCM,
+			OnDecoded:     sw.decoded,
+			OnClipboard:   sw.OnDeviceClipboard,
+			OnAudioPCM:    sw.PushAudioPCM,
 		})
 		if err != nil {
 			if ap != nil {
@@ -1053,6 +1030,10 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 			return
 		}
 	}
+	finish := a.beginAppLaunch(devKey, pkg)
+	if finish == nil {
+		return
+	}
 	if app.Label == "" || app.Label == pkg || app.IconPath == "" {
 		if cached, ok := a.findCachedApp(devKey, pkg); ok {
 			if app.Label == "" || app.Label == pkg {
@@ -1072,11 +1053,10 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 		icon = a.appIconByPackage(devKey, pkg)
 	}
 	startArg := pkg
-	if !strings.HasPrefix(startArg, "+") {
-		startArg = "+" + startArg
-	}
+	w, h, disp := appSize(sp.size)
 	a.update(func() { a.deviceNotice = "" })
 	go func() {
+		defer finish()
 		a.rt.coreMu.Lock()
 		lib, lErr := a.ensureCoreLocked()
 		a.rt.coreMu.Unlock()
@@ -1105,9 +1085,9 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 			Open:         open,
 			Transport:    tLabel,
 			BackendLabel: label,
-			TargetSpec:   fmt.Sprintf("%d×%d flex · 60 fps", appWinInitW, appWinInitH),
+			TargetSpec:   fmt.Sprintf("%d×%d flex · %g fps", w, h, sp.fps),
+			MaxSize:      sp.size,
 			AllowResize:  true,
-			ScreenOffCap: true,
 			AppIcon:      icon,
 			AppPackage:   pkg,
 		})
@@ -1117,7 +1097,8 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 		vSess, err := scrcpy.StartADB(ctx, client, lib, store, scrcpy.LaunchConfig{
 			SessionID:             sid,
 			Serial:                d.Target.Serial,
-			NewDisplay:            fmt.Sprintf("%dx%d/%d", appWinInitW, appWinInitH, appWinInitDPI),
+			NewDisplay:            disp,
+			MaxSize:               sp.size,
 			FlexDisplay:           true,
 			HideSystemDecorations: true,
 			StartAppPackage:       startArg,
@@ -1126,29 +1107,28 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 			VideoBitRate:          8_000_000,
 			EnableControl:         true,
 			Audio:                 sp.audio,
-			InitialWidth:          uint32(appWinInitW),
-			InitialHeight:         uint32(appWinInitH),
-			OnFrame: func(f core.NV12Frame) {
-				if vSess != nil {
-					st := vSess.Stats()
-					sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-				} else {
-					sw.PushNV12(f, 0, int64(f.DecodeUs))
-				}
-			},
-			OnClipboard: sw.OnDeviceClipboard,
-			OnAudioPCM:  sw.PushAudioPCM,
+			InitialWidth:          uint32(w),
+			InitialHeight:         uint32(h),
+			OnDecoded:             sw.decoded,
+			OnClipboard:           sw.OnDeviceClipboard,
+			OnAudioPCM:            sw.PushAudioPCM,
 		})
 		if err != nil {
 			if ap != nil {
 				ap.Close()
 			}
-			if wirelessADB && a.fallbackAppToCompanion(devKey, d.Target.Serial, app, open) {
+			finish()
+			if wirelessADB && !errors.Is(err, scrcpy.ErrIsolation) && a.fallbackAppToCompanion(devKey, d.Target.Serial, app, open) {
 				return
 			}
-			a.update(func() { a.deviceNotice = a.failed(L.FailApp(), err) })
+			if errors.Is(err, scrcpy.ErrIsolation) {
+				a.setCardWork(devKey, cardWork{Note: L.IsolationUnavailable()})
+			} else {
+				a.update(func() { a.deviceNotice = a.failed(L.FailApp(), err) })
+			}
 			return
 		}
+		a.setCardWork(devKey, cardWork{})
 		a.addSession(sw)
 		a.runOnMain(func() { sw.attachScrcpy(vSess, nil, appWinPortraitW, appWinPortraitH) })
 		sw.startADBAppGuardAsync(d.Target.Serial, vSess, pkg)
@@ -1206,22 +1186,19 @@ func (a *App) LaunchMiracastDeX() {
 func (a *App) addSession(sw *SessionWindow) {
 	a.mu.Lock()
 	a.sessions[sw.spec.ID] = sw
-	w := a.window
-	a.mu.Unlock()
-	if w != nil {
-		w.Update(func() {})
+	if sw.spec.Mode == SessionModeApp && sw.spec.DeviceKey != "" && sw.spec.AppPackage != "" {
+		a.rememberLaunchLocked(sw.spec.DeviceKey, sw.spec.AppPackage)
 	}
+	a.mu.Unlock()
+	a.refreshViews()
 }
 
 func (a *App) removeSession(id string) {
 	a.mu.Lock()
 	delete(a.sessions, id)
 	a.undockLocked(id)
-	w := a.window
 	a.mu.Unlock()
-	if w != nil {
-		w.Update(func() {})
-	}
+	a.refreshViews()
 }
 
 func (a *App) runOnMain(fn func()) {
@@ -1510,16 +1487,9 @@ func (a *App) startCameraStream(ctx context.Context, sw *SessionWindow, facing s
 		AudioSource:   "mic",
 		InitialWidth:  1280,
 		InitialHeight: 720,
-		OnFrame: func(f core.NV12Frame) {
-			pushBridge(f)
-			if vSess != nil {
-				st := vSess.Stats()
-				sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-			} else {
-				sw.PushNV12(f, 0, int64(f.DecodeUs))
-			}
-		},
-		OnAudioPCM: sw.PushAudioPCM,
+		OnFrame:       pushBridge,
+		OnDecoded:     sw.decoded,
+		OnAudioPCM:    sw.PushAudioPCM,
 	}
 	for attempt := 1; ; attempt++ {
 		vSess, err = scrcpy.StartADB(ctx, client, lib, store, cfg)
@@ -1622,61 +1592,41 @@ func newSessionID(prefix string) string {
 	return prefix + "-" + hex.EncodeToString(b[:])
 }
 
-// SendClipboardToPhone sends text to the connected Companion's clipboard (Home's ⋯ and the tray).
-func (a *App) SendClipboardToPhone(text string) {
-	a.rt.coreMu.Lock()
-	c := a.rt.compClient
-	a.rt.coreMu.Unlock()
-	if c == nil || text == "" {
+// sendTextTo sends only to the phone selected at the time of the user's action.
+func (a *App) sendTextTo(hash, text string) {
+	if text == "" || hash == "" {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if err := c.SendClipboard(ctx, uint64(time.Now().UnixNano()), text); err != nil {
-			a.toast(err.Error())
-			return
-		}
-		a.toast(L.ClipboardSyncedToDevice())
-	}()
+	a.shareCall(hash, pageClips, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
+		return rememberClip(text), c.SendClipboard(ctx, uint64(time.Now().UnixNano()), text)
+	})
 }
 
-// SendFileToPhone asks for files and pushes them to the connected Companion, which saves them in
-// Downloads.
-// Side effects: opens the system file dialog off the UI thread.
-func (a *App) SendFileToPhone() {
-	a.rt.coreMu.Lock()
-	c := a.rt.compClient
-	a.rt.coreMu.Unlock()
-	if c == nil {
-		return
-	}
+// chooseFiles uses the same device-specific confirmation queue as a desktop drop.
+func (a *App) chooseFiles(hash string) {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.mainWindow(), Title: L.ActionSendFile(), Multiple: true})
-		if err != nil || len(paths) == 0 {
-			return
+		if err == nil {
+			a.stageFor(hash, paths)
 		}
-		for _, p := range paths {
-			data, err := os.ReadFile(p)
-			if err != nil {
-				a.toast(err.Error())
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			_, err = c.PushFile(ctx, filepath.Base(p), data)
-			cancel()
-			if err != nil {
-				a.toast(err.Error())
-				return
-			}
-		}
-		a.toast(L.FilesSent(len(paths)))
 	}()
 }
 
 // toast shows a short message at the foot of the main window.
 func (a *App) toast(msg string) {
-	a.update(func() { a.toastMsg = msg })
+	a.update(func() {
+		if a.toastTimer != nil {
+			a.toastTimer.Stop()
+		}
+		a.toastMsg = msg
+		a.toastTimer = time.AfterFunc(4*time.Second, func() {
+			a.update(func() {
+				if a.toastMsg == msg {
+					a.toastMsg = ""
+				}
+			})
+		})
+	})
 }
 
 // Local assistant tools, as Settings › Security and privacy names them.
@@ -2031,7 +1981,7 @@ func (a *App) wantsReconnect(devs []adb.Device) bool {
 // screen afterwards; there is no view-only fallback.
 // Side effects: may add a mesh forward to reach the Companion; opens a session.
 func (a *App) LaunchCompanionMirror(hash string, open OpenIn) {
-	a.launchDaemonSession(hash, L.FailScreen(), openAsScreen, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
+	a.launchDaemonSession(hash, "", L.FailScreen(), openAsScreen, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
 		ds, cfg, maxFPS, err := a.daemonMirrorOpen(ctx, d)
 		if err != nil {
 			return nil, nil, 0, 0, err
@@ -2059,8 +2009,13 @@ func (a *App) LaunchCompanionMirror(hash string, open OpenIn) {
 // debugging (`PLAN` §9.2, `INV-06`).
 // Side effects: connects over Companion, opens a resizable SessionWindow backed by scrcpy-server.
 func (a *App) LaunchDaemonDesktop(hash string, open OpenIn) {
-	a.launchDaemonSession(hash, L.FailDeX(), openAsDeX, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
-		ds, cfg, mode, maxFPS, err := a.daemonDesktopOpen(ctx, d, true, "")
+	a.launchRemoteDesktop(hash, open, true)
+}
+
+// launchRemoteDesktop respects an explicit virtual desktop choice even on Samsung devices.
+func (a *App) launchRemoteDesktop(hash string, open OpenIn, native bool) {
+	a.launchDaemonSession(hash, "", L.FailDeX(), openAsDeX, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
+		ds, cfg, mode, maxFPS, err := a.daemonDesktopOpen(ctx, d, native, "")
 		if err != nil {
 			return nil, nil, 0, 0, err
 		}
@@ -2114,10 +2069,7 @@ func (a *App) LaunchDaemonAppWindow(hash string, app adb.AppEntry, open OpenIn) 
 		icon = a.appIconByPackage(hash, pkg)
 	}
 	startArg := pkg
-	if !strings.HasPrefix(startArg, "+") {
-		startArg = "+" + startArg
-	}
-	a.launchDaemonSession(hash, L.FailApp(), openAsApp, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
+	a.launchDaemonSession(hash, pkg, L.FailApp(), openAsApp, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
 		ds, cfg, maxFPS, maxSize, err := a.daemonAppOpen(ctx, d, startArg)
 		if err != nil {
 			return nil, nil, 0, 0, err
@@ -2132,12 +2084,12 @@ func (a *App) LaunchDaemonAppWindow(hash string, app adb.AppEntry, open OpenIn) 
 			Open:         open,
 			Transport:    "Companion",
 			BackendLabel: label,
-			TargetSpec:   fmt.Sprintf("%d×%d flex · %d fps", appWinInitW, appWinInitH, maxFPS),
+			TargetSpec:   fmt.Sprintf("%d×%d flex · %d fps", cfg.InitialWidth, cfg.InitialHeight, maxFPS),
 			AllowResize:  true,
 			MaxSize:      maxSize,
-			ScreenOffCap: true,
-			AppIcon:      icon,
-			AppPackage:   pkg,
+
+			AppIcon:    icon,
+			AppPackage: pkg,
 		})
 		vSess, err := a.startDaemonScrcpy(lib, sw, ds, cfg, nil)
 		return sw, vSess, appWinPortraitW, appWinPortraitH, err
@@ -2151,7 +2103,7 @@ func (a *App) LaunchDaemonCamera(hash, facing string, open OpenIn) {
 	if facing != "front" && facing != "back" {
 		facing = "back"
 	}
-	a.launchDaemonSession(hash, L.FailCamera(), openAsScreen, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
+	a.launchDaemonSession(hash, "", L.FailCamera(), openAsScreen, func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error) {
 		mjpegSrv := avbridge.NewMJPEGServer()
 		mjpegURL, err := mjpegSrv.Start()
 		if err != nil {

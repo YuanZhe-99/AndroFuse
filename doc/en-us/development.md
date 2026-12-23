@@ -2,11 +2,11 @@
 
 ## Prerequisites
 
-- **Go**: `1.27.4` (pure-Go desktop builds with `CGO_ENABLED=0`)
-- **MyGo**: `github.com/egoist/mygo v0.10.0` (invoked via `go tool mygo`)
+- **Go**: `1.27.5` (pure-Go desktop builds with `CGO_ENABLED=0`)
+- **MyGo**: `github.com/egoist/mygo v1.0.0-beta.15` (invoked via `go tool mygo`). The final 1.0.0 tag was unavailable on 2026-12-23. The desktop and Companion use retained views and window-owned signals.
 - **Rust**: `1.99.1` (`rust-toolchain.toml`) with `rustfmt`, `clippy`, and `cargo-deny`
 - **Windows Toolchain**: Visual Studio / MSVC build tools for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`
-- **Android (`M1a` DeX Helper & `M3+` Companion)**: Android SDK (API 36), `build-tools` (`d8`), NDK, and JDK 17+
+- **Android** requires JDK 17, SDK platform 36, Build Tools 36.0.0 (AIDL and D8), 35.0.0 for the Gradle project and NDK 29.0.14206865 for arm64-v8a.
 
 ## Common Commands
 
@@ -20,7 +20,7 @@ go run ./tools/fetchdeps
 # Report whether EasyTier has a newer release than the embedded pin (exit code 2 if so)
 go run ./tools/fetchdeps -check-upstream
 
-# Compile server/dexhelper into build/androfuse-dex-helper.jar
+# Compile the helper and isolated app server into build/
 go run ./tools/builddex
 
 # Regenerate i18n Go catalog accessors after editing locales/*.json
@@ -87,3 +87,5 @@ The JSON reports the collection interval. Service dumps are sequential, so a sta
 The Android Companion APK is signed with a fixed release keystore (PKCS12, alias `androfuse`, RSA 4096, certificate SHA-256 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`). `ci.yml` and `release.yml` read it from the repository secrets `ANDROFUSE_ANDROID_KEYSTORE` (base64), `ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`, `ANDROFUSE_ANDROID_KEY_ALIAS` and `ANDROFUSE_ANDROID_KEY_PASSWORD`; the keystore and its password are kept in the maintainer's private data repository and never committed here. Never regenerate it: Android refuses updates signed with a different key. Local builds (`go run ./tools/buildapk`) stay debug-signed, so uninstall a debug build before installing a release one.
 
 Windows releases are signed twice, both keys Ed25519 and kept in the maintainer's private data repository: `MYGO_UPDATER_PRIVATE_KEY` signs MyGo updates (its public half is `updates.publicKey` in `mygo.json`; installed apps only accept updates signed with it, so never regenerate it) and `ANDROFUSE_SIGNING_KEY` signs the helper bundle (`bundle.json` + `bundle.sig`, `tools/sign`). The release workflow builds the APK first and downloads it into `resources/windows/companion/`, so every Windows package ships the same-version Companion in `companion/` next to `androfuse.exe`; `scripts/build.sh` does the same with `build/AndroFuse-<version>-android-arm64.apk` when it exists. `scripts/build.sh` also ships the SHA-256-pinned `scrcpy-server-v5.0.1` next to `androfuse.exe` (running `tools/fetchdeps` when `.dev/cache/` lacks it) and `androfuse-dex-helper.jar` in `bin/`, and fails when either is missing: without them an installed AndroFuse cannot show any phone screen.
+
+`tools/fetchdeps` also verifies the source archive. `tools/builddex` builds the dedicated app server in `build/` using only that archive and the versioned extension in `server/appdisplay/`. Packaging includes both JARs in `bin/`. Check the printed SHA-256 against the desktop and daemon pins before changing toolchains. Start the live app test only on an authorized phone with all physical displays off. `ANDROFUSE_TEST_APP` selects the test package.

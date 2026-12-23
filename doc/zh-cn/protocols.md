@@ -1,18 +1,21 @@
 # 线协议与核心引擎（M1a–M1b）
 
+0.3 桌面仅通过已经认证的伴侣连接请求 `file.list`、`file.read`、`notification.list` 和 `clipboard.get`。每次请求都检查当前授权。文件名仅限伴侣收件箱中的单级名称，每个文件最多 16 MiB，读取结果包含内容和 SHA-256 摘要。通知访问还需 Android 系统单独授权。回复成功表示 Android 已接受待处理意图。剪贴板由用户主动读取，系统可能要求伴侣位于前台。配对不会开启这些权限。
+
 AndroFuse 在 Rust（`core/androfuse-core`）与 Go（`internal/adb`、`internal/scrcpy`、`internal/dex`、`internal/lease`）内直接实现协议引擎，不通过命令行派生 `scrcpy.exe`。
 
 ## 1. `scrcpy-server v5.0.1` 线协议
 
-`tools/fetchdeps` 从上游拉取 `scrcpy-server-v5.0.1`（Apache-2.0，固定校验 SHA-256 `764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536`）至 `.dev/cache/`；`scripts/build.sh` 将其随 Windows 安装包放在 `androfuse.exe` 旁（缺少它或 `bin/` 中的 `androfuse-dex-helper.jar` 时构建失败）。直接 ADB 会话把它推送到自己的副本 `/data/local/tmp/androfuse-scrcpy-session.jar`（`cleanup=true` 会让 scrcpy-server 退出时删除自己的 JAR，因此绝不能碰守护进程锁定的 `androfuse-scrcpy-server.jar`），并通过 `adb forward tcp:<port> localabstract:scrcpy_<scid>` 建连（支持 USB、TLS 无线 ADB `_adb-tls-connect._tcp` 与 Android 模拟器 `emulator-*`）：
+`tools/fetchdeps` 校验官方 scrcpy-server-v5.0.1（`764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536`）和 v5.0.1 源码归档（`79cd9d6eaf874f41cbff081014ddc15a4e4a3e156c7b338dd199b3bcb701302d`）。镜像、桌面与摄像头使用原版。`tools/builddex` 构建另行固定摘要的 `bin/androfuse-app-server.jar`。应用直连使用每窗独立的临时副本，守护进程保留专属校验副本。连接使用 `adb forward` 或已授权伴侣传输。
 
 1. **音视频 Socket 握手**：首个 Socket 读取可选 `0x00` 占位字节（`tunnel_forward=true`）、64 字节 NUL 填充 UTF-8 设备名与 4 字节大端视频 `codec_id`（`0x68323634` H.264、`0x68323635` H.265）。启用 `audio=true audio_codec=raw` 时，紧随其后的音频 Socket 读取 4 字节 `codec_id`（`0x00726177` 原始 48kHz 双声道 s16le PCM），若设备返回 `0x00000000`（关闭）或 `0x00000001`（不支持）则静默退出音频协程而不影响视频。
 2. **12 字节包头**：
    - **Session 包**（`byte[0] & 0x80 != 0`）：`client_resized = (byte[3] & 1) != 0`、`width = BE u32(4..8)`、`height = BE u32(8..12)`。
    - **Media 包**（`byte[0] & 0x80 == 0`）：`is_config`（第 62 位）、`is_keyframe`（第 61 位）、`pts_us`（低 61 位）、`size = BE u32(8..12)`。客户端自动缓存最近的配置包（CSD）并在关键帧前补齐，录屏开启时同步写入 `MP4Recorder`。
 3. **交互控制、无边框应用窗口与启动参数规则**：
-   - `display_id` 与 `new_display` 互斥。v5.0.1 服务端不支持 `mouse=uhid` 和 `start_app`，守护进程附带的冗余 `start_app=` 会被上游 `Options` 忽略。两条路径均通过控制通道的 `TYPE_START_APP` 实际启动，`+pkg` 先强停包，可能丢失未保存状态。
-   - 独立 APP 窗口使用 `640x1120/220`、`flex_display=true`、`vd_system_decorations=false`、`power_on=false` 和有限返回。缩放按 `1.5×`、16 像素对齐及链路上限请求（中继默认 `960` 像素，较慢组网直连默认 `1080` 像素）。`power_on=false` 抑制服务端启动时的电源键。虚拟屏与物理屏共享电源组时，AppGuard 仍可唤醒手机。
+   - USB 授权由已解锁手机上的 Android 系统确认。手机端标记只保存关联 ID 和批准时间。显式撤销只解除完全匹配的自管理应用串流关联。如果 Android 已经撤销该关联，此操作只清理过期标记。已有系统角色或其他程序的关联不能代替授权。
+   - `display_id` 与 `new_display` 互斥。独立应用仅在校验成功后接收一次 `TYPE_START_APP`。客户端发送不带强停前缀的包名，任务复用由 Android 决定。
+   - 应用默认配置为 `640x1120/220`、`flex_display=true`、`vd_system_decorations=false` 和 `power_on=false`。初始与缩放尺寸都遵守路由上限。只接受本次子进程或其已认证守护进程返回的 `AFAPP2|generation|vdm|display|group|isolated|stream|ok`。16 位十六进制代次标识本次启动，显示和组号都必须为正。手机端还检查虚拟设备归属及全部内置屏分组，数据缺失或矛盾时拒绝启动。
    - 桌面交互按窗口级别隔离路由（`INV-12`）：通过 `TYPE_INJECT_TOUCH_EVENT`（`2`，支持 `PointerIDMouse = -1` 与 `PointerIDGenericFinger = -2`）、`TYPE_INJECT_SCROLL_EVENT`（`3`，`i16` 定点数）、`TYPE_INJECT_KEYCODE`（`0`）、`TYPE_INJECT_TEXT`（`1`）、`TYPE_SET_CLIPBOARD`（`9`，配合设备→电脑剪贴板回传）、`TYPE_SET_DISPLAY_POWER`（`10`）、`TYPE_ROTATE_DEVICE`（`11`）、`TYPE_UHID_*`（`12–14`）、`TYPE_START_APP`（`16`）与 `TYPE_RESIZE_DISPLAY`（`21`）发送。
 
 ## 2. Samsung Native DeX 本地回环、应用图标提取与 AppGuard（`server/dexhelper`）
@@ -21,7 +24,7 @@ AndroFuse 在 Rust（`core/androfuse-core`）与 Go（`internal/adb`、`internal
 
 - **`probe`**：初始化 `Looper` 与 `ActivityThread`（`com.android.shell`）兼容壳，反射检测 `SemWifiDisplayConfig$Builder` 与 `IDisplayManager.connectWifiDisplayWithConfig`，输出 `AFDEX1|PROBE|{json}`。
 - **`apps [--no-icons] [--skip-icons <csv>] [--resume <package>]`**：通过 `ActivityThread.systemMain()` 获取系统上下文，调用 `PackageManager` 查询 `ACTION_MAIN` / `CATEGORY_LAUNCHER`，过滤 WebAPK/十六进制哈希噪声包名，提取本地化应用名与 `resizeMode` 并渲染 `96x96` ARGB_8888 PNG 图标（传入 `--skip-icons` 时跳过电脑端已缓存图标的包名），逐行输出 `AFDEX1|APP|{json}` 与 `AFDEX1|APPS_DONE|<count>`。图标先取应用自身的图标资源，之后才用 `PackageManager.loadIcon`，因为在 One UI 上 `loadIcon` 会运行应用的「动态图标」代码（日历、时钟），在 shell uid 下会失败或让 `app_process` 在原生层中止。助手在绘制每个图标前输出 `AFDEX1|ICON|<package>`；若进程在此退出，电脑或守护进程保留已得到的应用并运行 `apps --resume <package>`（最多三次），该应用不带图标列出，然后继续其后的应用。在 Galaxy Z Fold8（One UI 9）上，全部 158 个应用连同图标在 1.9 秒内返回。
-- **`appguard <display_id> <package>`（`AppGuard.java`）** 以 UID 2000 运行。获取 `PARTIAL_WAKE_LOCK`、`SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` 并调用 `IPowerManager.userActivity` 后，才检查组号并返回 `AFAPP1|READY|<id>|shared=<bool>`。反射失败返回组 0，初始显示缺失又可能使 `shared=false`，两种值都不能证明隔离。Fold 8 上亮屏锁和 `cmd power wakeup --display-id <id> --restore-wakelocks` 均可独立唤醒组 0。监听器观察目标虚拟屏，延迟重取锁并用命令兜底。启动时手机休眠且关闭时仍锁定会尝试全局 `goToSleep`，不能保证恢复。旧版关闭面板的做法曾冻结共享组窗口。有限返回结合根任务、回调、输入法和浮窗检查，并由 `ITaskStackListener` 恢复。见[实测记录](platform-notes.md)。
+- **`appguard <display_id> <package>`** 仅在虚拟显示校验成功后报告 `AFAPP1|READY|<id>|isolation=ISOLATED`。未知组或共享组会被拒绝。守护器在任务根页拦截返回，不抢占其他显示上的任务，不取唤醒锁，也不调用全局休眠、唤醒或用户活动。应用专用子进程持有 VDM 设备，在释放或拓扑失效时关闭。始终遵守 Android 屏幕和安全内容策略。
 - **`serve <token> <w> <h> <dpi> <grace_sec>`**：先通过 `KEYCODE_WAKEUP` 唤醒息屏设备，持有 `/data/local/tmp/androfuse-dex.lock` 后调用 `disconnectWifiDisplay()`，绑定本地 UDP 排空端口与本地控制监听端口（`127.0.0.1:<ctrlPort>`，作为 `AFDEX1|<token>|READY|<id>|<w>|<h>|<dpi>|<type>|<flags>|<pid>|<ctrlPort>` 的第 8 字段返回），并调用 `connectWifiDisplayWithConfig`（`127.0.0.1:7236`、`"AndroFuseDeX"`、`mode=2`）完成 WFD RTSP 状态机并遵循**初始 DPI ≥ 160 引导规则**；支持运行期 `RESIZE <w> <h> <dpi>`，在 stdin 意外断开时进入 `grace_sec` 宽限保活窗口（输出 `AFDEX1|<token>|GRACE|<grace_sec>`），并在收到 `STOP` 或宽限到期后完整清理。PC 以脱离会话方式启动 `serve`（`setsid -w nohup`；toybox 不支持 `setsid -w` 时退回普通启动）：传输断开（USB 拔线、Wi-Fi 中断）时 adbd 会结束 shell 所在进程组，此前助手因此在宽限期开始前即被终止。
 - **`attach <token> <ctrl_port>`**：在 USB→TLS Wi-Fi 热切换期间（`INV-02`）连接仍在存活的 `127.0.0.1:<ctrl_port>`，发送 `AUTH <token>` 鉴权后接收 `AFDEX1|<token>|REATTACHED|<id>|<w>|<h>|<dpi>`，无缝接管后续 `PING` / `RESIZE` / `STOP` 指令。
 - **`SelectRoute` 与 `EvaluateTruth`（`INV-06`）**：One UI 9.0（`SDK 37`）将 DeX 合并进 SystemUI/Launcher（无独立 `com.sec.android.app.desktoplauncher` 包），因此 `internal/dex` 通过三星厂商身份、活跃 `SemWifiDisplayConfig` 与显示属性进行真伪判定与自动选路，并支持在“原生 DeX”与明确标注的“虚拟桌面兼容模式”间手动切换。
@@ -47,6 +50,14 @@ AndroFuse 在 Rust（`core/androfuse-core`）与 Go（`internal/adb`、`internal
 
 ## 6. 可选 Android Companion TLS 1.3 协同协议（`internal/companion`）
 
+手机可通过 Android 存储访问框架另外选择一个只读共享目录。`folder.list` 和 `folder.read` 仅接受本次选择生成的临时句柄，每次最多返回 512 个子项。文档 URI 保留在手机端。重新选择、停止共享或重启手机进程后句柄失效。上传仅写入伴侣私有收件箱。
+
+伴侣在共享期间只保留读取权限，系统选择器退出后仍可读取。更换目录、停止共享或撤权时释放该授权，进程异常结束时在下次启动清理遗留授权。服务端读取文件、剪贴板和通知后会在返回内容前再次检查权限。
+
+忘记电脑或与同一台电脑重新配对时，伴侣使旧令牌失效，断开该令牌的存量 TLS 会话并丢弃未完成的上传。其他独立配对的电脑保留自己的会话。若被替换的配对使用旧版共享令牌，伴侣也会更换该令牌。
+
+认证时声明 `file_chunks` 后，`file.slice` 每次最多接收 256 KiB。服务端逐次检查文件权限，使用电脑身份、文件名、总大小及 SHA-256 绑定未完成的上传。偏移为零的空请求查询后续偏移。只有完整校验通过的文件才能写入收件箱。暂停或断线后，每台电脑可保留一份未完成上传，最长五分钟。旧版对端仍可使用 `file.push`。进度按已确认字节计算。桌面可预览大小受限的 PNG 和 JPEG 收件箱图片。
+
 - **认证加密通道（`INV-07`）**：`internal/androidhost` 托管可选 ECDSA P-256 TLS 1.3 服务，共两个监听：在所有网卡上监听 TCP，端口取由手机设备 ID 得出的 20000–48999 内四个端口中第一个空闲的（`companion.DevicePorts`，对 ID 做 SHA-256；`companion.PickDevicePort`，四个都被占用时才用随机空闲端口；保存在 `companion.json`，伴侣界面会显示），以及在 Linux/Android 上通过内核 `SO_PEERCRED` 限定仅 UID `0`、`2000` 或伴侣自身 UID 访问的抽象本地套接字 `@androfuse-companion`（经 `adb forward tcp:0 localabstract:androfuse-companion` 连接，无需固定端口）。证书仅生成一次并经 Android Keystore 密封保存（`identity.sealed`，`companion.MarshalIdentity`），指纹由调用方固定；服务端在鉴权前限制未认证并发数（`32`）与单帧上限（`8 KiB`）并按源 IP 对失败次数限流，经 160 位配对令牌常量时间校验（`subtle.ConstantTimeCompare`）通过后再放开至 `24 MiB`。
 - **分级授权开关与异网 ADB 端口信标（`INV-09`、`INV-11`）**：`status.get`（关闭 `ADBBeacon` 时自动清零 `WirelessADBPort`、`WirelessADBPairPort` 与 `WifiIPv4`）、`apps.list` 与 `daemon.open`/`daemon.ctrl`（受 `ScreenShare` 开关门控）、`clipboard.set`、`notification.reply`、`app.continuity`、`file.push`（路径穿越拦截 + SHA-256 校验）、`display.guard` 与动态 `_adb-tls-connect._tcp` 端口信标均由手机伴侣端独立开关门控；卸载 Companion APK 时基础有线/无线投屏与 DeX 仍完全可用。
 - **经 adb 或已加入组网首次配对（TLS 会话绑定 SAS 与三选一数字确认，`INV-09`）**：经 adb 或已加入的 EasyTier 组网（`PairMeshPhone`）配对时，`RequestPairingSAS` 通过 TLS 1.3 `ExportKeyingMaterial`（`DerivePairSAS`，绑定对端证书 DER）在两端独立导出 6 位确认码防止中间人双端欺骗，对 `ClientName` 过滤控制字符与换行注入（`SanitizeClientName`），并对连续失败实施冷却限流。伴侣只在**通过校验的本地套接字或回环连接**上接受 `pair.request`，发出不含确认码明文的 `IMPORTANCE_HIGH` 悬浮通知（`Power.showPairNotification`），并在界面展示随机乱序的三选一数字按钮（1 个真实确认码 + 2 个干扰码，`AnswerPairChoice`），确认后返回 160 位 `token`、证书指纹、设备身份与初始状态；桌面先记入 `mesh:<devID>`，连接 ADB 后无损合并进 `HardwareHash`。
@@ -64,11 +75,11 @@ AndroFuse 在 Rust（`core/androfuse-core`）与 Go（`internal/adb`、`internal
 ## 8. 双向摄像头与麦克风桥接协议（`internal/avbridge`，`M5`）
 
 - **手机摄像头 + 麦克风回传**：`internal/scrcpy` 支持 `video_source=camera`（`camera_facing`、`camera_size`、`camera_fps`，强制 `control=false`）与 `audio_source=mic` 直采进入桌面 `SessionWindow` 及仅绑定 `127.0.0.1` 的随机路径令牌 MJPEG 服务（`avbridge.MJPEGServer`，无本地订阅客户端时零编码开销）；同时通过 `ProbeVirtualCamera` 诚实探测系统 `MFCreateVirtualCamera` 接口并明确提示未安装独立 COM 虚拟摄像头驱动。摄像头启动立即失败时会再尝试两次、间隔 1.5 秒，因为刚结束另一个摄像头会话时手机可能仍占用摄像头，其 scrcpy-server 会因此中止。摄像头窗格打开时为静音（手机麦克风在电脑扬声器上很响），标题栏提供「切换前后摄像头」、声音开关、截图与全屏，而不是手机按键；scrcpy 在启动时选定摄像头，因此「切换前后摄像头」保留同一个窗格或窗口、声音设置与 MJPEG 桥，在最后一帧上显示「正在切换到前置摄像头…」，关闭视频流（释放摄像头）后把另一个摄像头接入同一会话（`startCameraStream`）。
-- **非 Root 下 PC→Android 回传（`INV-09`）**：`internal/companion` 的 `av.push` 帧在 TLS 1.3 加密隧道上传输有界（`<= 2 MiB`）的 `mic_pcm` / `camera_jpeg` 媒体帧，严格受手机 Companion 端默认关闭的 `MediaBridge` 开关门控。
+- **持久 UID 2000 守护进程。** `dex.StartDaemon` 分开部署辅助器、原版与应用专用服务端。伴侣接收 Binder，并为每个协商串流创建套接字对。
 - **UID 2000 常驻守护进程。** `dex.StartDaemon` 推送 `androfuse-dex-helper.jar` 和 `androfuse-scrcpy-server.jar`（`chmod 600`，二者均必需），以 `shell` 身份脱离会话启动 `server/dexhelper daemon`。一次性 ADB 命令使用 `/data/local/tmp/androfuse-dex-tool.jar`。ADB 连接时 `dex.DaemonOutdated` 检出缺失、版本不同或被改写的副本后，桌面端重启守护进程。遇到 `exited prematurely`、`verification failed` 或 `JAR integrity mismatch`，`openDaemon` 修复一次后重试。功能级别 2 的 `repairDaemon` 使用 `daemon.file`，更早版本通过 USB ADB 重启。
   - `Daemon.java` 核验属主 UID（`shell`/`root`）、拒绝全局可写副本，在派生子进程前锁定 SHA-256 摘要。它持有 `/data/local/tmp/androfuse-daemon.lock`，经 `IActivityManager.getContentProviderExternal` 和 `IContentProvider.call` 向 `com.yuanzhe.androfuse.daemon`（`AndroFuseDaemonProvider`、`sendBinder`）提供受限 `IBinder`（`com.androfuse.daemon.IDaemon`）。强制校验 `Binder.getCallingUid() == expectedAppUid`，探测 `ADD_TRUSTED_DISPLAY`，验证 `Os.socketpair` 描述符传输（`TX_ECHO_FD`），注册 `linkToDeath`，在 `status.get` 上报 `daemon_ready`、`daemon_pid`、`daemon_trusted_display` 和 `daemon_fd_verified`。
   - `apps.list`（`TX_LIST_APPS`）接受 `known_icons`，经 `ParcelFileDescriptor` 套接字对传输含元数据和 `96x96` PNG 图标的 UTF-8 JSON，避免 Binder 的 1 MB 限制，支持 `--resume`。图标缺失超过四分之一时 `fetchApps` 每 20 秒最多自动重试一次。仅含包名的 ADB 清单不覆盖已缓存的名称和图标。
-  - 无需无线调试，`daemon.open`（`DaemonStreamRequest`，可选 `start_app`）通过 `TX_OPEN_SESSION` 启动镜像、DeX 或独立应用。`daemon.ctrl` 附加其他流。访问受 `ScreenShare` 和发起电脑令牌摘要校验保护。`OpenDaemonStream` 使用 3 秒 TCP 保活及 `TCP_NODELAY`。`cleanup=false` 时进程退出或 Binder 死亡回收虚拟屏并保留 v5.0.1 JAR（`INV-01`、`INV-03`）。
+  - `app_display_v2` 需要守护协议 3。`daemon.open` 传入 `generation` 和 `app_display_policy=isolated`。伴侣在 `TX_OPEN_SESSION` 音频字段后追加版本、策略、代次。守护进程先连齐视频、可选音频和控制套接字，再等子进程回执并返回 `app_receipt` 和 `display_id`。服务端拒绝重复启动和电源操作。撤销屏幕权限会关闭已接通和待接入的流。`daemon.file` 以 `app-server` 标识单独固定摘要的扩展。
   - 应用会话的 `AppGuard` 可唤醒整个目标组，包括手机（见 §2）。`pumpCtrlForAppSession` 屏蔽主页键 `3` 和最近任务键 `187`，返回键 `4` 由 `shouldAllowBack()` 检查。`Video capture reset` 和转发的 `TYPE_RESIZE_DISPLAY` 触发延时执行该虚拟屏的 `cmd display power-off` / `power-reset`，处理 One UI 重置后 SF 报 OFF 而显示服务报 ON 的停绘问题。
   - `companionRoutes` 优先 ADB 转发和局域网（`WifiIPv4` / `Endpoint`），其次 EasyTier。`companionStreamProfile` 为应用/桌面选择的目标码率分别为本地 6/8 Mbit/s、快速组网 5/6、较慢组网直连 2/2.5、中继 1/1.5。较慢直连和中继上限 30 fps，可选硬件 HEVC。`tuneVideoConn` 将发送缓冲限制为 64 KB，`Daemon.java` 与 `companion.Server` 使用 32 KB 拷贝缓冲，守护进程请求 256 KB 视频接收缓冲。
 - **守护进程功能级别 2（`PROTO 2`、`companion.DaemonProtoAV`；在 `status.get` 中以 `daemon_proto` 上报）**：

@@ -72,6 +72,12 @@ func TestTLSCompanionAuthAndP1Roundtrip(t *testing.T) {
 			gotClip = m
 			return nil
 		},
+		OnNotificationReply: func(rep NotificationReply) error {
+			if rep.ID != "n1" || rep.ReplyText != "ok" {
+				return errors.New("unexpected reply")
+			}
+			return nil
+		},
 		OnAppContinuity: func(req AppContinuityRequest) (AppContinuityResponse, error) {
 			return AppContinuityResponse{OK: true, Package: "com.android.chrome", Message: req.Action}, nil
 		},

@@ -1,22 +1,18 @@
 package com.androfuse.dexhelper;
 
-import android.app.ActivityOptions;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.os.Binder;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.InputEvent;
@@ -35,17 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Supervises one Independent App Window virtual display ({@code displayId > 0}) under UID 2000.
- *
- * <p>Purpose: Keeps the isolated virtual display's {@code DisplayGroup}/{@code PowerGroup} awake
- * when the phone's physical screen ({@code Display 0}) is off or sleeping, and provides two-layer
- * Bounded Back protection (pre-check via task stack + window back callback info, plus empty-display
- * task recovery) so root-level Back never leaves a black launcher-less virtual display.
- *
- * <p>Notes: Never targets {@code Display.DEFAULT_DISPLAY} ({@code 0}) or invalid displays ({@code -1})
- * with screen wake locks or {@code cmd power wakeup}.
- */
+/** Monitors only the verified display and bounds Back at the root without changing phone power. */
 final class AppGuard {
 
     interface Listener {
@@ -53,9 +39,6 @@ final class AppGuard {
     }
 
     private static final int KEYCODE_BACK = 4;
-    private static final int DISPLAY_STATE_ON = 2; // Display.STATE_ON
-    private static final int POWER_ACQUIRE_CAUSES_WAKEUP = 0x10000000;
-    private static final int POWER_SCREEN_BRIGHT_WAKE_LOCK = 0x0000000a;
     private static final Pattern DISPLAY_ID_PATTERN = Pattern.compile("\\b(?:mDisplayId|displayId)=(\\d+)\\b");
     private static final Pattern PRIORITY_PATTERN = Pattern.compile("\\b(?:mPriority|priority)=(-?\\d+)\\b");
 
@@ -68,30 +51,19 @@ final class AppGuard {
     private final Handler handler;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private Object powerBinder;
+
     private Object atmBinder;
     private Object inputManager;
     private Method injectInputEventMethod;
 
-    private PowerManager.WakeLock cpuWakeLock;
-    private PowerManager.WakeLock vdWakeLock;
     private DisplayManager.DisplayListener displayListener;
     private Object taskStackListenerProxy;
     private Object taskStackListenerToken;
 
     private volatile boolean everHadTask;
-    private volatile boolean sharedDisplayGroup;
-    private volatile boolean physicalWasOffAtStart;
-    private long lastWakeAtMs;
-    private int wakeBurstCount;
-    private long wakeBurstWindowStartMs;
-    private long lastRelaunchWindowStartMs;
-    private int relaunchBurstCount;
-
+    enum Isolation { UNKNOWN, SHARED, ISOLATED }
+    private volatile int groupId = -1;
     private final Runnable checkTasksRunnable = this::checkDisplayTasks;
-    private final Runnable wakeDisplayRunnable = this::wakeVirtualDisplayOnly;
-    private final Runnable wakeVerifyRunnable = this::verifyAndFallbackWakeup;
-
     private AppGuard(Context sysCtx, int displayId, String targetPackage, Listener listener) {
         this.sysCtx = sysCtx;
         this.displayId = displayId;
@@ -108,8 +80,7 @@ final class AppGuard {
      *
      * <p>Inputs: system context, virtual {@code displayId > 0}, non-empty package name (optional leading '+'),
      * and optional root-Back listener.
-     * <p>Side effects: acquires session-scoped CPU partial + display-scoped screen wake locks for
-     * {@code displayId}, registers DisplayListener + ITaskStackListener, and schedules initial task probes.
+     * Stops on loss of the display or its isolated group.
      */
     static AppGuard start(Context sysCtx, int displayId, String targetPackage, Listener listener) {
         if (sysCtx == null) {
@@ -126,29 +97,16 @@ final class AppGuard {
             throw new IllegalArgumentException("targetPackage is required");
         }
         AppGuard guard = new AppGuard(sysCtx, displayId, pkg, listener);
-        guard.init();
+        try { guard.init(); } catch (RuntimeException e) { guard.close(); throw e; }
         return guard;
     }
 
-    @SuppressWarnings("deprecation")
     private void init() {
-        // Read before this guard's own wake lock (ACQUIRE_CAUSES_WAKEUP) can turn the phone on.
-        if (displayManager != null) {
-            try {
-                Display d0 = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-                physicalWasOffAtStart = (d0 != null && d0.getState() != DISPLAY_STATE_ON);
-            } catch (Throwable ignored) {}
-        }
+        if (isolation() != Isolation.ISOLATED) throw new SecurityException("display not isolated");
+        groupId = queryDisplayGroupId(displayManager.getDisplay(displayId));
         try {
             Class<?> smCls = Class.forName("android.os.ServiceManager");
             Method getSvc = smCls.getDeclaredMethod("getService", String.class);
-
-            IBinder pb = (IBinder) getSvc.invoke(null, "power");
-            if (pb != null) {
-                powerBinder = Class.forName("android.os.IPowerManager$Stub")
-                    .getMethod("asInterface", IBinder.class)
-                    .invoke(null, pb);
-            }
 
             IBinder ab = (IBinder) getSvc.invoke(null, "activity_task");
             if (ab != null) {
@@ -169,97 +127,20 @@ final class AppGuard {
             }
         } catch (Throwable ignored) {}
 
-        PowerManager pm = (PowerManager) sysCtx.getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            try {
-                cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "androfuse:app-cpu-" + displayId);
-                cpuWakeLock.setReferenceCounted(false);
-                cpuWakeLock.acquire();
-            } catch (Throwable ignored) {}
-
-            vdWakeLock = createDisplayWakeLock(pm, POWER_SCREEN_BRIGHT_WAKE_LOCK | POWER_ACQUIRE_CAUSES_WAKEUP,
-                "androfuse:app-vd-" + displayId, displayId);
-            if (vdWakeLock != null) {
-                try {
-                    vdWakeLock.setReferenceCounted(false);
-                    vdWakeLock.acquire();
-                } catch (Throwable ignored) {}
-            }
-        }
-
-        touchUserActivity(displayId);
-
-        if (displayManager != null) {
-            try {
-                Display initial = displayManager.getDisplay(displayId);
-                sharedDisplayGroup = (initial != null && queryDisplayGroupId(initial) == 0);
-            } catch (Throwable ignored) {}
-
-            displayListener = new DisplayManager.DisplayListener() {
-                @Override
-                public void onDisplayAdded(int id) {}
-
-                @Override
-                public void onDisplayRemoved(int id) {
-                    if (id == displayId) {
-                        close();
-                    }
-                }
-
-                @Override
-                public void onDisplayChanged(int id) {
-                    if (id == displayId && !closed.get()) {
-                        Display d = displayManager.getDisplay(displayId);
-                        if (d == null) {
-                            close();
-                            return;
-                        }
-                        if (d.getState() != DISPLAY_STATE_ON) {
-                            scheduleWakeVirtualDisplay(180L);
-                        }
-                    }
-                }
-            };
-            try {
-                displayManager.registerDisplayListener(displayListener, handler);
-            } catch (Throwable ignored) {}
-
-            try {
-                Display initial = displayManager.getDisplay(displayId);
-                if (sharedDisplayGroup) {
-                    // Path B (OEM ROMs placing new_display in DisplayGroup 0):
-                    // Wake PowerGroup 0 so the virtual display renders. The phone's own screen shares that
-                    // group and must stay on: with its panels powered off (SurfaceControl) Android stops
-                    // drawing the virtual display too, so the window froze until the screen came back on.
-                    if (physicalWasOffAtStart || (initial != null && initial.getState() != DISPLAY_STATE_ON)) {
-                        runCmdPowerWakeupDisplay(displayId);
-                        touchUserActivity(displayId);
-                        handler.post(wakeDisplayRunnable);
-                    }
-                } else if (initial != null && initial.getState() != DISPLAY_STATE_ON) {
-                    // Path A (Isolated DisplayGroup != 0): wake only the virtual display's PowerGroup.
-                    runCmdPowerWakeupDisplay(displayId);
-                    touchUserActivity(displayId);
-                    handler.post(wakeDisplayRunnable);
-                }
-            } catch (Throwable ignored) {}
-        }
-
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int id) { checkDisplayTasks(); }
+            @Override public void onDisplayChanged(int id) { checkDisplayTasks(); }
+            @Override public void onDisplayRemoved(int id) { if (id == displayId) close(); else checkDisplayTasks(); }
+        };
+        displayManager.registerDisplayListener(displayListener, handler);
         registerTaskStackListener();
         handler.postDelayed(checkTasksRunnable, 600L);
         handler.postDelayed(checkTasksRunnable, 1500L);
     }
 
-    /**
-     * Evaluates Layer 1 Bounded Back for {@code displayId} before forwarding {@code KEYCODE_BACK}.
-     *
-     * <p>Returns: {@code true} if an inner activity, dialog, IME, or registered inner-app back
-     * callback is active; {@code false} when the app is at its root screen or empty.
-     * <p>Notes: Legacy apps with predictive back disabled default to {@code true} and rely on Layer 2
-     * ({@link #checkDisplayTasks()}) to restore the root activity cleanly if they finish or move to back.
-     */
+    /** Reject Back if the display was detached, reassigned or is at the task root. */
     boolean shouldAllowBack() {
-        if (closed.get()) {
+        if (closed.get() || isolation() != Isolation.ISOLATED) {
             return false;
         }
         TaskState ts = queryDisplayTaskState();
@@ -281,19 +162,9 @@ final class AppGuard {
         if (wi.imeVisible || wi.visibleAppWindows >= 2) {
             return true;
         }
-        if (wi.hasBasePriority) {
-            if (wi.basePriority >= 0) {
-                return true;
-            }
-            if (ts.topActivity != null && isPredictiveBackEnabled(sysCtx, ts.topActivity)) {
-                notifyRootBackBlocked();
-                return false;
-            }
-        } else if (ts.topActivity != null && isPredictiveBackEnabled(sysCtx, ts.topActivity)) {
-            notifyRootBackBlocked();
-            return false;
-        }
-        return true;
+        if (wi.hasBasePriority && wi.basePriority >= 0) return true;
+        notifyRootBackBlocked();
+        return false;
     }
 
     /**
@@ -312,14 +183,28 @@ final class AppGuard {
         return downOk && upOk;
     }
 
-    boolean isSharedDisplayGroup() {
-        return sharedDisplayGroup;
+    /** A missing display, unknown type or incomplete topology cannot authorize input. */
+    Isolation isolation() {
+        try {
+            Display target = displayManager.getDisplay(displayId);
+            Method type = Display.class.getMethod("getType");
+            int group = queryDisplayGroupId(target);
+            if (group < 0 || (int) type.invoke(target) != 5) return Isolation.UNKNOWN;
+            if (group == 0) return Isolation.SHARED;
+            if (groupId >= 0 && groupId != group) return Isolation.UNKNOWN;
+            boolean physical = false;
+            for (Display d : displayManager.getDisplays()) {
+                if (d.getDisplayId() != 0 && (int) type.invoke(d) != 1) continue;
+                physical = true;
+                int other = queryDisplayGroupId(d);
+                if (other < 0) return Isolation.UNKNOWN;
+                if (group == other) return Isolation.SHARED;
+            }
+            return physical ? Isolation.ISOLATED : Isolation.UNKNOWN;
+        } catch (Exception e) { return Isolation.UNKNOWN; }
     }
 
-    /**
-     * Releases all wake locks, unregisters system listeners, puts a phone that was asleep when the window
-     * opened and is still locked back to sleep, and stops the supervisor thread idempotently.
-     */
+    /** Release all pending callbacks and listeners. */
     void close() {
         if (!closed.compareAndSet(false, true)) {
             return;
@@ -331,25 +216,6 @@ final class AppGuard {
             } catch (Throwable ignored) {}
         }
         unregisterTaskStackListener();
-        if (vdWakeLock != null) {
-            try {
-                if (vdWakeLock.isHeld()) {
-                    vdWakeLock.release();
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (cpuWakeLock != null) {
-            try {
-                if (cpuWakeLock.isHeld()) {
-                    cpuWakeLock.release();
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (physicalWasOffAtStart && keyguardLocked()) {
-            // The phone was off when the window opened and is still locked: nobody is using it, so put
-            // it back to sleep instead of leaving the screen to time out.
-            goToSleep();
-        }
         try {
             thread.quitSafely();
         } catch (Throwable ignored) {}
@@ -376,101 +242,9 @@ final class AppGuard {
         }
     }
 
-    @SuppressWarnings("deprecation")
-    private static PowerManager.WakeLock createDisplayWakeLock(PowerManager pm, int flags, String tag, int displayId) {
-        if (displayId <= 0) {
-            return null;
-        }
-        try {
-            Method m = PowerManager.class.getMethod("newWakeLock", int.class, String.class, int.class);
-            Object wl = m.invoke(pm, flags, tag, displayId);
-            if (wl instanceof PowerManager.WakeLock) {
-                return (PowerManager.WakeLock) wl;
-            }
-        } catch (Throwable ignored) {}
-
-        // Fallback: construct WakeLock and stamp private mDisplayId via reflection before acquire().
-        try {
-            PowerManager.WakeLock wl = pm.newWakeLock(flags, tag);
-            Field f = PowerManager.WakeLock.class.getDeclaredField("mDisplayId");
-            f.setAccessible(true);
-            f.setInt(wl, displayId);
-            return wl;
-        } catch (Throwable ignored) {}
-        return null;
-    }
-
-    private void touchUserActivity(int targetDisplayId) {
-        if (targetDisplayId <= 0 || powerBinder == null) {
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        try {
-            Method m = powerBinder.getClass().getMethod("userActivity", int.class, long.class, int.class, int.class);
-            m.invoke(powerBinder, targetDisplayId, now, 0, 0);
-        } catch (Throwable ignored) {}
-    }
-
-    private void scheduleWakeVirtualDisplay(long delayMs) {
-        if (closed.get() || displayId <= 0) {
-            return;
-        }
-        handler.removeCallbacks(wakeDisplayRunnable);
-        handler.postDelayed(wakeDisplayRunnable, delayMs);
-    }
-
-    private void wakeVirtualDisplayOnly() {
-        if (closed.get() || displayId <= 0 || displayManager == null) {
-            return;
-        }
-        Display d = displayManager.getDisplay(displayId);
-        if (d == null) {
-            close();
-            return;
-        }
-        if (d.getState() == DISPLAY_STATE_ON) {
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        if (now - lastWakeAtMs < 150L) {
-            return;
-        }
-        if (now - wakeBurstWindowStartMs > 10_000L) {
-            wakeBurstWindowStartMs = now;
-            wakeBurstCount = 0;
-        }
-        if (wakeBurstCount >= 4) {
-            return;
-        }
-        lastWakeAtMs = now;
-        wakeBurstCount++;
-
-        reacquireVirtualDisplayWakeLock();
-        touchUserActivity(displayId);
-        handler.removeCallbacks(wakeVerifyRunnable);
-        handler.postDelayed(wakeVerifyRunnable, 160L);
-    }
-
-    private void verifyAndFallbackWakeup() {
-        if (closed.get() || displayId <= 0 || displayManager == null) {
-            return;
-        }
-        Display d = displayManager.getDisplay(displayId);
-        if (d == null) {
-            close();
-            return;
-        }
-        if (d.getState() == DISPLAY_STATE_ON) {
-            return;
-        }
-        runCmdPowerWakeupDisplay(displayId);
-        reacquireVirtualDisplayWakeLock();
-        touchUserActivity(displayId);
-    }
-
     private static int queryDisplayGroupId(Display d) {
         if (d == null) {
-            return 0;
+            return -1;
         }
         try {
             Class<?> infoCls = Class.forName("android.view.DisplayInfo");
@@ -482,64 +256,7 @@ final class AppGuard {
                 return f.getInt(info);
             }
         } catch (Throwable ignored) {}
-        return 0;
-    }
-
-    /** Reports whether the phone's lock screen is up (no one has unlocked it); false when unknown. */
-    private boolean keyguardLocked() {
-        try {
-            android.app.KeyguardManager km = (android.app.KeyguardManager) sysCtx.getSystemService(Context.KEYGUARD_SERVICE);
-            return km != null && km.isKeyguardLocked();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    /** Puts the phone to sleep through PowerManager; false when the call is unavailable. */
-    private boolean goToSleep() {
-        if (powerBinder == null) {
-            return false;
-        }
-        try {
-            Method m = powerBinder.getClass().getMethod("goToSleep", long.class, int.class, int.class);
-            m.invoke(powerBinder, SystemClock.uptimeMillis(), 0, 0);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private void reacquireVirtualDisplayWakeLock() {
-        if (vdWakeLock == null) {
-            return;
-        }
-        try {
-            if (vdWakeLock.isHeld()) {
-                vdWakeLock.release();
-            }
-        } catch (Throwable ignored) {}
-        try {
-            vdWakeLock.acquire();
-        } catch (Throwable ignored) {}
-    }
-
-    private static void runCmdPowerWakeupDisplay(int targetDisplayId) {
-        if (targetDisplayId <= 0) {
-            return;
-        }
-        try {
-            java.lang.Process p = new ProcessBuilder(
-                "/system/bin/cmd",
-                "power",
-                "wakeup",
-                "--display-id",
-                Integer.toString(targetDisplayId),
-                "--restore-wakelocks"
-            ).redirectErrorStream(true).start();
-            if (!p.waitFor(3L, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-            }
-        } catch (Throwable ignored) {}
+        return -1;
     }
 
     private void scheduleCheckDisplayTasks(long delayMs) {
@@ -609,140 +326,9 @@ final class AppGuard {
     }
 
     private void checkDisplayTasks() {
-        if (closed.get() || displayManager == null) {
-            return;
-        }
-        if (displayManager.getDisplay(displayId) == null) {
-            close();
-            return;
-        }
-        TaskState ts = queryDisplayTaskState();
-        if (ts.totalActivities > 0) {
-            everHadTask = true;
-            return;
-        }
-        if (!everHadTask) {
-            return;
-        }
-        if (restoreExistingTargetTask()) {
-            notifyRootBackBlocked();
-            return;
-        }
-        if (relaunchTargetAppOnDisplay()) {
-            notifyRootBackBlocked();
-        }
-    }
-
-    private boolean restoreExistingTargetTask() {
-        if (atmBinder == null) {
-            return false;
-        }
-        List<?> tasks = queryGlobalTasks(24);
-        if (tasks == null) {
-            return false;
-        }
-        for (Object task : tasks) {
-            if (task == null) continue;
-            ComponentName base = getComponentField(task, "baseActivity");
-            ComponentName top = getComponentField(task, "topActivity");
-            boolean match = (base != null && targetPackage.equals(base.getPackageName()))
-                || (top != null && targetPackage.equals(top.getPackageName()));
-            if (!match) {
-                continue;
-            }
-            int taskId = getIntField(task, "taskId", -1);
-            int numAct = getIntField(task, "numActivities", 0);
-            if (taskId <= 0 || numAct <= 0) {
-                continue;
-            }
-            Bundle opts = makeLaunchDisplayBundle(displayId);
-            try {
-                Method move = findMethod(atmBinder.getClass(), "moveRootTaskToDisplay", int.class, int.class);
-                if (move != null) {
-                    move.invoke(atmBinder, taskId, displayId);
-                    if (queryDisplayTaskState().totalActivities > 0) {
-                        return true;
-                    }
-                }
-            } catch (Throwable ignored) {}
-            try {
-                Method startRecents = findMethod(atmBinder.getClass(), "startActivityFromRecents", int.class, Bundle.class);
-                if (startRecents != null) {
-                    startRecents.invoke(atmBinder, taskId, opts);
-                    if (queryDisplayTaskState().totalActivities > 0) {
-                        return true;
-                    }
-                }
-            } catch (Throwable ignored) {}
-        }
-        return false;
-    }
-
-    private boolean relaunchTargetAppOnDisplay() {
-        long now = SystemClock.uptimeMillis();
-        if (now - lastRelaunchWindowStartMs > 10_000L) {
-            lastRelaunchWindowStartMs = now;
-            relaunchBurstCount = 0;
-        }
-        if (relaunchBurstCount >= 3) {
-            return false;
-        }
-        relaunchBurstCount++;
-
-        PackageManager pm = sysCtx.getPackageManager();
-        if (pm == null) {
-            return false;
-        }
-        Intent launch = pm.getLaunchIntentForPackage(targetPackage);
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            try {
-                sysCtx.startActivity(launch, makeLaunchDisplayBundle(displayId));
-                try {
-                    Thread.sleep(120L);
-                } catch (InterruptedException ignored) {}
-                if (queryDisplayTaskState().totalActivities > 0) {
-                    return true;
-                }
-            } catch (Throwable ignored) {}
-
-            ComponentName comp = launch.getComponent();
-            if (comp != null) {
-                return runCmdActivityStart(comp.flattenToShortString());
-            }
-        }
-        return false;
-    }
-
-    private boolean runCmdActivityStart(String component) {
-        try {
-            java.lang.Process p = new ProcessBuilder(
-                "/system/bin/cmd",
-                "activity",
-                "start",
-                "-W",
-                "--display",
-                Integer.toString(displayId),
-                "-n",
-                component
-            ).redirectErrorStream(true).start();
-            p.waitFor(3L, TimeUnit.SECONDS);
-            return p.exitValue() == 0;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    private static Bundle makeLaunchDisplayBundle(int displayId) {
-        try {
-            ActivityOptions ao = ActivityOptions.makeBasic();
-            ao.setLaunchDisplayId(displayId);
-            return ao.toBundle();
-        } catch (Throwable t) {
-            return null;
-        }
+        if (closed.get()) return;
+        if (isolation() != Isolation.ISOLATED) { close(); return; }
+        if (queryDisplayTaskState().totalActivities > 0) everHadTask = true;
     }
 
     private static final class TaskState {

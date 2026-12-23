@@ -6,6 +6,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -105,10 +106,11 @@ func nameWords(s string) map[string]bool {
 
 // phoneAvatar draws a round avatar: the maker's mark, else the glyph (emulators and the VM), else
 // the first letter of name.
-func phoneAvatar(c *ui.Context, size float32, logo *ui.SVG, glyph *ui.SVG, name string) {
-	k := tok(c)
-	t := c.Theme()
-	ui.Box(c).Size(size, size).Shrink(0).Radius(size/2).Background(t.SurfaceHover).Border(1, t.Border).Center().Children(func() {
+func phoneAvatar(size float32, logo *ui.SVG, glyph *ui.SVG, name string) {
+	k := tok()
+
+	ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(size/2), style.Background(style.Palette.SurfaceHover), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+
 		switch {
 		case logo != nil && !(size < 30 && isWordmark(logo)):
 			w, h := logo.Size()
@@ -119,11 +121,12 @@ func phoneAvatar(c *ui.Context, size float32, logo *ui.SVG, glyph *ui.SVG, name 
 			if h > w {
 				lw = lw * w / h
 			}
-			ui.Icon(c, logo).Width(lw).TextColor(t.Text)
+			ui.Icon(logo).Style(style.Width(lw), style.TextColor(style.Palette.Text))
 		case glyph != nil:
-			ui.Icon(c, glyph).Size(size*0.55, size*0.55).TextColor(k.text2)
+
+			ui.Icon(glyph).Style(style.Width(size*0.55), style.Height(size*0.55), style.TextColor(k.text2))
 		default:
-			ui.Text(c, appInitial(name)).Bold().FontSize(size * 0.42).TextColor(t.Text)
+			ui.Text(appInitial(name)).Style(style.FontWeight(style.Bold), style.FontSize(size*0.42), style.TextColor(style.Palette.Text))
 		}
 	})
 }

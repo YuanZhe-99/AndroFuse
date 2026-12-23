@@ -9,11 +9,9 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/gui"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
-	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
 func main() {
@@ -42,7 +40,7 @@ func main() {
 		mygo.App.SetLocale(lang)
 	}
 
-	mygo.App.OnSecondInstance(func([]string, string) { app.Focus() })
+	mygo.App.OnSecondInstance(func(args []string, _ string) { app.Focus(); app.OpenShortcut(args) })
 	mygo.App.OnOpenURL(app.HandleURL)
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if !hasVisibleWindows {
@@ -58,7 +56,11 @@ func main() {
 		}))
 		tray := app.NewTray()
 		app.SetTray(tray)
-		app.Focus()
+		if tray == nil || runtime.GOOS == "android" || !app.StartInTray() {
+			app.Focus()
+		} else {
+			app.PrepareHiddenWindow()
+		}
 		if runtime.GOOS != "android" {
 			mygo.App.OnWindowAllClosed(func() {})
 		}
@@ -69,12 +71,13 @@ func main() {
 			app.RefreshChrome()
 			tray.Refresh()
 		})
+		if runtime.GOOS == "windows" {
+			app.OpenShortcut(os.Args[1:])
+		}
 		app.Start()
 	})
 
-	_ = L.AppName
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
-	_ = ui.Text
 }

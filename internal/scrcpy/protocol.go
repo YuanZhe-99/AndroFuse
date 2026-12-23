@@ -5,6 +5,7 @@ package scrcpy
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -193,9 +194,7 @@ func SocketName(scid uint32) string {
 // `.dev/cache/scrcpy-server-v5.0.1`.
 func FindCachedServer() (string, error) {
 	if env := strings.TrimSpace(os.Getenv("ANDROFUSE_SCRCPY_SERVER")); env != "" {
-		if _, err := os.Stat(env); err == nil {
-			return env, nil
-		}
+		return verifyServerFile(env, ExpectedServerSHA256)
 	}
 	var candidates []string
 	if exe, err := os.Executable(); err == nil {
@@ -218,10 +217,27 @@ func FindCachedServer() (string, error) {
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
-			return c, nil
+			return verifyServerFile(c, ExpectedServerSHA256)
 		}
 	}
 	return "", errors.New("scrcpy-server-v5.0.1 not found (run `go run ./tools/fetchdeps`)")
+}
+
+// verifyServerFile binds a local server path to its release digest before any device upload.
+func verifyServerFile(path, digest string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return "", err
+	}
+	if fmt.Sprintf("%x", h.Sum(nil)) != digest {
+		return "", errors.New("server JAR integrity mismatch")
+	}
+	return path, nil
 }
 
 // ReadVideoHandshake reads optional forward dummy byte, 64-byte UTF-8 device name,

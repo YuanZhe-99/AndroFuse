@@ -105,9 +105,9 @@ who owns each pointer it takes or returns.
 
 Other conventions:
 
-- MyGo UI code follows `.agents/skills/mygo-maintenance/SKILL.md`: views are functions of state,
-  elements are never stored, background results reach views via `Window.Update`, and controls get
-  stable `c.Key(...)` identities before children.
+- MyGo UI code follows `.agents/skills/mygo-maintenance/SKILL.md`: window views mount once,
+  controls use stable `.Key(...)` identities, and state changes use signals. Post background
+  results with `Context.Post` or `Window.Update` and detach subscriptions with `ui.OnCleanup`.
 - Interface copy is written for people using the app (no raw internal error codes or paths in main
   views; diagnostics belong on the Diagnostics view).
 - Interface strings go through the ARB catalogs (`locales/en.json`, `locales/zh-Hans.json`);

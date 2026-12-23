@@ -223,7 +223,9 @@ object AndroFuseDaemon {
         cameraFacing: String = "",
         cameraSize: String = "",
         cameraFps: Int = 0,
-        audioSource: String = ""
+        audioSource: String = "",
+        policy: String = "",
+        generation: String = ""
     ): JSONObject {
         val b = synchronized(lock) { remote }
             ?: return JSONObject().put("ok", false).put("error", "uid=2000 daemon is not attached")
@@ -260,6 +262,12 @@ object AndroFuseDaemon {
                 data.writeString(cameraSize)
                 data.writeInt(cameraFps)
                 data.writeString(audioSource)
+                if (startApp.isNotEmpty()) {
+                    require(policy == "isolated" && generation.matches(Regex("[0-9a-f]{16}")))
+                    data.writeInt(3)
+                    data.writeString(policy)
+                    data.writeString(generation)
+                }
                 b.transact(TX_OPEN_SESSION, data, reply, 0)
                 reply.readException()
                 if (reply.dataAvail() > 0) res = reply.readString() ?: ""
@@ -279,6 +287,7 @@ object AndroFuseDaemon {
             if (res.startsWith("{")) {
                 val r = JSONObject(res)
                 out.put("display_id", r.optInt("display_id", 0))
+                    .put("app_receipt", r.optString("app_receipt", ""))
                     .put("dex_resumed", r.optBoolean("dex_resumed", false))
                     .put("dex_token", r.optString("dex_token", ""))
             }

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-UI/chrome"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/scrcpy"
@@ -146,7 +148,7 @@ func (sw *SessionWindow) kindWord() string {
 
 // paneArea fills the main window with the session page: one docked session, or a split of two.
 // Returns: false when the page names no open session, so the caller shows Home instead.
-func (a *App) paneArea(c *ui.Context) bool {
+func (a *App) paneArea() bool {
 	a.mu.Lock()
 	page, split := a.page, a.split
 	a.mu.Unlock()
@@ -160,9 +162,12 @@ func (a *App) paneArea(c *ui.Context) bool {
 			build = ui.SplitVerticalPercent
 		}
 		// The window's buttons go on the top-right pane: B beside A, A above B.
-		build(c.Key("pane-split"), &split.Percent,
-			func() { a.pane(c, sa, sb, split.Vertical) },
-			func() { a.pane(c, sb, sa, !split.Vertical) }).SplitReset(50).Fill().Gap(paneMargin)
+
+		ratio := ui.NewSignal(split.Percent)
+		ui.Watch(ratio.Get, func(v, _ float32) { a.mu.Lock(); split.Percent = v; a.mu.Unlock() })
+		build(ratio,
+			func() { a.pane(sa, sb, split.Vertical) },
+			func() { a.pane(sb, sa, !split.Vertical) }).Reset(50).Gap(paneMargin).Key("pane-split").Style(style.Width(style.Fill), style.Height(style.Fill))
 		return true
 	}
 	id, ok := strings.CutPrefix(page, panePrefix)
@@ -173,20 +178,19 @@ func (a *App) paneArea(c *ui.Context) bool {
 	if sw == nil {
 		return false
 	}
-	a.pane(c, sw, nil, true)
+	a.pane(sw, nil, true)
 	return true
 }
 
 // pane draws one docked session under its single header; partner is the other half of a split,
 // topRight whether the window's buttons go at the end of its header.
-func (a *App) pane(c *ui.Context, sw *SessionWindow, partner *SessionWindow, topRight bool) {
-	t := c.Theme()
-	ui.Column(c.Key("pane-"+sw.spec.ID)).Fill().MinWidth(0).MinHeight(0).Radius(paneRadius).Clip().
-		Background(t.Background).Border(1, t.Border).Bind(&sw.paneHandle).Children(func() {
-		a.sessionHeader(c, sw, partner, true, topRight)
-		sw.statusStrip(c)
-		ui.Column(c.Key("pane-body")).Grow(1).FillWidth().MinHeight(0).Background(ui.Hex(stageBgHex)).Children(func() {
-			sw.content(c, true)
+func (a *App) pane(sw *SessionWindow, partner *SessionWindow, topRight bool) {
+
+	pane := ui.Column().Key("pane-"+sw.spec.ID).Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Radius(paneRadius), style.Overflow(style.Clip), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border))
+	pane.Children(func() {
+		sw.sessionChrome(partner, true, topRight, pane.Size())
+		ui.Column().Key("pane-body").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Hex(stageBgHex))).Children(func() {
+			sw.content(true)
 		})
 	})
 }
@@ -196,16 +200,10 @@ func (a *App) pane(c *ui.Context, sw *SessionWindow, partner *SessionWindow, top
 // tools; the measured frame rate (details in a popover, `INV-05`); then pop out or dock back,
 // split right and down, close; and the window's buttons when they belong here. Narrow headers fold
 // the tools and pane buttons into ⋯.
-func (a *App) sessionHeader(c *ui.Context, sw *SessionWindow, partner *SessionWindow, docked, winButtons bool) {
-	t := c.Theme()
-	k := tok(c)
-	width := float32(0)
-	if docked {
-		width = sw.paneHandle.Bounds(c).W
-	} else {
-		width, _ = c.Size()
-	}
-	narrow := width > 0 && width < paneFoldW
+func (a *App) sessionHeader(sw *SessionWindow, partner *SessionWindow, docked, winButtons bool, box ui.Size) {
+	k := tok()
+	width := box.Width
+	narrow := sw.spec.Mode == SessionModeApp || width > 0 && width < paneFoldW
 	roomForTools := width == 0 || width >= 760
 
 	var others []*SessionWindow
@@ -214,9 +212,9 @@ func (a *App) sessionHeader(c *ui.Context, sw *SessionWindow, partner *SessionWi
 			others = append(others, o)
 		}
 	}
-	box := sw.paneHandle.Bounds(c)
-	canRight := docked && partner == nil && (box.W == 0 || box.W >= 2*splitMinW)
-	canDown := docked && partner == nil && (box.H == 0 || box.H >= 2*splitMinH)
+
+	canRight := docked && partner == nil && (box.Width == 0 || box.Width >= 2*splitMinW)
+	canDown := docked && partner == nil && (box.Height == 0 || box.Height >= 2*splitMinH)
 
 	title, sub := a.sessionPhone(sw), sw.kindWord()+" · "+sw.transportWord()
 	if sw.spec.Mode == SessionModeCamera {
@@ -226,98 +224,111 @@ func (a *App) sessionHeader(c *ui.Context, sw *SessionWindow, partner *SessionWi
 		title, sub = sw.spec.Title, a.sessionPhone(sw)+" · "+L.KindApp()
 	}
 
-	ui.Row(c.Key("sess-head")).Height(paneHeaderH).Shrink(0).FillWidth().Padding(0, 4, 0, 12).Gap(6).
-		AlignItems(ui.Center).Background(t.Background).Children(func() {
-		a.sessionIcon(c, sw, avatarSmall)
-		ui.Column(c.Key("sess-title")).Shrink(1).MinWidth(96).MaxWidth(260).Gap(1).DragWindow().Children(func() {
-			ui.Text(c, title).Bold().FontSize(sizeBody).SingleLine()
-			ui.Text(c, sub).FontSize(sizeSmall).TextColor(k.text3).SingleLine()
+	ui.Row().Key("sess-head").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Width(style.Fill), style.Padding(0, 4, 0, 12), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Background)).Children(func() {
+		a.sessionIcon(sw, avatarSmall)
+		ui.Column().Key("sess-title").Style(style.Shrink(1), style.MinWidth(96), style.MaxWidth(260), style.Gap(1)).DragWindow().Children(func() {
+			ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.SingleLine(true))
+
+			ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
 		})
-		ui.Box(c.Key("sess-drag")).Grow(1).MinWidth(8).FillHeight().DragWindow()
+		ui.Box().Key("sess-drag").Style(style.Grow(1), style.MinWidth(8), style.Height(style.Fill)).DragWindow()
+
 		if !narrow {
-			sw.toolbar(c, k, roomForTools)
-			ui.Box(c).Width(1).Height(20).Background(t.Border).Margin(0, 4)
-			sw.telemetryChip(c, k)
-			ui.Box(c.Key("sess-drag2")).Grow(1).MinWidth(8).FillHeight().DragWindow()
+			sw.toolbar(k, roomForTools)
+			ui.Box().Style(style.Width(1), style.Height(20), style.Background(style.Palette.Border), style.Margin(0, 4))
+			sw.telemetryChip(k)
+			ui.Box().Key("sess-drag2").Style(style.Grow(1), style.MinWidth(8), style.Height(style.Fill)).DragWindow()
 		}
+
 		if narrow {
-			if sw.spec.Mode == SessionModeApp && sw.scrcpySess != nil {
-				if iconBtn(c, "tool-back", iconBack, L.ActionBack(), false).Clicked() {
+			sw.mu.Lock()
+			attached := sw.scrcpySess != nil
+			sw.mu.Unlock()
+			if sw.spec.Mode == SessionModeApp && attached {
+				iconBtn("tool-back", iconBack, L.ActionBack(), false).OnClick(func() {
 					go sw.pressKey("back")
-					sw.surface.Focus(c)
-				}
+					sw.focusStage()
+				})
 			}
-			iconBtn(c, "sess-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
-				sw.toolMenu(m, c, true)
+			iconBtn("sess-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
+				sw.toolMenu(m, true)
 				m.Separator()
+
 				if docked {
-					if m.Item(L.PanePopOut()).Chosen() {
+					m.Item(L.PanePopOut()).OnClick(func() {
 						sw.PopOut()
-					}
+					})
 					for _, o := range others {
-						if m.Item(L.PaneSplitWith(a.paneLabel(o))).Disabled(!canRight).Chosen() {
+						m.Item(L.PaneSplitWith(a.paneLabel(o))).Disabled(!canRight).OnClick(func() {
 							a.splitWith(sw.spec.ID, o.spec.ID, false)
-						}
+						})
 					}
-					if partner != nil && m.Item(L.PaneUnsplit()).Chosen() {
-						a.unsplit(sw.spec.ID)
+
+					if partner != nil {
+						m.Item(L.PaneUnsplit()).OnClick(func() {
+							a.unsplit(sw.spec.ID)
+						})
 					}
-				} else if m.Item(L.PaneDock()).Chosen() {
-					sw.Dock()
+				} else {
+					m.Item(L.PaneDock()).OnClick(sw.Dock)
 				}
 			})
 		} else if docked {
-			if iconBtn(c, "sess-pop", iconPopOut, L.PanePopOut(), false).Clicked() {
+			iconBtn("sess-pop", iconPopOut, L.PanePopOut(), false).OnClick(func() {
 				sw.PopOut()
-			}
+			})
 			if partner != nil {
-				if iconBtn(c, "sess-unsplit", iconMaximize, L.PaneUnsplit(), false).Clicked() {
+				iconBtn("sess-unsplit", iconMaximize, L.PaneUnsplit(), false).OnClick(func() {
 					a.unsplit(sw.spec.ID)
-				}
+				})
 			} else {
 				splitMenu := func(vertical bool) func(m *ui.Menu) {
 					return func(m *ui.Menu) {
 						for _, o := range others {
-							if m.Item(a.paneLabel(o)).Chosen() {
+							m.Item(a.paneLabel(o)).OnClick(func() {
 								a.splitWith(sw.spec.ID, o.spec.ID, vertical)
-							}
+							})
 						}
 						m.Separator()
-						if m.Item(L.PickerOpenDevice()).Chosen() {
+						m.Item(L.PickerOpenDevice()).OnClick(func() {
 							a.openPickerBeside()
-						}
+						})
 					}
 				}
-				r := iconBtn(c, "sess-split-r", iconSplitRight, L.PaneSplitRight(), false)
+				r := iconBtn("sess-split-r", iconSplitRight, L.PaneSplitRight(), false)
 				if !canRight {
 					r.Disabled(true).Tooltip(L.PaneNoRoom())
 				}
 				r.PopoverMenuButton(splitMenu(false))
-				d := iconBtn(c, "sess-split-d", iconSplitDown, L.PaneSplitDown(), false)
+				d := iconBtn("sess-split-d", iconSplitDown, L.PaneSplitDown(), false)
 				if !canDown {
 					d.Disabled(true).Tooltip(L.PaneNoRoom())
 				}
 				d.PopoverMenuButton(splitMenu(true))
 			}
-		} else if iconBtn(c, "sess-dock", iconDock, L.PaneDock(), false).Clicked() {
-			sw.Dock()
+		} else {
+			iconBtn("sess-dock", iconDock, L.PaneDock(), false).OnClick(func() {
+				sw.Dock()
+			})
 		}
-		if iconBtn(c, "sess-close", winClose, L.PaneClose(), false).Clicked() {
-			sw.Close()
+		if docked || !winButtons {
+			iconBtn("sess-close", winClose, L.PaneClose(), false).OnClick(func() {
+				sw.Close()
+			})
 		}
 		if winButtons {
-			ui.Box(c).Width(1).Height(20).Background(t.Border).Margin(0, 4)
+			ui.Box().Style(style.Width(1), style.Height(20), style.Background(style.Palette.Border), style.Margin(0, 4))
 			if docked {
-				a.windowButtons(c)
+				a.windowButtons()
 			} else {
 				sw.mu.Lock()
 				win := sw.win
 				sw.mu.Unlock()
-				drawWindowButtons(c, win, sw.Close)
+				drawWindowButtons(win)
 			}
 		}
 	})
-	ui.Box(c.Key("sess-head-line")).Height(1).FillWidth().Background(t.Border)
+	ui.Box().Key("sess-head-line").Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
 }
 
 // paneLabel names a session in menus: its phone and what it shows.
@@ -330,7 +341,9 @@ func (a *App) paneLabel(s *SessionWindow) string {
 
 // transportWord is the session's connection in words.
 func (sw *SessionWindow) transportWord() string {
+	sw.mu.Lock()
 	tr := sw.spec.Transport
+	sw.mu.Unlock()
 	switch {
 	case strings.Contains(tr, "USB"):
 		return "USB"
@@ -345,76 +358,80 @@ func (sw *SessionWindow) transportWord() string {
 
 // toolbar is the phone's keys and the session tools in its header: Back, Home and Recents, then
 // screenshot, send clipboard and full screen, and ⋯ for the rest; without room only ⋯.
-func (sw *SessionWindow) toolbar(c *ui.Context, k tokens, room bool) {
+func (sw *SessionWindow) toolbar(k tokens, room bool) {
+	c := ui.Current()
 	sw.mu.Lock()
 	s := sw.scrcpySess
 	sw.mu.Unlock()
-	t := c.Theme()
-	focus := func() { sw.surface.Focus(c) }
-	ui.Row(c.Key("sess-tools")).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+
+	focus := func() { sw.focusStage() }
+	ui.Row().Key("sess-tools").Style(style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+
 		if room && s != nil && sw.spec.Mode == SessionModeCamera {
 			sw.mu.Lock()
 			muted := sw.audioMuted
 			sw.mu.Unlock()
-			if iconBtn(c, "tool-flip", iconCameraSwitch, L.ActionSwitchCamera(), false).Clicked() {
+			iconBtn("tool-flip", iconCameraSwitch, L.ActionSwitchCamera(), false).OnClick(func() {
 				sw.switchCamera()
-			}
+			})
 			sound, soundIcon := L.ActionPlaySound(), iconVolumeOff
 			if !muted {
 				sound, soundIcon = L.ActionMute(), iconVolumeOn
 			}
-			if iconBtn(c, "tool-sound", soundIcon, sound, false).Clicked() {
+			iconBtn("tool-sound", soundIcon, sound, false).OnClick(func() {
 				sw.toggleSound()
-			}
-			ui.Box(c).Width(1).Height(20).Background(t.Border).Margin(0, 4)
-			if iconBtn(c, "tool-shot", iconScreenshot, L.ActionScreenshot(), false).Clicked() {
+			})
+			ui.Box().Style(style.Width(1), style.Height(20), style.Background(style.Palette.Border), style.Margin(0, 4))
+			iconBtn("tool-shot", iconScreenshot, L.ActionScreenshot(), false).OnClick(func() {
 				sw.Screenshot()
-			}
-			if iconBtn(c, "tool-full", iconFullscreen, L.ActionFullscreen(), false).Clicked() {
+			})
+			iconBtn("tool-full", iconFullscreen, L.ActionFullscreen(), false).OnClick(func() {
 				sw.toggleFullScreen()
-			}
+			})
 		} else if room && s != nil {
-			if iconBtn(c, "tool-back", iconBack, L.ActionBack(), false).Clicked() {
+			iconBtn("tool-back", iconBack, L.ActionBack(), false).OnClick(func() {
 				go sw.pressKey("back")
 				focus()
-			}
+			})
 			if sw.spec.Mode != SessionModeApp {
-				if iconBtn(c, "tool-home", iconRecord, L.ActionHome(), false).Clicked() {
+				iconBtn("tool-home", iconRecord, L.ActionHome(), false).OnClick(func() {
 					go sw.pressKey("home")
 					focus()
-				}
-				if iconBtn(c, "tool-recents", iconMaximize, L.ActionRecents(), false).Clicked() {
+				})
+				iconBtn("tool-recents", iconMaximize, L.ActionRecents(), false).OnClick(func() {
 					go sw.pressKey("recents")
 					focus()
-				}
+				})
 			}
-			ui.Box(c).Width(1).Height(20).Background(t.Border).Margin(0, 4)
-			if iconBtn(c, "tool-shot", iconScreenshot, L.ActionScreenshot(), false).Clicked() {
+			ui.Box().Style(style.Width(1), style.Height(20), style.Background(style.Palette.Border), style.Margin(0, 4))
+			iconBtn("tool-shot", iconScreenshot, L.ActionScreenshot(), false).OnClick(func() {
 				sw.Screenshot()
 				focus()
-			}
-			if iconBtn(c, "tool-clip", iconClipboard, L.ActionSendClipboard(), false).Clicked() {
-				sw.SyncClipboardToDevice(c.ReadClipboard())
+			})
+			iconBtn("tool-clip", iconClipboard, L.ActionSendClipboard(), false).OnClick(func() {
+
+				sw.SyncClipboardToDevice(c.Clipboard().Text())
 				focus()
-			}
-			if iconBtn(c, "tool-full", iconFullscreen, L.ActionFullscreen(), false).Clicked() {
+			})
+			iconBtn("tool-full", iconFullscreen, L.ActionFullscreen(), false).OnClick(func() {
 				sw.toggleFullScreen()
 				focus()
-			}
+			})
 		} else if !room && s != nil && sw.spec.Mode == SessionModeApp {
-			if iconBtn(c, "tool-back", iconBack, L.ActionBack(), false).Clicked() {
+			iconBtn("tool-back", iconBack, L.ActionBack(), false).OnClick(func() {
 				go sw.pressKey("back")
 				focus()
-			}
+			})
 		}
-		iconBtn(c, "tool-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
-			sw.toolMenu(m, c, !room)
+		iconBtn("tool-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
+			sw.toolMenu(m, !room)
 		})
 	})
 }
 
 // toolMenu adds the session tools to m; all adds the ones the header shows when it has room too.
-func (sw *SessionWindow) toolMenu(m *ui.Menu, c *ui.Context, all bool) {
+func (sw *SessionWindow) toolMenu(m *ui.Menu, all bool) {
+	c := ui.Current()
 	sw.mu.Lock()
 	s := sw.scrcpySess
 	recording, muted, screenOff, touch := sw.recording, sw.audioMuted, sw.screenOff, sw.touchMode
@@ -423,87 +440,114 @@ func (sw *SessionWindow) toolMenu(m *ui.Menu, c *ui.Context, all bool) {
 		return
 	}
 	isApp := sw.spec.Mode == SessionModeApp
+	if win := sw.hostWindow(); win != nil && !sw.Docked() {
+		m.Item(L.PinWindow()).Checked(win.IsAlwaysOnTop()).OnClick(func() { win.SetAlwaysOnTop(!win.IsAlwaysOnTop()) })
+	}
+	if all {
+		sw.mu.Lock()
+		w, h, fps, ms, hw, codec, backend, target := sw.negotiatedW, sw.negotiatedH, sw.measuredFPS, sw.avgDecodeUs, sw.hwAccelerated, sw.codecLabel, sw.spec.BackendLabel, sw.spec.TargetSpec
+		if time.Since(sw.lastTelemetry) > time.Second {
+			fps = 0
+		}
+		sw.mu.Unlock()
+		m.Submenu(L.TelemetryDetails(), func(sub *ui.Menu) {
+			decode := L.DecodeSoftware()
+			if hw {
+				decode = L.DecodeHardware()
+			}
+			sub.Item(fmt.Sprintf("%s  %d×%d · %.1f fps", L.TelemetryMeasured(), w, h, fps)).Disabled(true)
+			sub.Item(fmt.Sprintf("%s · %s · %.1f ms", codec, decode, float64(ms)/1000)).Disabled(true)
+			sub.Item(L.TelemetryTarget(target)).Disabled(true)
+			sub.Item(backend + " · " + sw.transportWord()).Disabled(true)
+		})
+	}
 	if sw.spec.Mode == SessionModeCamera {
 		sw.cameraMenu(m, all, muted, recording)
 		return
 	}
 	if all {
-		if m.Item(L.ActionBack()).Chosen() {
+		m.Item(L.ActionBack()).OnClick(func() {
 			go sw.pressKey("back")
-		}
+		})
 		if !isApp {
-			if m.Item(L.ActionHome()).Chosen() {
+			m.Item(L.ActionHome()).OnClick(func() {
 				go sw.pressKey("home")
-			}
-			if m.Item(L.ActionRecents()).Chosen() {
+			})
+			m.Item(L.ActionRecents()).OnClick(func() {
 				go sw.pressKey("recents")
-			}
+			})
 		}
-		if m.Item(L.ActionScreenshot()).Chosen() {
+		m.Item(L.ActionScreenshot()).OnClick(func() {
 			sw.Screenshot()
-		}
-		if m.Item(L.ActionSendClipboard()).Chosen() {
-			sw.SyncClipboardToDevice(c.ReadClipboard())
-		}
-		if m.Item(L.ActionFullscreen()).Chosen() {
+		})
+		m.Item(L.ActionSendClipboard()).OnClick(func() {
+
+			sw.SyncClipboardToDevice(c.Clipboard().Text())
+		})
+		m.Item(L.ActionFullscreen()).OnClick(func() {
 			sw.toggleFullScreen()
-		}
+		})
 		m.Separator()
 	}
 	recLabel := L.ActionRecordStart()
 	if recording {
 		recLabel = L.ActionRecordStop()
 	}
-	if m.Item(recLabel).Chosen() {
+	m.Item(recLabel).OnClick(func() {
 		sw.ToggleRecording()
-	}
-	if m.Item(L.ActionPlaySound()).Checked(!muted).Chosen() {
+	})
+	m.Item(L.ActionPlaySound()).Checked(!muted).OnClick(func() {
 		sw.toggleSound()
-	}
-	if sw.spec.ScreenOffCap {
-		if m.Item(L.ActionPhoneScreenOff()).Checked(screenOff).Chosen() {
+	})
+	if sw.spec.ScreenOffCap && !isApp {
+
+		m.Item(L.ActionPhoneScreenOff()).Checked(screenOff).OnClick(func() {
 			next := !screenOff
 			sw.mu.Lock()
 			sw.screenOff = next
 			sw.mu.Unlock()
 			go func() { _ = s.SetDisplayPower(!next) }()
-		}
+		})
 	}
-	if !sw.spec.IsDeX && !isApp && m.Item(L.ActionRotate()).Chosen() {
-		go func() { _ = s.RotateDevice() }()
+
+	if !sw.spec.IsDeX && !isApp {
+		m.Item(L.ActionRotate()).OnClick(func() {
+			go func() { _ = s.RotateDevice() }()
+		})
 	}
-	if m.Item(L.InputModeTouch()).Checked(touch).Chosen() {
+
+	m.Item(L.InputModeTouch()).Checked(touch).OnClick(func() {
 		sw.mu.Lock()
 		sw.touchMode = !sw.touchMode
 		sw.mu.Unlock()
-	}
+	})
 }
 
 // cameraMenu is the tool menu of a camera session: no phone keys, clipboard or rotation, which a
 // camera stream has none of. all adds the ones the header shows when it has room too.
 func (sw *SessionWindow) cameraMenu(m *ui.Menu, all, muted, recording bool) {
 	if all {
-		if m.Item(L.ActionSwitchCamera()).Chosen() {
+		m.Item(L.ActionSwitchCamera()).OnClick(func() {
 			sw.switchCamera()
-		}
-		if m.Item(L.ActionScreenshot()).Chosen() {
+		})
+		m.Item(L.ActionScreenshot()).OnClick(func() {
 			sw.Screenshot()
-		}
-		if m.Item(L.ActionFullscreen()).Chosen() {
+		})
+		m.Item(L.ActionFullscreen()).OnClick(func() {
 			sw.toggleFullScreen()
-		}
+		})
 		m.Separator()
 	}
 	recLabel := L.ActionRecordStart()
 	if recording {
 		recLabel = L.ActionRecordStop()
 	}
-	if m.Item(recLabel).Chosen() {
+	m.Item(recLabel).OnClick(func() {
 		sw.ToggleRecording()
-	}
-	if m.Item(L.ActionPlaySound()).Checked(!muted).Chosen() {
+	})
+	m.Item(L.ActionPlaySound()).Checked(!muted).OnClick(func() {
 		sw.toggleSound()
-	}
+	})
 }
 
 // toggleSound mutes or unmutes the session's sound on this computer.
@@ -587,45 +631,68 @@ func (sw *SessionWindow) toggleFullScreen() {
 // telemetryChip is the measured frame rate with a status dot; it opens the details popover: the
 // measured rate large with the target muted beside it, the size the phone actually sends, the
 // decoder and its time per frame, the connection and the backend (`INV-05`, `INV-06`).
-func (sw *SessionWindow) telemetryChip(c *ui.Context, k tokens) {
-	sw.mu.Lock()
-	fps, w, h := sw.measuredFPS, sw.negotiatedW, sw.negotiatedH
-	hw, codec, decUs := sw.hwAccelerated, sw.codecLabel, sw.avgDecodeUs
-	target, backend := sw.spec.TargetSpec, sw.spec.BackendLabel
-	sw.mu.Unlock()
-	dot := k.good
-	switch {
-	case w <= 0:
-		dot = k.text3
-	case fps < 20:
-		dot = k.warn
+func (sw *SessionWindow) telemetryChip(k tokens) {
+	c := ui.Current()
+	clock := ui.NewSignal(0)
+	var cancel func()
+	var tick func()
+	tick = func() { clock.Set(clock.Peek() + 1); cancel = c.After(time.Second, tick) }
+	cancel = c.After(time.Second, tick)
+	ui.OnCleanup(func() { cancel() })
+	measured := func() float64 {
+		clock.Get()
+		sw.mu.Lock()
+		defer sw.mu.Unlock()
+		if time.Since(sw.lastTelemetry) > time.Second {
+			return 0
+		}
+		return sw.measuredFPS
 	}
-	t := c.Theme()
-	chip := ui.ButtonBase(c.Key("telem-chip")).Height(26).Padding(0, 9).Radius(pillRadius).Background(k.sunk).Label(L.TelemetryDetails()).Tooltip(L.TelemetryDetails())
+	dot := func() style.Color {
+		fps := measured()
+		if fps == 0 {
+			return k.text3
+		}
+		if fps < 20 {
+			return k.warn
+		}
+		return k.good
+	}
+
+	chip := ui.ButtonBase().Key("telem-chip").Style(style.Height(26), style.Padding(0, 9), style.Radius(pillRadius), style.Background(k.sunk)).Label(L.TelemetryDetails()).Tooltip(L.TelemetryDetails())
 	chip.Children(func() {
-		ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(dot)
-			ui.Text(c, fmt.Sprintf("%.1f fps", fps)).FontSize(sizeSmall).TextColor(k.text2).FontFeatures("tnum").SingleLine()
+		ui.Row().Style(style.Height(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot))
+
+			ui.Text(func() string { return fmt.Sprintf("%.1f fps", measured()) }).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.FontFeatures("tnum"), style.SingleLine(true))
 		})
 	})
-	if chip.Clicked() {
+
+	open := ui.NewSignal(false)
+	chip.OnClick(func() { open.Set(!open.Peek()) })
+	ui.PopoverBase(chip, open, func(panel ui.Element) {
 		sw.mu.Lock()
-		sw.telemOpen = !sw.telemOpen
+		w, h := sw.negotiatedW, sw.negotiatedH
+		hw, codec, decUs := sw.hwAccelerated, sw.codecLabel, sw.avgDecodeUs
+		target, backend := sw.spec.TargetSpec, sw.spec.BackendLabel
 		sw.mu.Unlock()
-	}
-	ui.PopoverBase(c.Key("telem-pop"), chip, &sw.telemOpen, func(panel ui.Element) {
-		panel.Width(telemetryPopW).Padding(14).Gap(10).Radius(radiusLG).Background(t.Surface).Border(1, t.Border).Shadow(0, 8, 24, 0, paneShadow)
-		ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
-			ui.Text(c, fmt.Sprintf("%.1f", fps)).Bold().FontSize(28).FontFeatures("tnum")
-			ui.Text(c, L.TelemetryMeasured()).FontSize(sizeBody)
+
+		panel.Style(style.Width(telemetryPopW), style.Padding(14), style.Gap(10), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Color: paneShadow}))
+		ui.Row().Style(style.Gap(8), style.Align(style.End)).Children(func() {
+			ui.Text(func() string { return fmt.Sprintf("%.1f", measured()) }).Style(style.FontWeight(style.Bold), style.FontSize(28), style.FontFeatures("tnum"))
+			ui.Text(L.TelemetryMeasured()).Style(style.FontSize(sizeBody))
+
 			if target != "" {
-				ui.Text(c, L.TelemetryTarget(target)).FontSize(sizeSmall).TextColor(k.text3)
+
+				ui.Text(L.TelemetryTarget(target)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 			}
 		})
 		kv := func(key, label, value string) {
-			ui.Row(c.Key(key)).FillWidth().Gap(14).Children(func() {
-				ui.Text(c, label).FontSize(sizeSmall).TextColor(k.text3).Width(56).Shrink(0)
-				ui.Text(c, value).FontSize(sizeSmall).Grow(1).MinWidth(0).FontFeatures("tnum")
+			ui.Row().Key(key).Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
+
+				ui.Text(label).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Width(56), style.NoShrink(true))
+				ui.Text(value).Style(style.FontSize(sizeSmall), style.Grow(1), style.MinWidth(0), style.FontFeatures("tnum"))
 			})
 		}
 		size := "—"
@@ -644,58 +711,19 @@ func (sw *SessionWindow) telemetryChip(c *ui.Context, k tokens) {
 		kv("telem-conn", L.TelemetryConnection(), sw.transportWord())
 		kv("telem-mode", L.TelemetryMode(), backend)
 	})
+
 }
 
-// drawWindowButtons draws minimize, maximize and close for a frameless window; onClose replaces
-// closing the window when set.
-func drawWindowButtons(c *ui.Context, win *mygo.Window, onClose func()) {
-	t := c.Theme()
-	btn := func(name string, glyph *ui.SVG) ui.Element {
-		b := ui.ButtonBase(c.Key("win-"+name)).Size(winButtonW, paneHeaderH).Center().Shrink(0).Label(name)
-		fg := t.TextMuted
-		if b.Hovered() {
-			if name == "close" {
-				b.Background(closeHover)
-				fg = closeHoverText
-			} else {
-				b.Background(t.SurfaceHover)
-				fg = t.Text
-			}
-		}
-		b.Children(func() { ui.Icon(c, glyph).Size(winGlyph, winGlyph).TextColor(fg) })
-		return b
-	}
-	ui.Row(c.Key("win-buttons")).Shrink(0).Children(func() {
-		if btn("min", winMinimize).Clicked() && win != nil {
-			win.Minimize()
-		}
-		maximized := win != nil && win.IsMaximized()
-		glyph := winMaximize
-		if maximized {
-			glyph = winRestore
-		}
-		if btn("max", glyph).MaximizeButton().Clicked() && win != nil {
-			if maximized {
-				win.Unmaximize()
-			} else {
-				win.Maximize()
-			}
-		}
-		if btn("close", winClose).Clicked() {
-			if onClose != nil {
-				onClose()
-			} else if win != nil {
-				win.Close()
-			}
-		}
-	})
+// drawWindowButtons uses the window's normal close event for both docked and independent views.
+func drawWindowButtons(win *mygo.Window) {
+	chrome.WindowButtons("caption", win, false, chrome.Caption[string]{Minimize: L.WinMinimize(), Maximize: L.WinMaximize(), Restore: L.WinRestore(), Close: L.PaneClose()}, chrome.Caption[*ui.SVG]{Minimize: winMinimize, Maximize: winMaximize, Restore: winRestore, Close: winClose})
 }
 
 // pressKey presses Back, Home or Recents ("back", "home", "recents") on the session's phone:
 // through scrcpy's control socket, or Bounded Back AppGuard for Independent App Windows.
 func (sw *SessionWindow) pressKey(action string) {
 	sw.mu.Lock()
-	s, guard := sw.scrcpySess, sw.appGuard
+	s, guard, remote := sw.scrcpySess, sw.appGuard, sw.spec.Serial == "" && sw.spec.Transport == "Companion"
 	sw.mu.Unlock()
 	if sw.spec.Mode == SessionModeApp {
 		if action != "back" {
@@ -710,7 +738,7 @@ func (sw *SessionWindow) pressKey(action string) {
 				return
 			}
 		}
-		if s != nil {
+		if s != nil && remote {
 			_ = s.TapKeycode(scrcpy.KeycodeBack)
 		}
 		return

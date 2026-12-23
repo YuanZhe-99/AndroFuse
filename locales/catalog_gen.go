@@ -36,7 +36,9 @@ func In(locale string) Messages { return Messages{locale} }
 
 // AppName says "AndroFuse"
 // in the language the app shows.
-func AppName() string { return In(i18n.Locale()).AppName() }
+func AppName() string {
+	return Catalog.Say("AppName", nil)
+}
 
 // AppName says "AndroFuse"
 // in the language of msgs.
@@ -44,9 +46,743 @@ func (msgs Messages) AppName() string {
 	return Catalog.Format(msgs.locale, "AppName", nil)
 }
 
+// WinMinimize says "Minimize"
+// in the language the app shows.
+func WinMinimize() string {
+	return Catalog.Say("WinMinimize", nil)
+}
+
+// WinMinimize says "Minimize"
+// in the language of msgs.
+func (msgs Messages) WinMinimize() string {
+	return Catalog.Format(msgs.locale, "WinMinimize", nil)
+}
+
+// WinMaximize says "Maximize"
+// in the language the app shows.
+func WinMaximize() string {
+	return Catalog.Say("WinMaximize", nil)
+}
+
+// WinMaximize says "Maximize"
+// in the language of msgs.
+func (msgs Messages) WinMaximize() string {
+	return Catalog.Format(msgs.locale, "WinMaximize", nil)
+}
+
+// WinRestore says "Restore"
+// in the language the app shows.
+func WinRestore() string {
+	return Catalog.Say("WinRestore", nil)
+}
+
+// WinRestore says "Restore"
+// in the language of msgs.
+func (msgs Messages) WinRestore() string {
+	return Catalog.Format(msgs.locale, "WinRestore", nil)
+}
+
+// Launcher says "Apps"
+// in the language the app shows.
+func Launcher() string {
+	return Catalog.Say("Launcher", nil)
+}
+
+// Launcher says "Apps"
+// in the language of msgs.
+func (msgs Messages) Launcher() string {
+	return Catalog.Format(msgs.locale, "Launcher", nil)
+}
+
+// AppOrder says "Default order"
+// in the language the app shows.
+func AppOrder() string {
+	return Catalog.Say("AppOrder", nil)
+}
+
+// AppOrder says "Default order"
+// in the language of msgs.
+func (msgs Messages) AppOrder() string {
+	return Catalog.Format(msgs.locale, "AppOrder", nil)
+}
+
+// AppOrderName says "Name"
+// in the language the app shows.
+func AppOrderName() string {
+	return Catalog.Say("AppOrderName", nil)
+}
+
+// AppOrderName says "Name"
+// in the language of msgs.
+func (msgs Messages) AppOrderName() string {
+	return Catalog.Format(msgs.locale, "AppOrderName", nil)
+}
+
+// AppMirror says "Mirror"
+// in the language the app shows.
+func AppMirror() string {
+	return Catalog.Say("AppMirror", nil)
+}
+
+// AppMirror says "Mirror"
+// in the language of msgs.
+func (msgs Messages) AppMirror() string {
+	return Catalog.Format(msgs.locale, "AppMirror", nil)
+}
+
+// AppDesktop says "Desktop"
+// in the language the app shows.
+func AppDesktop() string {
+	return Catalog.Say("AppDesktop", nil)
+}
+
+// AppDesktop says "Desktop"
+// in the language of msgs.
+func (msgs Messages) AppDesktop() string {
+	return Catalog.Format(msgs.locale, "AppDesktop", nil)
+}
+
+// AppGrantHint says "Independent windows require Android app streaming approval. Unlock the phone and approve the system prompt if offered…"
+// in the language the app shows.
+func AppGrantHint() string {
+	return Catalog.Say("AppGrantHint", nil)
+}
+
+// AppGrantHint says "Independent windows require Android app streaming approval. Unlock the phone and approve the system prompt if offered…"
+// in the language of msgs.
+func (msgs Messages) AppGrantHint() string {
+	return Catalog.Format(msgs.locale, "AppGrantHint", nil)
+}
+
+// ScreenGrantConfirm says "Revoke permission for independent windows on this phone? Open app windows will close."
+// in the language the app shows.
+func ScreenGrantConfirm() string {
+	return Catalog.Say("ScreenGrantConfirm", nil)
+}
+
+// ScreenGrantConfirm says "Revoke permission for independent windows on this phone? Open app windows will close."
+// in the language of msgs.
+func (msgs Messages) ScreenGrantConfirm() string {
+	return Catalog.Format(msgs.locale, "ScreenGrantConfirm", nil)
+}
+
+// PicturePreset says "Picture preset"
+// in the language the app shows.
+func PicturePreset() string {
+	return Catalog.Say("PicturePreset", nil)
+}
+
+// PicturePreset says "Picture preset"
+// in the language of msgs.
+func (msgs Messages) PicturePreset() string {
+	return Catalog.Format(msgs.locale, "PicturePreset", nil)
+}
+
+// PictureSmooth says "Smooth"
+// in the language the app shows.
+func PictureSmooth() string {
+	return Catalog.Say("PictureSmooth", nil)
+}
+
+// PictureSmooth says "Smooth"
+// in the language of msgs.
+func (msgs Messages) PictureSmooth() string {
+	return Catalog.Format(msgs.locale, "PictureSmooth", nil)
+}
+
+// PictureSharp says "Sharp"
+// in the language the app shows.
+func PictureSharp() string {
+	return Catalog.Say("PictureSharp", nil)
+}
+
+// PictureSharp says "Sharp"
+// in the language of msgs.
+func (msgs Messages) PictureSharp() string {
+	return Catalog.Format(msgs.locale, "PictureSharp", nil)
+}
+
+// PictureCustom says "Custom"
+// in the language the app shows.
+func PictureCustom() string {
+	return Catalog.Say("PictureCustom", nil)
+}
+
+// PictureCustom says "Custom"
+// in the language of msgs.
+func (msgs Messages) PictureCustom() string {
+	return Catalog.Format(msgs.locale, "PictureCustom", nil)
+}
+
+// GrantDisplay says "Authorize independent windows on phone…"
+// in the language the app shows.
+func GrantDisplay() string {
+	return Catalog.Say("GrantDisplay", nil)
+}
+
+// GrantDisplay says "Authorize independent windows on phone…"
+// in the language of msgs.
+func (msgs Messages) GrantDisplay() string {
+	return Catalog.Format(msgs.locale, "GrantDisplay", nil)
+}
+
+// DisplayUnsupported says "Android can’t grant independent windows on this phone through USB. You can still use Mirror."
+// in the language the app shows.
+func DisplayUnsupported() string {
+	return Catalog.Say("DisplayUnsupported", nil)
+}
+
+// DisplayUnsupported says "Android can’t grant independent windows on this phone through USB. You can still use Mirror."
+// in the language of msgs.
+func (msgs Messages) DisplayUnsupported() string {
+	return Catalog.Format(msgs.locale, "DisplayUnsupported", nil)
+}
+
+// DisplayExpired says "Android removed the previous approval. Choose Revoke independent windows to clear the old record, then authorize again."
+// in the language the app shows.
+func DisplayExpired() string {
+	return Catalog.Say("DisplayExpired", nil)
+}
+
+// DisplayExpired says "Android removed the previous approval. Choose Revoke independent windows to clear the old record, then authorize again."
+// in the language of msgs.
+func (msgs Messages) DisplayExpired() string {
+	return Catalog.Format(msgs.locale, "DisplayExpired", nil)
+}
+
+// RevokeDisplay says "Revoke independent windows"
+// in the language the app shows.
+func RevokeDisplay() string {
+	return Catalog.Say("RevokeDisplay", nil)
+}
+
+// RevokeDisplay says "Revoke independent windows"
+// in the language of msgs.
+func (msgs Messages) RevokeDisplay() string {
+	return Catalog.Format(msgs.locale, "RevokeDisplay", nil)
+}
+
+// LauncherFind says "Search apps or packages"
+// in the language the app shows.
+func LauncherFind() string {
+	return Catalog.Say("LauncherFind", nil)
+}
+
+// LauncherFind says "Search apps or packages"
+// in the language of msgs.
+func (msgs Messages) LauncherFind() string {
+	return Catalog.Format(msgs.locale, "LauncherFind", nil)
+}
+
+// LauncherAll says "All apps"
+// in the language the app shows.
+func LauncherAll() string {
+	return Catalog.Say("LauncherAll", nil)
+}
+
+// LauncherAll says "All apps"
+// in the language of msgs.
+func (msgs Messages) LauncherAll() string {
+	return Catalog.Format(msgs.locale, "LauncherAll", nil)
+}
+
+// LauncherEmpty says "No matching apps"
+// in the language the app shows.
+func LauncherEmpty() string {
+	return Catalog.Say("LauncherEmpty", nil)
+}
+
+// LauncherEmpty says "No matching apps"
+// in the language of msgs.
+func (msgs Messages) LauncherEmpty() string {
+	return Catalog.Format(msgs.locale, "LauncherEmpty", nil)
+}
+
+// Starred says "Favorites"
+// in the language the app shows.
+func Starred() string {
+	return Catalog.Say("Starred", nil)
+}
+
+// Starred says "Favorites"
+// in the language of msgs.
+func (msgs Messages) Starred() string {
+	return Catalog.Format(msgs.locale, "Starred", nil)
+}
+
+// StarAdd says "Add to favorites"
+// in the language the app shows.
+func StarAdd() string {
+	return Catalog.Say("StarAdd", nil)
+}
+
+// StarAdd says "Add to favorites"
+// in the language of msgs.
+func (msgs Messages) StarAdd() string {
+	return Catalog.Format(msgs.locale, "StarAdd", nil)
+}
+
+// StarRemove says "Remove from favorites"
+// in the language the app shows.
+func StarRemove() string {
+	return Catalog.Say("StarRemove", nil)
+}
+
+// StarRemove says "Remove from favorites"
+// in the language of msgs.
+func (msgs Messages) StarRemove() string {
+	return Catalog.Format(msgs.locale, "StarRemove", nil)
+}
+
+// CreateShortcut says "Create desktop shortcut"
+// in the language the app shows.
+func CreateShortcut() string {
+	return Catalog.Say("CreateShortcut", nil)
+}
+
+// CreateShortcut says "Create desktop shortcut"
+// in the language of msgs.
+func (msgs Messages) CreateShortcut() string {
+	return Catalog.Format(msgs.locale, "CreateShortcut", nil)
+}
+
+// ShortcutCreated says "Shortcut added to your desktop"
+// in the language the app shows.
+func ShortcutCreated() string {
+	return Catalog.Say("ShortcutCreated", nil)
+}
+
+// ShortcutCreated says "Shortcut added to your desktop"
+// in the language of msgs.
+func (msgs Messages) ShortcutCreated() string {
+	return Catalog.Format(msgs.locale, "ShortcutCreated", nil)
+}
+
+// ShortcutFailed says "Couldn’t create a shortcut. Check your desktop folder and existing shortcuts."
+// in the language the app shows.
+func ShortcutFailed() string {
+	return Catalog.Say("ShortcutFailed", nil)
+}
+
+// ShortcutFailed says "Couldn’t create a shortcut. Check your desktop folder and existing shortcuts."
+// in the language of msgs.
+func (msgs Messages) ShortcutFailed() string {
+	return Catalog.Format(msgs.locale, "ShortcutFailed", nil)
+}
+
+// ShortcutOffline says "Connect the phone for this shortcut, then open it again."
+// in the language the app shows.
+func ShortcutOffline() string {
+	return Catalog.Say("ShortcutOffline", nil)
+}
+
+// ShortcutOffline says "Connect the phone for this shortcut, then open it again."
+// in the language of msgs.
+func (msgs Messages) ShortcutOffline() string {
+	return Catalog.Format(msgs.locale, "ShortcutOffline", nil)
+}
+
+// RecentApps says "Recently used"
+// in the language the app shows.
+func RecentApps() string {
+	return Catalog.Say("RecentApps", nil)
+}
+
+// RecentApps says "Recently used"
+// in the language of msgs.
+func (msgs Messages) RecentApps() string {
+	return Catalog.Format(msgs.locale, "RecentApps", nil)
+}
+
+// FileCenter says "Files"
+// in the language the app shows.
+func FileCenter() string {
+	return Catalog.Say("FileCenter", nil)
+}
+
+// FileCenter says "Files"
+// in the language of msgs.
+func (msgs Messages) FileCenter() string {
+	return Catalog.Format(msgs.locale, "FileCenter", nil)
+}
+
+// Alerts says "Notifications"
+// in the language the app shows.
+func Alerts() string {
+	return Catalog.Say("Alerts", nil)
+}
+
+// Alerts says "Notifications"
+// in the language of msgs.
+func (msgs Messages) Alerts() string {
+	return Catalog.Format(msgs.locale, "Alerts", nil)
+}
+
+// SyncAlerts says "Sync notifications for this session"
+// in the language the app shows.
+func SyncAlerts() string {
+	return Catalog.Say("SyncAlerts", nil)
+}
+
+// SyncAlerts says "Sync notifications for this session"
+// in the language of msgs.
+func (msgs Messages) SyncAlerts() string {
+	return Catalog.Format(msgs.locale, "SyncAlerts", nil)
+}
+
+// StopAlerts says "Stop syncing and clear"
+// in the language the app shows.
+func StopAlerts() string {
+	return Catalog.Say("StopAlerts", nil)
+}
+
+// StopAlerts says "Stop syncing and clear"
+// in the language of msgs.
+func (msgs Messages) StopAlerts() string {
+	return Catalog.Format(msgs.locale, "StopAlerts", nil)
+}
+
+// Clips says "Clipboard"
+// in the language the app shows.
+func Clips() string {
+	return Catalog.Say("Clips", nil)
+}
+
+// Clips says "Clipboard"
+// in the language of msgs.
+func (msgs Messages) Clips() string {
+	return Catalog.Format(msgs.locale, "Clips", nil)
+}
+
+// ShareRead says "Get from phone"
+// in the language the app shows.
+func ShareRead() string {
+	return Catalog.Say("ShareRead", nil)
+}
+
+// ShareRead says "Get from phone"
+// in the language of msgs.
+func (msgs Messages) ShareRead() string {
+	return Catalog.Format(msgs.locale, "ShareRead", nil)
+}
+
+// SharePreview says "Preview image"
+// in the language the app shows.
+func SharePreview() string {
+	return Catalog.Say("SharePreview", nil)
+}
+
+// SharePreview says "Preview image"
+// in the language of msgs.
+func (msgs Messages) SharePreview() string {
+	return Catalog.Format(msgs.locale, "SharePreview", nil)
+}
+
+// ChooseFolder says "Share a folder for reading…"
+// in the language the app shows.
+func ChooseFolder() string {
+	return Catalog.Say("ChooseFolder", nil)
+}
+
+// ChooseFolder says "Share a folder for reading…"
+// in the language of msgs.
+func (msgs Messages) ChooseFolder() string {
+	return Catalog.Format(msgs.locale, "ChooseFolder", nil)
+}
+
+// StopFolder says "Stop sharing folder"
+// in the language the app shows.
+func StopFolder() string {
+	return Catalog.Say("StopFolder", nil)
+}
+
+// StopFolder says "Stop sharing folder"
+// in the language of msgs.
+func (msgs Messages) StopFolder() string {
+	return Catalog.Format(msgs.locale, "StopFolder", nil)
+}
+
+// SharedFolder says "Shared folder"
+// in the language the app shows.
+func SharedFolder() string {
+	return Catalog.Say("SharedFolder", nil)
+}
+
+// SharedFolder says "Shared folder"
+// in the language of msgs.
+func (msgs Messages) SharedFolder() string {
+	return Catalog.Format(msgs.locale, "SharedFolder", nil)
+}
+
+// ShareReply says "Reply"
+// in the language the app shows.
+func ShareReply() string {
+	return Catalog.Say("ShareReply", nil)
+}
+
+// ShareReply says "Reply"
+// in the language of msgs.
+func (msgs Messages) ShareReply() string {
+	return Catalog.Format(msgs.locale, "ShareReply", nil)
+}
+
+// ShareRefresh says "Refresh"
+// in the language the app shows.
+func ShareRefresh() string {
+	return Catalog.Say("ShareRefresh", nil)
+}
+
+// ShareRefresh says "Refresh"
+// in the language of msgs.
+func (msgs Messages) ShareRefresh() string {
+	return Catalog.Format(msgs.locale, "ShareRefresh", nil)
+}
+
+// ShareReplyHint says "Write a reply…"
+// in the language the app shows.
+func ShareReplyHint() string {
+	return Catalog.Say("ShareReplyHint", nil)
+}
+
+// ShareReplyHint says "Write a reply…"
+// in the language of msgs.
+func (msgs Messages) ShareReplyHint() string {
+	return Catalog.Format(msgs.locale, "ShareReplyHint", nil)
+}
+
+// ShareUnavailable says "Couldn’t complete this action. Check access in the Companion on your phone and try again."
+// in the language the app shows.
+func ShareUnavailable() string {
+	return Catalog.Say("ShareUnavailable", nil)
+}
+
+// ShareUnavailable says "Couldn’t complete this action. Check access in the Companion on your phone and try again."
+// in the language of msgs.
+func (msgs Messages) ShareUnavailable() string {
+	return Catalog.Format(msgs.locale, "ShareUnavailable", nil)
+}
+
+// ShareDone says "Completed"
+// in the language the app shows.
+func ShareDone() string {
+	return Catalog.Say("ShareDone", nil)
+}
+
+// ShareDone says "Completed"
+// in the language of msgs.
+func (msgs Messages) ShareDone() string {
+	return Catalog.Format(msgs.locale, "ShareDone", nil)
+}
+
+// ShareEmpty says "Nothing to show yet"
+// in the language the app shows.
+func ShareEmpty() string {
+	return Catalog.Say("ShareEmpty", nil)
+}
+
+// ShareEmpty says "Nothing to show yet"
+// in the language of msgs.
+func (msgs Messages) ShareEmpty() string {
+	return Catalog.Format(msgs.locale, "ShareEmpty", nil)
+}
+
+// ShareInbox says "Companion inbox · up to 16 MiB per file"
+// in the language the app shows.
+func ShareInbox() string {
+	return Catalog.Say("ShareInbox", nil)
+}
+
+// ShareInbox says "Companion inbox · up to 16 MiB per file"
+// in the language of msgs.
+func (msgs Messages) ShareInbox() string {
+	return Catalog.Format(msgs.locale, "ShareInbox", nil)
+}
+
+// ShareClipsNote says "Reading the phone clipboard may require AndroFuse to be in the foreground. History stays in memory."
+// in the language the app shows.
+func ShareClipsNote() string {
+	return Catalog.Say("ShareClipsNote", nil)
+}
+
+// ShareClipsNote says "Reading the phone clipboard may require AndroFuse to be in the foreground. History stays in memory."
+// in the language of msgs.
+func (msgs Messages) ShareClipsNote() string {
+	return Catalog.Format(msgs.locale, "ShareClipsNote", nil)
+}
+
+// ShareSend says "Confirm send"
+// in the language the app shows.
+func ShareSend() string {
+	return Catalog.Say("ShareSend", nil)
+}
+
+// ShareSend says "Confirm send"
+// in the language of msgs.
+func (msgs Messages) ShareSend() string {
+	return Catalog.Format(msgs.locale, "ShareSend", nil)
+}
+
+// ShareClear says "Clear history"
+// in the language the app shows.
+func ShareClear() string {
+	return Catalog.Say("ShareClear", nil)
+}
+
+// ShareClear says "Clear history"
+// in the language of msgs.
+func (msgs Messages) ShareClear() string {
+	return Catalog.Format(msgs.locale, "ShareClear", nil)
+}
+
+// SharePause says "Pause"
+// in the language the app shows.
+func SharePause() string {
+	return Catalog.Say("SharePause", nil)
+}
+
+// SharePause says "Pause"
+// in the language of msgs.
+func (msgs Messages) SharePause() string {
+	return Catalog.Format(msgs.locale, "SharePause", nil)
+}
+
+// ShareResume says "Resume"
+// in the language the app shows.
+func ShareResume() string {
+	return Catalog.Say("ShareResume", nil)
+}
+
+// ShareResume says "Resume"
+// in the language of msgs.
+func (msgs Messages) ShareResume() string {
+	return Catalog.Format(msgs.locale, "ShareResume", nil)
+}
+
+// ShareReadAll says "Mark all as read"
+// in the language the app shows.
+func ShareReadAll() string {
+	return Catalog.Say("ShareReadAll", nil)
+}
+
+// ShareReadAll says "Mark all as read"
+// in the language of msgs.
+func (msgs Messages) ShareReadAll() string {
+	return Catalog.Format(msgs.locale, "ShareReadAll", nil)
+}
+
+// ShareUpdating says "In progress…"
+// in the language the app shows.
+func ShareUpdating() string {
+	return Catalog.Say("ShareUpdating", nil)
+}
+
+// ShareUpdating says "In progress…"
+// in the language of msgs.
+func (msgs Messages) ShareUpdating() string {
+	return Catalog.Format(msgs.locale, "ShareUpdating", nil)
+}
+
+// QuickPanel says "Quick panel"
+// in the language the app shows.
+func QuickPanel() string {
+	return Catalog.Say("QuickPanel", nil)
+}
+
+// QuickPanel says "Quick panel"
+// in the language of msgs.
+func (msgs Messages) QuickPanel() string {
+	return Catalog.Format(msgs.locale, "QuickPanel", nil)
+}
+
+// VirtualDesktop says "Virtual desktop"
+// in the language the app shows.
+func VirtualDesktop() string {
+	return Catalog.Say("VirtualDesktop", nil)
+}
+
+// VirtualDesktop says "Virtual desktop"
+// in the language of msgs.
+func (msgs Messages) VirtualDesktop() string {
+	return Catalog.Format(msgs.locale, "VirtualDesktop", nil)
+}
+
+// PickDevice says "Switch phone"
+// in the language the app shows.
+func PickDevice() string {
+	return Catalog.Say("PickDevice", nil)
+}
+
+// PickDevice says "Switch phone"
+// in the language of msgs.
+func (msgs Messages) PickDevice() string {
+	return Catalog.Format(msgs.locale, "PickDevice", nil)
+}
+
+// PinWindow says "Always on top"
+// in the language the app shows.
+func PinWindow() string {
+	return Catalog.Say("PinWindow", nil)
+}
+
+// PinWindow says "Always on top"
+// in the language of msgs.
+func (msgs Messages) PinWindow() string {
+	return Catalog.Format(msgs.locale, "PinWindow", nil)
+}
+
+// GridMode says "Grid view"
+// in the language the app shows.
+func GridMode() string {
+	return Catalog.Say("GridMode", nil)
+}
+
+// GridMode says "Grid view"
+// in the language of msgs.
+func (msgs Messages) GridMode() string {
+	return Catalog.Format(msgs.locale, "GridMode", nil)
+}
+
+// ListMode says "List view"
+// in the language the app shows.
+func ListMode() string {
+	return Catalog.Say("ListMode", nil)
+}
+
+// ListMode says "List view"
+// in the language of msgs.
+func (msgs Messages) ListMode() string {
+	return Catalog.Format(msgs.locale, "ListMode", nil)
+}
+
+// LinkRequired says "Connect the Companion on this phone to use this feature."
+// in the language the app shows.
+func LinkRequired() string {
+	return Catalog.Say("LinkRequired", nil)
+}
+
+// LinkRequired says "Connect the Companion on this phone to use this feature."
+// in the language of msgs.
+func (msgs Messages) LinkRequired() string {
+	return Catalog.Format(msgs.locale, "LinkRequired", nil)
+}
+
+// IsolationUnavailable says "This phone could not authorize an isolated display. Check the phone’s permissions or choose screen mirroring."
+// in the language the app shows.
+func IsolationUnavailable() string {
+	return Catalog.Say("IsolationUnavailable", nil)
+}
+
+// IsolationUnavailable says "This phone could not authorize an isolated display. Check the phone’s permissions or choose screen mirroring."
+// in the language of msgs.
+func (msgs Messages) IsolationUnavailable() string {
+	return Catalog.Format(msgs.locale, "IsolationUnavailable", nil)
+}
+
 // NavSettings says "Settings"
 // in the language the app shows.
-func NavSettings() string { return In(i18n.Locale()).NavSettings() }
+func NavSettings() string {
+	return Catalog.Say("NavSettings", nil)
+}
 
 // NavSettings says "Settings"
 // in the language of msgs.
@@ -56,7 +792,9 @@ func (msgs Messages) NavSettings() string {
 
 // ModeMirrorTitle says "Android Phone Mirroring"
 // in the language the app shows.
-func ModeMirrorTitle() string { return In(i18n.Locale()).ModeMirrorTitle() }
+func ModeMirrorTitle() string {
+	return Catalog.Say("ModeMirrorTitle", nil)
+}
 
 // ModeMirrorTitle says "Android Phone Mirroring"
 // in the language of msgs.
@@ -66,7 +804,9 @@ func (msgs Messages) ModeMirrorTitle() string {
 
 // DevicesRefresh says "Refresh Devices"
 // in the language the app shows.
-func DevicesRefresh() string { return In(i18n.Locale()).DevicesRefresh() }
+func DevicesRefresh() string {
+	return Catalog.Say("DevicesRefresh", nil)
+}
 
 // DevicesRefresh says "Refresh Devices"
 // in the language of msgs.
@@ -76,7 +816,9 @@ func (msgs Messages) DevicesRefresh() string {
 
 // MiracastWindowTitle says "Samsung Wireless DeX (Miracast Receiver)"
 // in the language the app shows.
-func MiracastWindowTitle() string { return In(i18n.Locale()).MiracastWindowTitle() }
+func MiracastWindowTitle() string {
+	return Catalog.Say("MiracastWindowTitle", nil)
+}
 
 // MiracastWindowTitle says "Samsung Wireless DeX (Miracast Receiver)"
 // in the language of msgs.
@@ -86,7 +828,9 @@ func (msgs Messages) MiracastWindowTitle() string {
 
 // MiracastWaitingNote says "Open Smart View / Wireless DeX on your Galaxy phone and select this PC."
 // in the language the app shows.
-func MiracastWaitingNote() string { return In(i18n.Locale()).MiracastWaitingNote() }
+func MiracastWaitingNote() string {
+	return Catalog.Say("MiracastWaitingNote", nil)
+}
 
 // MiracastWaitingNote says "Open Smart View / Wireless DeX on your Galaxy phone and select this PC."
 // in the language of msgs.
@@ -96,7 +840,9 @@ func (msgs Messages) MiracastWaitingNote() string {
 
 // MiracastNegotiatingNote says "Negotiating Wi-Fi Direct / RTSP stream..."
 // in the language the app shows.
-func MiracastNegotiatingNote() string { return In(i18n.Locale()).MiracastNegotiatingNote() }
+func MiracastNegotiatingNote() string {
+	return Catalog.Say("MiracastNegotiatingNote", nil)
+}
 
 // MiracastNegotiatingNote says "Negotiating Wi-Fi Direct / RTSP stream..."
 // in the language of msgs.
@@ -106,7 +852,9 @@ func (msgs Messages) MiracastNegotiatingNote() string {
 
 // VMStateNotInstalled says "Not Downloaded"
 // in the language the app shows.
-func VMStateNotInstalled() string { return In(i18n.Locale()).VMStateNotInstalled() }
+func VMStateNotInstalled() string {
+	return Catalog.Say("VMStateNotInstalled", nil)
+}
 
 // VMStateNotInstalled says "Not Downloaded"
 // in the language of msgs.
@@ -116,7 +864,9 @@ func (msgs Messages) VMStateNotInstalled() string {
 
 // VMStateDownloading says "Downloading {pct}%"
 // in the language the app shows.
-func VMStateDownloading(pct int) string { return In(i18n.Locale()).VMStateDownloading(pct) }
+func VMStateDownloading(pct int) string {
+	return Catalog.Say("VMStateDownloading", map[string]any{"pct": pct})
+}
 
 // VMStateDownloading says "Downloading {pct}%"
 // in the language of msgs.
@@ -126,7 +876,9 @@ func (msgs Messages) VMStateDownloading(pct int) string {
 
 // VMStateStopped says "Ready"
 // in the language the app shows.
-func VMStateStopped() string { return In(i18n.Locale()).VMStateStopped() }
+func VMStateStopped() string {
+	return Catalog.Say("VMStateStopped", nil)
+}
 
 // VMStateStopped says "Ready"
 // in the language of msgs.
@@ -136,7 +888,9 @@ func (msgs Messages) VMStateStopped() string {
 
 // VMStateStarting says "Starting..."
 // in the language the app shows.
-func VMStateStarting() string { return In(i18n.Locale()).VMStateStarting() }
+func VMStateStarting() string {
+	return Catalog.Say("VMStateStarting", nil)
+}
 
 // VMStateStarting says "Starting..."
 // in the language of msgs.
@@ -146,7 +900,9 @@ func (msgs Messages) VMStateStarting() string {
 
 // VMStateError says "Error"
 // in the language the app shows.
-func VMStateError() string { return In(i18n.Locale()).VMStateError() }
+func VMStateError() string {
+	return Catalog.Say("VMStateError", nil)
+}
 
 // VMStateError says "Error"
 // in the language of msgs.
@@ -156,7 +912,9 @@ func (msgs Messages) VMStateError() string {
 
 // VMActionDownload says "Download"
 // in the language the app shows.
-func VMActionDownload() string { return In(i18n.Locale()).VMActionDownload() }
+func VMActionDownload() string {
+	return Catalog.Say("VMActionDownload", nil)
+}
 
 // VMActionDownload says "Download"
 // in the language of msgs.
@@ -166,7 +924,9 @@ func (msgs Messages) VMActionDownload() string {
 
 // VMActionStart says "Start"
 // in the language the app shows.
-func VMActionStart() string { return In(i18n.Locale()).VMActionStart() }
+func VMActionStart() string {
+	return Catalog.Say("VMActionStart", nil)
+}
 
 // VMActionStart says "Start"
 // in the language of msgs.
@@ -176,7 +936,9 @@ func (msgs Messages) VMActionStart() string {
 
 // VMActionStop says "Stop VM"
 // in the language the app shows.
-func VMActionStop() string { return In(i18n.Locale()).VMActionStop() }
+func VMActionStop() string {
+	return Catalog.Say("VMActionStop", nil)
+}
 
 // VMActionStop says "Stop VM"
 // in the language of msgs.
@@ -187,7 +949,7 @@ func (msgs Messages) VMActionStop() string {
 // EncoderLimitReached says "Hardware encoder stream limit reached ({used}/{limit}). Close an open window before launching another."
 // in the language the app shows.
 func EncoderLimitReached(used int, limit int) string {
-	return In(i18n.Locale()).EncoderLimitReached(used, limit)
+	return Catalog.Say("EncoderLimitReached", map[string]any{"used": used, "limit": limit})
 }
 
 // EncoderLimitReached says "Hardware encoder stream limit reached ({used}/{limit}). Close an open window before launching another."
@@ -198,7 +960,9 @@ func (msgs Messages) EncoderLimitReached(used int, limit int) string {
 
 // DeXRouteLabel says "DeX Mode Route"
 // in the language the app shows.
-func DeXRouteLabel() string { return In(i18n.Locale()).DeXRouteLabel() }
+func DeXRouteLabel() string {
+	return Catalog.Say("DeXRouteLabel", nil)
+}
 
 // DeXRouteLabel says "DeX Mode Route"
 // in the language of msgs.
@@ -208,7 +972,9 @@ func (msgs Messages) DeXRouteLabel() string {
 
 // DeXRouteAuto says "Auto"
 // in the language the app shows.
-func DeXRouteAuto() string { return In(i18n.Locale()).DeXRouteAuto() }
+func DeXRouteAuto() string {
+	return Catalog.Say("DeXRouteAuto", nil)
+}
 
 // DeXRouteAuto says "Auto"
 // in the language of msgs.
@@ -218,7 +984,9 @@ func (msgs Messages) DeXRouteAuto() string {
 
 // DeXRouteNative says "Native DeX"
 // in the language the app shows.
-func DeXRouteNative() string { return In(i18n.Locale()).DeXRouteNative() }
+func DeXRouteNative() string {
+	return Catalog.Say("DeXRouteNative", nil)
+}
 
 // DeXRouteNative says "Native DeX"
 // in the language of msgs.
@@ -228,7 +996,9 @@ func (msgs Messages) DeXRouteNative() string {
 
 // DeXRouteFallback says "Fallback"
 // in the language the app shows.
-func DeXRouteFallback() string { return In(i18n.Locale()).DeXRouteFallback() }
+func DeXRouteFallback() string {
+	return Catalog.Say("DeXRouteFallback", nil)
+}
 
 // DeXRouteFallback says "Fallback"
 // in the language of msgs.
@@ -238,7 +1008,9 @@ func (msgs Messages) DeXRouteFallback() string {
 
 // DeXReconnecting says "Transport lost — waiting to hand off DeX ({seconds}s)..."
 // in the language the app shows.
-func DeXReconnecting(seconds int) string { return In(i18n.Locale()).DeXReconnecting(seconds) }
+func DeXReconnecting(seconds int) string {
+	return Catalog.Say("DeXReconnecting", map[string]any{"seconds": seconds})
+}
 
 // DeXReconnecting says "Transport lost — waiting to hand off DeX ({seconds}s)..."
 // in the language of msgs.
@@ -248,7 +1020,9 @@ func (msgs Messages) DeXReconnecting(seconds int) string {
 
 // DeXReattached says "DeX handed off to {transport}"
 // in the language the app shows.
-func DeXReattached(transport string) string { return In(i18n.Locale()).DeXReattached(transport) }
+func DeXReattached(transport string) string {
+	return Catalog.Say("DeXReattached", map[string]any{"transport": transport})
+}
 
 // DeXReattached says "DeX handed off to {transport}"
 // in the language of msgs.
@@ -258,7 +1032,9 @@ func (msgs Messages) DeXReattached(transport string) string {
 
 // AppFilterHint says "Filter installed apps..."
 // in the language the app shows.
-func AppFilterHint() string { return In(i18n.Locale()).AppFilterHint() }
+func AppFilterHint() string {
+	return Catalog.Say("AppFilterHint", nil)
+}
 
 // AppFilterHint says "Filter installed apps..."
 // in the language of msgs.
@@ -268,7 +1044,9 @@ func (msgs Messages) AppFilterHint() string {
 
 // InputModeTouch says "Touch"
 // in the language the app shows.
-func InputModeTouch() string { return In(i18n.Locale()).InputModeTouch() }
+func InputModeTouch() string {
+	return Catalog.Say("InputModeTouch", nil)
+}
 
 // InputModeTouch says "Touch"
 // in the language of msgs.
@@ -278,7 +1056,9 @@ func (msgs Messages) InputModeTouch() string {
 
 // ActionBack says "Back"
 // in the language the app shows.
-func ActionBack() string { return In(i18n.Locale()).ActionBack() }
+func ActionBack() string {
+	return Catalog.Say("ActionBack", nil)
+}
 
 // ActionBack says "Back"
 // in the language of msgs.
@@ -288,7 +1068,9 @@ func (msgs Messages) ActionBack() string {
 
 // ActionHome says "Home"
 // in the language the app shows.
-func ActionHome() string { return In(i18n.Locale()).ActionHome() }
+func ActionHome() string {
+	return Catalog.Say("ActionHome", nil)
+}
 
 // ActionHome says "Home"
 // in the language of msgs.
@@ -298,7 +1080,9 @@ func (msgs Messages) ActionHome() string {
 
 // ActionRecents says "Recents"
 // in the language the app shows.
-func ActionRecents() string { return In(i18n.Locale()).ActionRecents() }
+func ActionRecents() string {
+	return Catalog.Say("ActionRecents", nil)
+}
 
 // ActionRecents says "Recents"
 // in the language of msgs.
@@ -308,7 +1092,9 @@ func (msgs Messages) ActionRecents() string {
 
 // ActionRotate says "Rotate"
 // in the language the app shows.
-func ActionRotate() string { return In(i18n.Locale()).ActionRotate() }
+func ActionRotate() string {
+	return Catalog.Say("ActionRotate", nil)
+}
 
 // ActionRotate says "Rotate"
 // in the language of msgs.
@@ -318,7 +1104,9 @@ func (msgs Messages) ActionRotate() string {
 
 // ActionFullscreen says "Fullscreen (F11)"
 // in the language the app shows.
-func ActionFullscreen() string { return In(i18n.Locale()).ActionFullscreen() }
+func ActionFullscreen() string {
+	return Catalog.Say("ActionFullscreen", nil)
+}
 
 // ActionFullscreen says "Fullscreen (F11)"
 // in the language of msgs.
@@ -328,7 +1116,9 @@ func (msgs Messages) ActionFullscreen() string {
 
 // ActionScreenshot says "Save PNG Screenshot"
 // in the language the app shows.
-func ActionScreenshot() string { return In(i18n.Locale()).ActionScreenshot() }
+func ActionScreenshot() string {
+	return Catalog.Say("ActionScreenshot", nil)
+}
 
 // ActionScreenshot says "Save PNG Screenshot"
 // in the language of msgs.
@@ -338,7 +1128,9 @@ func (msgs Messages) ActionScreenshot() string {
 
 // ActionRecordStart says "Record MP4"
 // in the language the app shows.
-func ActionRecordStart() string { return In(i18n.Locale()).ActionRecordStart() }
+func ActionRecordStart() string {
+	return Catalog.Say("ActionRecordStart", nil)
+}
 
 // ActionRecordStart says "Record MP4"
 // in the language of msgs.
@@ -348,7 +1140,9 @@ func (msgs Messages) ActionRecordStart() string {
 
 // ActionRecordStop says "Stop Recording"
 // in the language the app shows.
-func ActionRecordStop() string { return In(i18n.Locale()).ActionRecordStop() }
+func ActionRecordStop() string {
+	return Catalog.Say("ActionRecordStop", nil)
+}
 
 // ActionRecordStop says "Stop Recording"
 // in the language of msgs.
@@ -358,7 +1152,9 @@ func (msgs Messages) ActionRecordStop() string {
 
 // ScreenshotSaved says "Saved {file}"
 // in the language the app shows.
-func ScreenshotSaved(file string) string { return In(i18n.Locale()).ScreenshotSaved(file) }
+func ScreenshotSaved(file string) string {
+	return Catalog.Say("ScreenshotSaved", map[string]any{"file": file})
+}
 
 // ScreenshotSaved says "Saved {file}"
 // in the language of msgs.
@@ -368,7 +1164,9 @@ func (msgs Messages) ScreenshotSaved(file string) string {
 
 // RecordingStarted says "Recording MP4..."
 // in the language the app shows.
-func RecordingStarted() string { return In(i18n.Locale()).RecordingStarted() }
+func RecordingStarted() string {
+	return Catalog.Say("RecordingStarted", nil)
+}
 
 // RecordingStarted says "Recording MP4..."
 // in the language of msgs.
@@ -378,7 +1176,9 @@ func (msgs Messages) RecordingStarted() string {
 
 // RecordingSaved says "Saved {file}"
 // in the language the app shows.
-func RecordingSaved(file string) string { return In(i18n.Locale()).RecordingSaved(file) }
+func RecordingSaved(file string) string {
+	return Catalog.Say("RecordingSaved", map[string]any{"file": file})
+}
 
 // RecordingSaved says "Saved {file}"
 // in the language of msgs.
@@ -388,7 +1188,9 @@ func (msgs Messages) RecordingSaved(file string) string {
 
 // ClipboardSyncedToDevice says "Clipboard sent to device"
 // in the language the app shows.
-func ClipboardSyncedToDevice() string { return In(i18n.Locale()).ClipboardSyncedToDevice() }
+func ClipboardSyncedToDevice() string {
+	return Catalog.Say("ClipboardSyncedToDevice", nil)
+}
 
 // ClipboardSyncedToDevice says "Clipboard sent to device"
 // in the language of msgs.
@@ -398,7 +1200,9 @@ func (msgs Messages) ClipboardSyncedToDevice() string {
 
 // ClipboardSyncedFromDevice says "Clipboard updated from device"
 // in the language the app shows.
-func ClipboardSyncedFromDevice() string { return In(i18n.Locale()).ClipboardSyncedFromDevice() }
+func ClipboardSyncedFromDevice() string {
+	return Catalog.Say("ClipboardSyncedFromDevice", nil)
+}
 
 // ClipboardSyncedFromDevice says "Clipboard updated from device"
 // in the language of msgs.
@@ -408,7 +1212,9 @@ func (msgs Messages) ClipboardSyncedFromDevice() string {
 
 // SessionEnded says "Stream ended"
 // in the language the app shows.
-func SessionEnded() string { return In(i18n.Locale()).SessionEnded() }
+func SessionEnded() string {
+	return Catalog.Say("SessionEnded", nil)
+}
 
 // SessionEnded says "Stream ended"
 // in the language of msgs.
@@ -418,7 +1224,9 @@ func (msgs Messages) SessionEnded() string {
 
 // FocusReleasedHint says "Focus released (Ctrl+Alt+Esc)"
 // in the language the app shows.
-func FocusReleasedHint() string { return In(i18n.Locale()).FocusReleasedHint() }
+func FocusReleasedHint() string {
+	return Catalog.Say("FocusReleasedHint", nil)
+}
 
 // FocusReleasedHint says "Focus released (Ctrl+Alt+Esc)"
 // in the language of msgs.
@@ -428,7 +1236,9 @@ func (msgs Messages) FocusReleasedHint() string {
 
 // DiagRefresh says "Re-run Self-Check"
 // in the language the app shows.
-func DiagRefresh() string { return In(i18n.Locale()).DiagRefresh() }
+func DiagRefresh() string {
+	return Catalog.Say("DiagRefresh", nil)
+}
 
 // DiagRefresh says "Re-run Self-Check"
 // in the language of msgs.
@@ -438,7 +1248,9 @@ func (msgs Messages) DiagRefresh() string {
 
 // DiagCoreMissing says "Core DLL not found next to binary (build core/androfuse-core to enable native probes)"
 // in the language the app shows.
-func DiagCoreMissing() string { return In(i18n.Locale()).DiagCoreMissing() }
+func DiagCoreMissing() string {
+	return Catalog.Say("DiagCoreMissing", nil)
+}
 
 // DiagCoreMissing says "Core DLL not found next to binary (build core/androfuse-core to enable native probes)"
 // in the language of msgs.
@@ -448,7 +1260,9 @@ func (msgs Messages) DiagCoreMissing() string {
 
 // SettingsAppearance says "Appearance"
 // in the language the app shows.
-func SettingsAppearance() string { return In(i18n.Locale()).SettingsAppearance() }
+func SettingsAppearance() string {
+	return Catalog.Say("SettingsAppearance", nil)
+}
 
 // SettingsAppearance says "Appearance"
 // in the language of msgs.
@@ -458,7 +1272,9 @@ func (msgs Messages) SettingsAppearance() string {
 
 // ThemeSystem says "Follow System"
 // in the language the app shows.
-func ThemeSystem() string { return In(i18n.Locale()).ThemeSystem() }
+func ThemeSystem() string {
+	return Catalog.Say("ThemeSystem", nil)
+}
 
 // ThemeSystem says "Follow System"
 // in the language of msgs.
@@ -468,7 +1284,9 @@ func (msgs Messages) ThemeSystem() string {
 
 // ThemeLight says "Light"
 // in the language the app shows.
-func ThemeLight() string { return In(i18n.Locale()).ThemeLight() }
+func ThemeLight() string {
+	return Catalog.Say("ThemeLight", nil)
+}
 
 // ThemeLight says "Light"
 // in the language of msgs.
@@ -478,7 +1296,9 @@ func (msgs Messages) ThemeLight() string {
 
 // ThemeDark says "Dark"
 // in the language the app shows.
-func ThemeDark() string { return In(i18n.Locale()).ThemeDark() }
+func ThemeDark() string {
+	return Catalog.Say("ThemeDark", nil)
+}
 
 // ThemeDark says "Dark"
 // in the language of msgs.
@@ -488,7 +1308,9 @@ func (msgs Messages) ThemeDark() string {
 
 // SettingsLanguage says "Language"
 // in the language the app shows.
-func SettingsLanguage() string { return In(i18n.Locale()).SettingsLanguage() }
+func SettingsLanguage() string {
+	return Catalog.Say("SettingsLanguage", nil)
+}
 
 // SettingsLanguage says "Language"
 // in the language of msgs.
@@ -498,7 +1320,9 @@ func (msgs Messages) SettingsLanguage() string {
 
 // LangSystem says "Follow System"
 // in the language the app shows.
-func LangSystem() string { return In(i18n.Locale()).LangSystem() }
+func LangSystem() string {
+	return Catalog.Say("LangSystem", nil)
+}
 
 // LangSystem says "Follow System"
 // in the language of msgs.
@@ -508,7 +1332,9 @@ func (msgs Messages) LangSystem() string {
 
 // LangEnglish says "English"
 // in the language the app shows.
-func LangEnglish() string { return In(i18n.Locale()).LangEnglish() }
+func LangEnglish() string {
+	return Catalog.Say("LangEnglish", nil)
+}
 
 // LangEnglish says "English"
 // in the language of msgs.
@@ -518,7 +1344,9 @@ func (msgs Messages) LangEnglish() string {
 
 // LangZhHans says "简体中文"
 // in the language the app shows.
-func LangZhHans() string { return In(i18n.Locale()).LangZhHans() }
+func LangZhHans() string {
+	return Catalog.Say("LangZhHans", nil)
+}
 
 // LangZhHans says "简体中文"
 // in the language of msgs.
@@ -528,7 +1356,9 @@ func (msgs Messages) LangZhHans() string {
 
 // TrayShow says "Show AndroFuse"
 // in the language the app shows.
-func TrayShow() string { return In(i18n.Locale()).TrayShow() }
+func TrayShow() string {
+	return Catalog.Say("TrayShow", nil)
+}
 
 // TrayShow says "Show AndroFuse"
 // in the language of msgs.
@@ -538,7 +1368,9 @@ func (msgs Messages) TrayShow() string {
 
 // TrayQuit says "Quit AndroFuse"
 // in the language the app shows.
-func TrayQuit() string { return In(i18n.Locale()).TrayQuit() }
+func TrayQuit() string {
+	return Catalog.Say("TrayQuit", nil)
+}
 
 // TrayQuit says "Quit AndroFuse"
 // in the language of msgs.
@@ -548,7 +1380,9 @@ func (msgs Messages) TrayQuit() string {
 
 // CompanionActionStart says "Start Companion Service"
 // in the language the app shows.
-func CompanionActionStart() string { return In(i18n.Locale()).CompanionActionStart() }
+func CompanionActionStart() string {
+	return Catalog.Say("CompanionActionStart", nil)
+}
 
 // CompanionActionStart says "Start Companion Service"
 // in the language of msgs.
@@ -558,7 +1392,9 @@ func (msgs Messages) CompanionActionStart() string {
 
 // CompanionActionStop says "Stop Service"
 // in the language the app shows.
-func CompanionActionStop() string { return In(i18n.Locale()).CompanionActionStop() }
+func CompanionActionStop() string {
+	return Catalog.Say("CompanionActionStop", nil)
+}
 
 // CompanionActionStop says "Stop Service"
 // in the language of msgs.
@@ -568,7 +1404,9 @@ func (msgs Messages) CompanionActionStop() string {
 
 // CompanionFingerprintLabel says "TLS SHA-256 Fingerprint"
 // in the language the app shows.
-func CompanionFingerprintLabel() string { return In(i18n.Locale()).CompanionFingerprintLabel() }
+func CompanionFingerprintLabel() string {
+	return Catalog.Say("CompanionFingerprintLabel", nil)
+}
 
 // CompanionFingerprintLabel says "TLS SHA-256 Fingerprint"
 // in the language of msgs.
@@ -578,7 +1416,9 @@ func (msgs Messages) CompanionFingerprintLabel() string {
 
 // PermTelemetry says "Battery & network status"
 // in the language the app shows.
-func PermTelemetry() string { return In(i18n.Locale()).PermTelemetry() }
+func PermTelemetry() string {
+	return Catalog.Say("PermTelemetry", nil)
+}
 
 // PermTelemetry says "Battery & network status"
 // in the language of msgs.
@@ -588,7 +1428,9 @@ func (msgs Messages) PermTelemetry() string {
 
 // PermClipboard says "Clipboard sync"
 // in the language the app shows.
-func PermClipboard() string { return In(i18n.Locale()).PermClipboard() }
+func PermClipboard() string {
+	return Catalog.Say("PermClipboard", nil)
+}
 
 // PermClipboard says "Clipboard sync"
 // in the language of msgs.
@@ -598,7 +1440,9 @@ func (msgs Messages) PermClipboard() string {
 
 // PermNotifications says "Notifications & replies"
 // in the language the app shows.
-func PermNotifications() string { return In(i18n.Locale()).PermNotifications() }
+func PermNotifications() string {
+	return Catalog.Say("PermNotifications", nil)
+}
 
 // PermNotifications says "Notifications & replies"
 // in the language of msgs.
@@ -608,7 +1452,9 @@ func (msgs Messages) PermNotifications() string {
 
 // PermFileTransfer says "Receive computer files"
 // in the language the app shows.
-func PermFileTransfer() string { return In(i18n.Locale()).PermFileTransfer() }
+func PermFileTransfer() string {
+	return Catalog.Say("PermFileTransfer", nil)
+}
 
 // PermFileTransfer says "Receive computer files"
 // in the language of msgs.
@@ -618,7 +1464,9 @@ func (msgs Messages) PermFileTransfer() string {
 
 // PermAppContinuity says "App handoff"
 // in the language the app shows.
-func PermAppContinuity() string { return In(i18n.Locale()).PermAppContinuity() }
+func PermAppContinuity() string {
+	return Catalog.Say("PermAppContinuity", nil)
+}
 
 // PermAppContinuity says "App handoff"
 // in the language of msgs.
@@ -628,7 +1476,9 @@ func (msgs Messages) PermAppContinuity() string {
 
 // PermDisplayGuard says "Clean up stray virtual screens"
 // in the language the app shows.
-func PermDisplayGuard() string { return In(i18n.Locale()).PermDisplayGuard() }
+func PermDisplayGuard() string {
+	return Catalog.Say("PermDisplayGuard", nil)
+}
 
 // PermDisplayGuard says "Clean up stray virtual screens"
 // in the language of msgs.
@@ -638,7 +1488,9 @@ func (msgs Messages) PermDisplayGuard() string {
 
 // PermADBBeacon says "Auto-activate & wireless connection"
 // in the language the app shows.
-func PermADBBeacon() string { return In(i18n.Locale()).PermADBBeacon() }
+func PermADBBeacon() string {
+	return Catalog.Say("PermADBBeacon", nil)
+}
 
 // PermADBBeacon says "Auto-activate & wireless connection"
 // in the language of msgs.
@@ -648,7 +1500,9 @@ func (msgs Messages) PermADBBeacon() string {
 
 // CompanionAuditTitle says "Recent activity log"
 // in the language the app shows.
-func CompanionAuditTitle() string { return In(i18n.Locale()).CompanionAuditTitle() }
+func CompanionAuditTitle() string {
+	return Catalog.Say("CompanionAuditTitle", nil)
+}
 
 // CompanionAuditTitle says "Recent activity log"
 // in the language of msgs.
@@ -658,7 +1512,9 @@ func (msgs Messages) CompanionAuditTitle() string {
 
 // PermMediaBridge says "Receive computer microphone"
 // in the language the app shows.
-func PermMediaBridge() string { return In(i18n.Locale()).PermMediaBridge() }
+func PermMediaBridge() string {
+	return Catalog.Say("PermMediaBridge", nil)
+}
 
 // PermMediaBridge says "Receive computer microphone"
 // in the language of msgs.
@@ -668,7 +1524,9 @@ func (msgs Messages) PermMediaBridge() string {
 
 // CompanionInstalling says "Installing Companion on the phone…"
 // in the language the app shows.
-func CompanionInstalling() string { return In(i18n.Locale()).CompanionInstalling() }
+func CompanionInstalling() string {
+	return Catalog.Say("CompanionInstalling", nil)
+}
 
 // CompanionInstalling says "Installing Companion on the phone…"
 // in the language of msgs.
@@ -678,7 +1536,9 @@ func (msgs Messages) CompanionInstalling() string {
 
 // CompanionConfirmCode says "Allow pairing on the phone. It shows the code {code}."
 // in the language the app shows.
-func CompanionConfirmCode(code string) string { return In(i18n.Locale()).CompanionConfirmCode(code) }
+func CompanionConfirmCode(code string) string {
+	return Catalog.Say("CompanionConfirmCode", map[string]any{"code": code})
+}
 
 // CompanionConfirmCode says "Allow pairing on the phone. It shows the code {code}."
 // in the language of msgs.
@@ -688,7 +1548,9 @@ func (msgs Messages) CompanionConfirmCode(code string) string {
 
 // CompanionPaired says "Paired with {model}"
 // in the language the app shows.
-func CompanionPaired(model string) string { return In(i18n.Locale()).CompanionPaired(model) }
+func CompanionPaired(model string) string {
+	return Catalog.Say("CompanionPaired", map[string]any{"model": model})
+}
 
 // CompanionPaired says "Paired with {model}"
 // in the language of msgs.
@@ -699,7 +1561,7 @@ func (msgs Messages) CompanionPaired(model string) string {
 // CompanionMeshJoined says "{model} joined {name}"
 // in the language the app shows.
 func CompanionMeshJoined(model string, name string) string {
-	return In(i18n.Locale()).CompanionMeshJoined(model, name)
+	return Catalog.Say("CompanionMeshJoined", map[string]any{"model": model, "name": name})
 }
 
 // CompanionMeshJoined says "{model} joined {name}"
@@ -710,7 +1572,9 @@ func (msgs Messages) CompanionMeshJoined(model string, name string) string {
 
 // CompanionApkMissing says "AndroFuse Companion installer was not found."
 // in the language the app shows.
-func CompanionApkMissing() string { return In(i18n.Locale()).CompanionApkMissing() }
+func CompanionApkMissing() string {
+	return Catalog.Say("CompanionApkMissing", nil)
+}
 
 // CompanionApkMissing says "AndroFuse Companion installer was not found."
 // in the language of msgs.
@@ -720,7 +1584,9 @@ func (msgs Messages) CompanionApkMissing() string {
 
 // PairPromptTitle says "Pair with this computer?"
 // in the language the app shows.
-func PairPromptTitle() string { return In(i18n.Locale()).PairPromptTitle() }
+func PairPromptTitle() string {
+	return Catalog.Say("PairPromptTitle", nil)
+}
 
 // PairPromptTitle says "Pair with this computer?"
 // in the language of msgs.
@@ -731,7 +1597,7 @@ func (msgs Messages) PairPromptTitle() string {
 // PairPromptBody says "{name} wants to pair with this phone. Check that the computer shows the code {code}."
 // in the language the app shows.
 func PairPromptBody(name string, code string) string {
-	return In(i18n.Locale()).PairPromptBody(name, code)
+	return Catalog.Say("PairPromptBody", map[string]any{"name": name, "code": code})
 }
 
 // PairPromptBody says "{name} wants to pair with this phone. Check that the computer shows the code {code}."
@@ -742,7 +1608,9 @@ func (msgs Messages) PairPromptBody(name string, code string) string {
 
 // PairPromptChoose says "{name} wants to pair with this phone. Tap the code shown on your computer:"
 // in the language the app shows.
-func PairPromptChoose(name string) string { return In(i18n.Locale()).PairPromptChoose(name) }
+func PairPromptChoose(name string) string {
+	return Catalog.Say("PairPromptChoose", map[string]any{"name": name})
+}
 
 // PairPromptChoose says "{name} wants to pair with this phone. Tap the code shown on your computer:"
 // in the language of msgs.
@@ -752,7 +1620,9 @@ func (msgs Messages) PairPromptChoose(name string) string {
 
 // PairNotifTitle says "Pair with this computer?"
 // in the language the app shows.
-func PairNotifTitle() string { return In(i18n.Locale()).PairNotifTitle() }
+func PairNotifTitle() string {
+	return Catalog.Say("PairNotifTitle", nil)
+}
 
 // PairNotifTitle says "Pair with this computer?"
 // in the language of msgs.
@@ -763,7 +1633,7 @@ func (msgs Messages) PairNotifTitle() string {
 // PairNotifBody says "{name} wants to pair (code {code}). Tap to review."
 // in the language the app shows.
 func PairNotifBody(name string, code string) string {
-	return In(i18n.Locale()).PairNotifBody(name, code)
+	return Catalog.Say("PairNotifBody", map[string]any{"name": name, "code": code})
 }
 
 // PairNotifBody says "{name} wants to pair (code {code}). Tap to review."
@@ -774,7 +1644,9 @@ func (msgs Messages) PairNotifBody(name string, code string) string {
 
 // PairNotifPrompt says "{name} wants to pair. Tap to open and choose the code shown on your computer."
 // in the language the app shows.
-func PairNotifPrompt(name string) string { return In(i18n.Locale()).PairNotifPrompt(name) }
+func PairNotifPrompt(name string) string {
+	return Catalog.Say("PairNotifPrompt", map[string]any{"name": name})
+}
 
 // PairNotifPrompt says "{name} wants to pair. Tap to open and choose the code shown on your computer."
 // in the language of msgs.
@@ -784,7 +1656,9 @@ func (msgs Messages) PairNotifPrompt(name string) string {
 
 // PairAllow says "Allow"
 // in the language the app shows.
-func PairAllow() string { return In(i18n.Locale()).PairAllow() }
+func PairAllow() string {
+	return Catalog.Say("PairAllow", nil)
+}
 
 // PairAllow says "Allow"
 // in the language of msgs.
@@ -794,7 +1668,9 @@ func (msgs Messages) PairAllow() string {
 
 // PairDecline says "Decline"
 // in the language the app shows.
-func PairDecline() string { return In(i18n.Locale()).PairDecline() }
+func PairDecline() string {
+	return Catalog.Say("PairDecline", nil)
+}
 
 // PairDecline says "Decline"
 // in the language of msgs.
@@ -804,7 +1680,9 @@ func (msgs Messages) PairDecline() string {
 
 // MeshPhoneTitle says "Cross-network mesh"
 // in the language the app shows.
-func MeshPhoneTitle() string { return In(i18n.Locale()).MeshPhoneTitle() }
+func MeshPhoneTitle() string {
+	return Catalog.Say("MeshPhoneTitle", nil)
+}
 
 // MeshPhoneTitle says "Cross-network mesh"
 // in the language of msgs.
@@ -814,7 +1692,9 @@ func (msgs Messages) MeshPhoneTitle() string {
 
 // MeshPhoneJoined says "Joined {name}"
 // in the language the app shows.
-func MeshPhoneJoined(name string) string { return In(i18n.Locale()).MeshPhoneJoined(name) }
+func MeshPhoneJoined(name string) string {
+	return Catalog.Say("MeshPhoneJoined", map[string]any{"name": name})
+}
 
 // MeshPhoneJoined says "Joined {name}"
 // in the language of msgs.
@@ -825,7 +1705,7 @@ func (msgs Messages) MeshPhoneJoined(name string) string {
 // MeshPhoneAlreadyJoined says "Phone is already in network \"{name}\". Leave it on the phone first to switch networks."
 // in the language the app shows.
 func MeshPhoneAlreadyJoined(name string) string {
-	return In(i18n.Locale()).MeshPhoneAlreadyJoined(name)
+	return Catalog.Say("MeshPhoneAlreadyJoined", map[string]any{"name": name})
 }
 
 // MeshPhoneAlreadyJoined says "Phone is already in network \"{name}\". Leave it on the phone first to switch networks."
@@ -836,7 +1716,9 @@ func (msgs Messages) MeshPhoneAlreadyJoined(name string) string {
 
 // MeshPhoneConnecting says "Connecting to the mesh…"
 // in the language the app shows.
-func MeshPhoneConnecting() string { return In(i18n.Locale()).MeshPhoneConnecting() }
+func MeshPhoneConnecting() string {
+	return Catalog.Say("MeshPhoneConnecting", nil)
+}
 
 // MeshPhoneConnecting says "Connecting to the mesh…"
 // in the language of msgs.
@@ -846,7 +1728,9 @@ func (msgs Messages) MeshPhoneConnecting() string {
 
 // MeshPhoneNone says "Not joined. Pair this phone with your computer, or join a network yourself."
 // in the language the app shows.
-func MeshPhoneNone() string { return In(i18n.Locale()).MeshPhoneNone() }
+func MeshPhoneNone() string {
+	return Catalog.Say("MeshPhoneNone", nil)
+}
 
 // MeshPhoneNone says "Not joined. Pair this phone with your computer, or join a network yourself."
 // in the language of msgs.
@@ -856,7 +1740,9 @@ func (msgs Messages) MeshPhoneNone() string {
 
 // MeshPhoneLeave says "Leave"
 // in the language the app shows.
-func MeshPhoneLeave() string { return In(i18n.Locale()).MeshPhoneLeave() }
+func MeshPhoneLeave() string {
+	return Catalog.Say("MeshPhoneLeave", nil)
+}
 
 // MeshPhoneLeave says "Leave"
 // in the language of msgs.
@@ -866,7 +1752,9 @@ func (msgs Messages) MeshPhoneLeave() string {
 
 // StandbyTitle says "Background standby"
 // in the language the app shows.
-func StandbyTitle() string { return In(i18n.Locale()).StandbyTitle() }
+func StandbyTitle() string {
+	return Catalog.Say("StandbyTitle", nil)
+}
 
 // StandbyTitle says "Background standby"
 // in the language of msgs.
@@ -876,7 +1764,9 @@ func (msgs Messages) StandbyTitle() string {
 
 // StandbyDesc says "Lets your PC reach this phone after you close the app. Shows a quiet notification."
 // in the language the app shows.
-func StandbyDesc() string { return In(i18n.Locale()).StandbyDesc() }
+func StandbyDesc() string {
+	return Catalog.Say("StandbyDesc", nil)
+}
 
 // StandbyDesc says "Lets your PC reach this phone after you close the app. Shows a quiet notification."
 // in the language of msgs.
@@ -886,7 +1776,9 @@ func (msgs Messages) StandbyDesc() string {
 
 // StandbyNotifTitle says "AndroFuse is on standby"
 // in the language the app shows.
-func StandbyNotifTitle() string { return In(i18n.Locale()).StandbyNotifTitle() }
+func StandbyNotifTitle() string {
+	return Catalog.Say("StandbyNotifTitle", nil)
+}
 
 // StandbyNotifTitle says "AndroFuse is on standby"
 // in the language of msgs.
@@ -896,7 +1788,9 @@ func (msgs Messages) StandbyNotifTitle() string {
 
 // StandbyNotifText says "Your PC can connect to this phone"
 // in the language the app shows.
-func StandbyNotifText() string { return In(i18n.Locale()).StandbyNotifText() }
+func StandbyNotifText() string {
+	return Catalog.Say("StandbyNotifText", nil)
+}
 
 // StandbyNotifText says "Your PC can connect to this phone"
 // in the language of msgs.
@@ -906,7 +1800,9 @@ func (msgs Messages) StandbyNotifText() string {
 
 // ActionLaunchCamera says "Phone Camera"
 // in the language the app shows.
-func ActionLaunchCamera() string { return In(i18n.Locale()).ActionLaunchCamera() }
+func ActionLaunchCamera() string {
+	return Catalog.Say("ActionLaunchCamera", nil)
+}
 
 // ActionLaunchCamera says "Phone Camera"
 // in the language of msgs.
@@ -916,7 +1812,9 @@ func (msgs Messages) ActionLaunchCamera() string {
 
 // AVCameraBack says "Rear Camera"
 // in the language the app shows.
-func AVCameraBack() string { return In(i18n.Locale()).AVCameraBack() }
+func AVCameraBack() string {
+	return Catalog.Say("AVCameraBack", nil)
+}
 
 // AVCameraBack says "Rear Camera"
 // in the language of msgs.
@@ -926,7 +1824,9 @@ func (msgs Messages) AVCameraBack() string {
 
 // AVCameraFront says "Front Camera"
 // in the language the app shows.
-func AVCameraFront() string { return In(i18n.Locale()).AVCameraFront() }
+func AVCameraFront() string {
+	return Catalog.Say("AVCameraFront", nil)
+}
 
 // AVCameraFront says "Front Camera"
 // in the language of msgs.
@@ -936,7 +1836,9 @@ func (msgs Messages) AVCameraFront() string {
 
 // CompanionNotPaired says "Pair this phone's Companion first."
 // in the language the app shows.
-func CompanionNotPaired() string { return In(i18n.Locale()).CompanionNotPaired() }
+func CompanionNotPaired() string {
+	return Catalog.Say("CompanionNotPaired", nil)
+}
 
 // CompanionNotPaired says "Pair this phone's Companion first."
 // in the language of msgs.
@@ -946,7 +1848,9 @@ func (msgs Messages) CompanionNotPaired() string {
 
 // CompanionNoRoute says "The phone isn't on adb or in the mesh right now."
 // in the language the app shows.
-func CompanionNoRoute() string { return In(i18n.Locale()).CompanionNoRoute() }
+func CompanionNoRoute() string {
+	return Catalog.Say("CompanionNoRoute", nil)
+}
 
 // CompanionNoRoute says "The phone isn't on adb or in the mesh right now."
 // in the language of msgs.
@@ -956,7 +1860,9 @@ func (msgs Messages) CompanionNoRoute() string {
 
 // PhoneTabHome says "Home"
 // in the language the app shows.
-func PhoneTabHome() string { return In(i18n.Locale()).PhoneTabHome() }
+func PhoneTabHome() string {
+	return Catalog.Say("PhoneTabHome", nil)
+}
 
 // PhoneTabHome says "Home"
 // in the language of msgs.
@@ -966,7 +1872,9 @@ func (msgs Messages) PhoneTabHome() string {
 
 // PhoneTabPermissions says "Permissions"
 // in the language the app shows.
-func PhoneTabPermissions() string { return In(i18n.Locale()).PhoneTabPermissions() }
+func PhoneTabPermissions() string {
+	return Catalog.Say("PhoneTabPermissions", nil)
+}
 
 // PhoneTabPermissions says "Permissions"
 // in the language of msgs.
@@ -976,7 +1884,9 @@ func (msgs Messages) PhoneTabPermissions() string {
 
 // PhoneTabSecurity says "Security"
 // in the language the app shows.
-func PhoneTabSecurity() string { return In(i18n.Locale()).PhoneTabSecurity() }
+func PhoneTabSecurity() string {
+	return Catalog.Say("PhoneTabSecurity", nil)
+}
 
 // PhoneTabSecurity says "Security"
 // in the language of msgs.
@@ -986,7 +1896,9 @@ func (msgs Messages) PhoneTabSecurity() string {
 
 // PhoneServiceOn says "Companion is on"
 // in the language the app shows.
-func PhoneServiceOn() string { return In(i18n.Locale()).PhoneServiceOn() }
+func PhoneServiceOn() string {
+	return Catalog.Say("PhoneServiceOn", nil)
+}
 
 // PhoneServiceOn says "Companion is on"
 // in the language of msgs.
@@ -996,7 +1908,9 @@ func (msgs Messages) PhoneServiceOn() string {
 
 // PhoneServiceOnSub says "Encrypted · waiting for your computer"
 // in the language the app shows.
-func PhoneServiceOnSub() string { return In(i18n.Locale()).PhoneServiceOnSub() }
+func PhoneServiceOnSub() string {
+	return Catalog.Say("PhoneServiceOnSub", nil)
+}
 
 // PhoneServiceOnSub says "Encrypted · waiting for your computer"
 // in the language of msgs.
@@ -1006,7 +1920,9 @@ func (msgs Messages) PhoneServiceOnSub() string {
 
 // PhoneServiceOff says "Companion is off"
 // in the language the app shows.
-func PhoneServiceOff() string { return In(i18n.Locale()).PhoneServiceOff() }
+func PhoneServiceOff() string {
+	return Catalog.Say("PhoneServiceOff", nil)
+}
 
 // PhoneServiceOff says "Companion is off"
 // in the language of msgs.
@@ -1016,7 +1932,9 @@ func (msgs Messages) PhoneServiceOff() string {
 
 // PhoneServiceOffSub says "Turn it on so your computer can connect"
 // in the language the app shows.
-func PhoneServiceOffSub() string { return In(i18n.Locale()).PhoneServiceOffSub() }
+func PhoneServiceOffSub() string {
+	return Catalog.Say("PhoneServiceOffSub", nil)
+}
 
 // PhoneServiceOffSub says "Turn it on so your computer can connect"
 // in the language of msgs.
@@ -1026,7 +1944,9 @@ func (msgs Messages) PhoneServiceOffSub() string {
 
 // ActionCopy says "Copy"
 // in the language the app shows.
-func ActionCopy() string { return In(i18n.Locale()).ActionCopy() }
+func ActionCopy() string {
+	return Catalog.Say("ActionCopy", nil)
+}
 
 // ActionCopy says "Copy"
 // in the language of msgs.
@@ -1036,7 +1956,9 @@ func (msgs Messages) ActionCopy() string {
 
 // Copied says "Copied"
 // in the language the app shows.
-func Copied() string { return In(i18n.Locale()).Copied() }
+func Copied() string {
+	return Catalog.Say("Copied", nil)
+}
 
 // Copied says "Copied"
 // in the language of msgs.
@@ -1046,7 +1968,9 @@ func (msgs Messages) Copied() string {
 
 // PhonePermsSummary says "What your computer may use"
 // in the language the app shows.
-func PhonePermsSummary() string { return In(i18n.Locale()).PhonePermsSummary() }
+func PhonePermsSummary() string {
+	return Catalog.Say("PhonePermsSummary", nil)
+}
 
 // PhonePermsSummary says "What your computer may use"
 // in the language of msgs.
@@ -1056,7 +1980,9 @@ func (msgs Messages) PhonePermsSummary() string {
 
 // PhonePermsOn says "{count} on"
 // in the language the app shows.
-func PhonePermsOn(count int) string { return In(i18n.Locale()).PhonePermsOn(count) }
+func PhonePermsOn(count int) string {
+	return Catalog.Say("PhonePermsOn", map[string]any{"count": count})
+}
 
 // PhonePermsOn says "{count} on"
 // in the language of msgs.
@@ -1066,7 +1992,9 @@ func (msgs Messages) PhonePermsOn(count int) string {
 
 // PhoneSecuritySummary says "Cross-network & activity"
 // in the language the app shows.
-func PhoneSecuritySummary() string { return In(i18n.Locale()).PhoneSecuritySummary() }
+func PhoneSecuritySummary() string {
+	return Catalog.Say("PhoneSecuritySummary", nil)
+}
 
 // PhoneSecuritySummary says "Cross-network & activity"
 // in the language of msgs.
@@ -1076,7 +2004,9 @@ func (msgs Messages) PhoneSecuritySummary() string {
 
 // PhoneSecuritySub says "Wireless port · fingerprint"
 // in the language the app shows.
-func PhoneSecuritySub() string { return In(i18n.Locale()).PhoneSecuritySub() }
+func PhoneSecuritySub() string {
+	return Catalog.Say("PhoneSecuritySub", nil)
+}
 
 // PhoneSecuritySub says "Wireless port · fingerprint"
 // in the language of msgs.
@@ -1086,7 +2016,9 @@ func (msgs Messages) PhoneSecuritySub() string {
 
 // MeshSaverTitle says "Save battery"
 // in the language the app shows.
-func MeshSaverTitle() string { return In(i18n.Locale()).MeshSaverTitle() }
+func MeshSaverTitle() string {
+	return Catalog.Say("MeshSaverTitle", nil)
+}
 
 // MeshSaverTitle says "Save battery"
 // in the language of msgs.
@@ -1096,7 +2028,9 @@ func (msgs Messages) MeshSaverTitle() string {
 
 // MeshSaverDesc says "Connects a little slower, wakes the phone less"
 // in the language the app shows.
-func MeshSaverDesc() string { return In(i18n.Locale()).MeshSaverDesc() }
+func MeshSaverDesc() string {
+	return Catalog.Say("MeshSaverDesc", nil)
+}
 
 // MeshSaverDesc says "Connects a little slower, wakes the phone less"
 // in the language of msgs.
@@ -1106,7 +2040,9 @@ func (msgs Messages) MeshSaverDesc() string {
 
 // PhonePermsEveryday says "Everyday"
 // in the language the app shows.
-func PhonePermsEveryday() string { return In(i18n.Locale()).PhonePermsEveryday() }
+func PhonePermsEveryday() string {
+	return Catalog.Say("PhonePermsEveryday", nil)
+}
 
 // PhonePermsEveryday says "Everyday"
 // in the language of msgs.
@@ -1116,7 +2052,9 @@ func (msgs Messages) PhonePermsEveryday() string {
 
 // PhonePermsScreen says "Screen & safety"
 // in the language the app shows.
-func PhonePermsScreen() string { return In(i18n.Locale()).PhonePermsScreen() }
+func PhonePermsScreen() string {
+	return Catalog.Say("PhonePermsScreen", nil)
+}
 
 // PhonePermsScreen says "Screen & safety"
 // in the language of msgs.
@@ -1126,7 +2064,9 @@ func (msgs Messages) PhonePermsScreen() string {
 
 // PermTelemetrySub says "Battery and temperature on the computer"
 // in the language the app shows.
-func PermTelemetrySub() string { return In(i18n.Locale()).PermTelemetrySub() }
+func PermTelemetrySub() string {
+	return Catalog.Say("PermTelemetrySub", nil)
+}
 
 // PermTelemetrySub says "Battery and temperature on the computer"
 // in the language of msgs.
@@ -1136,7 +2076,9 @@ func (msgs Messages) PermTelemetrySub() string {
 
 // PermClipboardSub says "Share what you copy both ways"
 // in the language the app shows.
-func PermClipboardSub() string { return In(i18n.Locale()).PermClipboardSub() }
+func PermClipboardSub() string {
+	return Catalog.Say("PermClipboardSub", nil)
+}
 
 // PermClipboardSub says "Share what you copy both ways"
 // in the language of msgs.
@@ -1146,7 +2088,9 @@ func (msgs Messages) PermClipboardSub() string {
 
 // PermNotificationsSub says "See and reply on the computer"
 // in the language the app shows.
-func PermNotificationsSub() string { return In(i18n.Locale()).PermNotificationsSub() }
+func PermNotificationsSub() string {
+	return Catalog.Say("PermNotificationsSub", nil)
+}
 
 // PermNotificationsSub says "See and reply on the computer"
 // in the language of msgs.
@@ -1154,11 +2098,13 @@ func (msgs Messages) PermNotificationsSub() string {
 	return Catalog.Format(msgs.locale, "PermNotificationsSub", nil)
 }
 
-// PermFileTransferSub says "Saved only to Downloads"
+// PermFileTransferSub says "Paired computers can read and write inbox files and read a folder you choose until you stop sharing."
 // in the language the app shows.
-func PermFileTransferSub() string { return In(i18n.Locale()).PermFileTransferSub() }
+func PermFileTransferSub() string {
+	return Catalog.Say("PermFileTransferSub", nil)
+}
 
-// PermFileTransferSub says "Saved only to Downloads"
+// PermFileTransferSub says "Paired computers can read and write inbox files and read a folder you choose until you stop sharing."
 // in the language of msgs.
 func (msgs Messages) PermFileTransferSub() string {
 	return Catalog.Format(msgs.locale, "PermFileTransferSub", nil)
@@ -1166,7 +2112,9 @@ func (msgs Messages) PermFileTransferSub() string {
 
 // PermAppContinuitySub says "Continue the current app on the computer"
 // in the language the app shows.
-func PermAppContinuitySub() string { return In(i18n.Locale()).PermAppContinuitySub() }
+func PermAppContinuitySub() string {
+	return Catalog.Say("PermAppContinuitySub", nil)
+}
 
 // PermAppContinuitySub says "Continue the current app on the computer"
 // in the language of msgs.
@@ -1176,7 +2124,9 @@ func (msgs Messages) PermAppContinuitySub() string {
 
 // PermMediaBridgeSub says "Off by default · computer audio into the phone"
 // in the language the app shows.
-func PermMediaBridgeSub() string { return In(i18n.Locale()).PermMediaBridgeSub() }
+func PermMediaBridgeSub() string {
+	return Catalog.Say("PermMediaBridgeSub", nil)
+}
 
 // PermMediaBridgeSub says "Off by default · computer audio into the phone"
 // in the language of msgs.
@@ -1186,7 +2136,9 @@ func (msgs Messages) PermMediaBridgeSub() string {
 
 // PermDisplayGuardSub says "Restore the display after a disconnect"
 // in the language the app shows.
-func PermDisplayGuardSub() string { return In(i18n.Locale()).PermDisplayGuardSub() }
+func PermDisplayGuardSub() string {
+	return Catalog.Say("PermDisplayGuardSub", nil)
+}
 
 // PermDisplayGuardSub says "Restore the display after a disconnect"
 // in the language of msgs.
@@ -1196,7 +2148,9 @@ func (msgs Messages) PermDisplayGuardSub() string {
 
 // PermADBBeaconSub says "On by default · lets paired computers activate Enhanced mode and connect directly"
 // in the language the app shows.
-func PermADBBeaconSub() string { return In(i18n.Locale()).PermADBBeaconSub() }
+func PermADBBeaconSub() string {
+	return Catalog.Say("PermADBBeaconSub", nil)
+}
 
 // PermADBBeaconSub says "On by default · lets paired computers activate Enhanced mode and connect directly"
 // in the language of msgs.
@@ -1206,7 +2160,9 @@ func (msgs Messages) PermADBBeaconSub() string {
 
 // PortRangeError says "Use a port from 1024 to 65535"
 // in the language the app shows.
-func PortRangeError() string { return In(i18n.Locale()).PortRangeError() }
+func PortRangeError() string {
+	return Catalog.Say("PortRangeError", nil)
+}
 
 // PortRangeError says "Use a port from 1024 to 65535"
 // in the language of msgs.
@@ -1216,7 +2172,9 @@ func (msgs Messages) PortRangeError() string {
 
 // PhoneFingerprintSub says "Matches the one your computer shows, group by group"
 // in the language the app shows.
-func PhoneFingerprintSub() string { return In(i18n.Locale()).PhoneFingerprintSub() }
+func PhoneFingerprintSub() string {
+	return Catalog.Say("PhoneFingerprintSub", nil)
+}
 
 // PhoneFingerprintSub says "Matches the one your computer shows, group by group"
 // in the language of msgs.
@@ -1226,7 +2184,9 @@ func (msgs Messages) PhoneFingerprintSub() string {
 
 // ActionUndo says "Undo"
 // in the language the app shows.
-func ActionUndo() string { return In(i18n.Locale()).ActionUndo() }
+func ActionUndo() string {
+	return Catalog.Say("ActionUndo", nil)
+}
 
 // ActionUndo says "Undo"
 // in the language of msgs.
@@ -1236,7 +2196,9 @@ func (msgs Messages) ActionUndo() string {
 
 // DevicesEmptyLine says "Plug in a phone over USB, or connect one wirelessly."
 // in the language the app shows.
-func DevicesEmptyLine() string { return In(i18n.Locale()).DevicesEmptyLine() }
+func DevicesEmptyLine() string {
+	return Catalog.Say("DevicesEmptyLine", nil)
+}
 
 // DevicesEmptyLine says "Plug in a phone over USB, or connect one wirelessly."
 // in the language of msgs.
@@ -1246,7 +2208,9 @@ func (msgs Messages) DevicesEmptyLine() string {
 
 // NavOpen says "Open"
 // in the language the app shows.
-func NavOpen() string { return In(i18n.Locale()).NavOpen() }
+func NavOpen() string {
+	return Catalog.Say("NavOpen", nil)
+}
 
 // NavOpen says "Open"
 // in the language of msgs.
@@ -1256,7 +2220,9 @@ func (msgs Messages) NavOpen() string {
 
 // NavWindows says "Windows"
 // in the language the app shows.
-func NavWindows() string { return In(i18n.Locale()).NavWindows() }
+func NavWindows() string {
+	return Catalog.Say("NavWindows", nil)
+}
 
 // NavWindows says "Windows"
 // in the language of msgs.
@@ -1266,7 +2232,9 @@ func (msgs Messages) NavWindows() string {
 
 // OpenBeside says "Open beside the current pane"
 // in the language the app shows.
-func OpenBeside() string { return In(i18n.Locale()).OpenBeside() }
+func OpenBeside() string {
+	return Catalog.Say("OpenBeside", nil)
+}
 
 // OpenBeside says "Open beside the current pane"
 // in the language of msgs.
@@ -1276,7 +2244,9 @@ func (msgs Messages) OpenBeside() string {
 
 // OpenInPane says "Open in the main window"
 // in the language the app shows.
-func OpenInPane() string { return In(i18n.Locale()).OpenInPane() }
+func OpenInPane() string {
+	return Catalog.Say("OpenInPane", nil)
+}
 
 // OpenInPane says "Open in the main window"
 // in the language of msgs.
@@ -1286,7 +2256,9 @@ func (msgs Messages) OpenInPane() string {
 
 // OpenInWindow says "Open in a separate window"
 // in the language the app shows.
-func OpenInWindow() string { return In(i18n.Locale()).OpenInWindow() }
+func OpenInWindow() string {
+	return Catalog.Say("OpenInWindow", nil)
+}
 
 // OpenInWindow says "Open in a separate window"
 // in the language of msgs.
@@ -1296,7 +2268,9 @@ func (msgs Messages) OpenInWindow() string {
 
 // OpenPaneShort says "Main window"
 // in the language the app shows.
-func OpenPaneShort() string { return In(i18n.Locale()).OpenPaneShort() }
+func OpenPaneShort() string {
+	return Catalog.Say("OpenPaneShort", nil)
+}
 
 // OpenPaneShort says "Main window"
 // in the language of msgs.
@@ -1306,7 +2280,9 @@ func (msgs Messages) OpenPaneShort() string {
 
 // OpenWindowShort says "Separate window"
 // in the language the app shows.
-func OpenWindowShort() string { return In(i18n.Locale()).OpenWindowShort() }
+func OpenWindowShort() string {
+	return Catalog.Say("OpenWindowShort", nil)
+}
 
 // OpenWindowShort says "Separate window"
 // in the language of msgs.
@@ -1316,7 +2292,9 @@ func (msgs Messages) OpenWindowShort() string {
 
 // PairCodeError says "The pairing code has 6 digits"
 // in the language the app shows.
-func PairCodeError() string { return In(i18n.Locale()).PairCodeError() }
+func PairCodeError() string {
+	return Catalog.Say("PairCodeError", nil)
+}
 
 // PairCodeError says "The pairing code has 6 digits"
 // in the language of msgs.
@@ -1326,7 +2304,9 @@ func (msgs Messages) PairCodeError() string {
 
 // PaneMore says "More"
 // in the language the app shows.
-func PaneMore() string { return In(i18n.Locale()).PaneMore() }
+func PaneMore() string {
+	return Catalog.Say("PaneMore", nil)
+}
 
 // PaneMore says "More"
 // in the language of msgs.
@@ -1336,7 +2316,9 @@ func (msgs Messages) PaneMore() string {
 
 // PanePopOut says "Open in a separate window"
 // in the language the app shows.
-func PanePopOut() string { return In(i18n.Locale()).PanePopOut() }
+func PanePopOut() string {
+	return Catalog.Say("PanePopOut", nil)
+}
 
 // PanePopOut says "Open in a separate window"
 // in the language of msgs.
@@ -1346,7 +2328,9 @@ func (msgs Messages) PanePopOut() string {
 
 // PaneSplitDown says "Split down"
 // in the language the app shows.
-func PaneSplitDown() string { return In(i18n.Locale()).PaneSplitDown() }
+func PaneSplitDown() string {
+	return Catalog.Say("PaneSplitDown", nil)
+}
 
 // PaneSplitDown says "Split down"
 // in the language of msgs.
@@ -1356,7 +2340,9 @@ func (msgs Messages) PaneSplitDown() string {
 
 // PaneSplitRight says "Split right"
 // in the language the app shows.
-func PaneSplitRight() string { return In(i18n.Locale()).PaneSplitRight() }
+func PaneSplitRight() string {
+	return Catalog.Say("PaneSplitRight", nil)
+}
 
 // PaneSplitRight says "Split right"
 // in the language of msgs.
@@ -1366,7 +2352,9 @@ func (msgs Messages) PaneSplitRight() string {
 
 // PaneSplitWith says "Split with {name}"
 // in the language the app shows.
-func PaneSplitWith(name string) string { return In(i18n.Locale()).PaneSplitWith(name) }
+func PaneSplitWith(name string) string {
+	return Catalog.Say("PaneSplitWith", map[string]any{"name": name})
+}
 
 // PaneSplitWith says "Split with {name}"
 // in the language of msgs.
@@ -1376,7 +2364,9 @@ func (msgs Messages) PaneSplitWith(name string) string {
 
 // PaneUnsplit says "Show only this pane"
 // in the language the app shows.
-func PaneUnsplit() string { return In(i18n.Locale()).PaneUnsplit() }
+func PaneUnsplit() string {
+	return Catalog.Say("PaneUnsplit", nil)
+}
 
 // PaneUnsplit says "Show only this pane"
 // in the language of msgs.
@@ -1386,7 +2376,9 @@ func (msgs Messages) PaneUnsplit() string {
 
 // ReadyAttention says "Needs attention"
 // in the language the app shows.
-func ReadyAttention() string { return In(i18n.Locale()).ReadyAttention() }
+func ReadyAttention() string {
+	return Catalog.Say("ReadyAttention", nil)
+}
 
 // ReadyAttention says "Needs attention"
 // in the language of msgs.
@@ -1396,7 +2388,9 @@ func (msgs Messages) ReadyAttention() string {
 
 // ReadyChecking says "Checking this computer…"
 // in the language the app shows.
-func ReadyChecking() string { return In(i18n.Locale()).ReadyChecking() }
+func ReadyChecking() string {
+	return Catalog.Say("ReadyChecking", nil)
+}
 
 // ReadyChecking says "Checking this computer…"
 // in the language of msgs.
@@ -1406,7 +2400,9 @@ func (msgs Messages) ReadyChecking() string {
 
 // ReadyOK says "This computer is ready"
 // in the language the app shows.
-func ReadyOK() string { return In(i18n.Locale()).ReadyOK() }
+func ReadyOK() string {
+	return Catalog.Say("ReadyOK", nil)
+}
 
 // ReadyOK says "This computer is ready"
 // in the language of msgs.
@@ -1416,7 +2412,9 @@ func (msgs Messages) ReadyOK() string {
 
 // RememberedAuto says "Reconnect"
 // in the language the app shows.
-func RememberedAuto() string { return In(i18n.Locale()).RememberedAuto() }
+func RememberedAuto() string {
+	return Catalog.Say("RememberedAuto", nil)
+}
 
 // RememberedAuto says "Reconnect"
 // in the language of msgs.
@@ -1426,7 +2424,9 @@ func (msgs Messages) RememberedAuto() string {
 
 // RememberedForgotten says "Forgot {name}"
 // in the language the app shows.
-func RememberedForgotten(name string) string { return In(i18n.Locale()).RememberedForgotten(name) }
+func RememberedForgotten(name string) string {
+	return Catalog.Say("RememberedForgotten", map[string]any{"name": name})
+}
 
 // RememberedForgotten says "Forgot {name}"
 // in the language of msgs.
@@ -1436,7 +2436,9 @@ func (msgs Messages) RememberedForgotten(name string) string {
 
 // SettingsAppearanceSub says "Light, dark or follow the system"
 // in the language the app shows.
-func SettingsAppearanceSub() string { return In(i18n.Locale()).SettingsAppearanceSub() }
+func SettingsAppearanceSub() string {
+	return Catalog.Say("SettingsAppearanceSub", nil)
+}
 
 // SettingsAppearanceSub says "Light, dark or follow the system"
 // in the language of msgs.
@@ -1446,7 +2448,9 @@ func (msgs Messages) SettingsAppearanceSub() string {
 
 // SettingsAppsOpen says "App windows open in"
 // in the language the app shows.
-func SettingsAppsOpen() string { return In(i18n.Locale()).SettingsAppsOpen() }
+func SettingsAppsOpen() string {
+	return Catalog.Say("SettingsAppsOpen", nil)
+}
 
 // SettingsAppsOpen says "App windows open in"
 // in the language of msgs.
@@ -1456,7 +2460,9 @@ func (msgs Messages) SettingsAppsOpen() string {
 
 // SettingsAppsOpenSub says "Separate windows are easier to arrange across screens"
 // in the language the app shows.
-func SettingsAppsOpenSub() string { return In(i18n.Locale()).SettingsAppsOpenSub() }
+func SettingsAppsOpenSub() string {
+	return Catalog.Say("SettingsAppsOpenSub", nil)
+}
 
 // SettingsAppsOpenSub says "Separate windows are easier to arrange across screens"
 // in the language of msgs.
@@ -1466,7 +2472,9 @@ func (msgs Messages) SettingsAppsOpenSub() string {
 
 // SettingsGeneral says "General"
 // in the language the app shows.
-func SettingsGeneral() string { return In(i18n.Locale()).SettingsGeneral() }
+func SettingsGeneral() string {
+	return Catalog.Say("SettingsGeneral", nil)
+}
 
 // SettingsGeneral says "General"
 // in the language of msgs.
@@ -1476,7 +2484,9 @@ func (msgs Messages) SettingsGeneral() string {
 
 // SettingsLanguageSub says "Applies at once"
 // in the language the app shows.
-func SettingsLanguageSub() string { return In(i18n.Locale()).SettingsLanguageSub() }
+func SettingsLanguageSub() string {
+	return Catalog.Say("SettingsLanguageSub", nil)
+}
 
 // SettingsLanguageSub says "Applies at once"
 // in the language of msgs.
@@ -1486,7 +2496,9 @@ func (msgs Messages) SettingsLanguageSub() string {
 
 // SettingsNetwork says "Network"
 // in the language the app shows.
-func SettingsNetwork() string { return In(i18n.Locale()).SettingsNetwork() }
+func SettingsNetwork() string {
+	return Catalog.Say("SettingsNetwork", nil)
+}
 
 // SettingsNetwork says "Network"
 // in the language of msgs.
@@ -1496,7 +2508,9 @@ func (msgs Messages) SettingsNetwork() string {
 
 // PaneDock says "Back to the main window"
 // in the language the app shows.
-func PaneDock() string { return In(i18n.Locale()).PaneDock() }
+func PaneDock() string {
+	return Catalog.Say("PaneDock", nil)
+}
 
 // PaneDock says "Back to the main window"
 // in the language of msgs.
@@ -1506,7 +2520,9 @@ func (msgs Messages) PaneDock() string {
 
 // CompanionChooseApk says "Choose installer…"
 // in the language the app shows.
-func CompanionChooseApk() string { return In(i18n.Locale()).CompanionChooseApk() }
+func CompanionChooseApk() string {
+	return Catalog.Say("CompanionChooseApk", nil)
+}
 
 // CompanionChooseApk says "Choose installer…"
 // in the language of msgs.
@@ -1516,7 +2532,9 @@ func (msgs Messages) CompanionChooseApk() string {
 
 // CompanionApkChosen says "Will install {name}"
 // in the language the app shows.
-func CompanionApkChosen(name string) string { return In(i18n.Locale()).CompanionApkChosen(name) }
+func CompanionApkChosen(name string) string {
+	return Catalog.Say("CompanionApkChosen", map[string]any{"name": name})
+}
 
 // CompanionApkChosen says "Will install {name}"
 // in the language of msgs.
@@ -1526,7 +2544,9 @@ func (msgs Messages) CompanionApkChosen(name string) string {
 
 // BeaconVerified says "Saved · Wireless debugging answers on this port"
 // in the language the app shows.
-func BeaconVerified() string { return In(i18n.Locale()).BeaconVerified() }
+func BeaconVerified() string {
+	return Catalog.Say("BeaconVerified", nil)
+}
 
 // BeaconVerified says "Saved · Wireless debugging answers on this port"
 // in the language of msgs.
@@ -1536,7 +2556,9 @@ func (msgs Messages) BeaconVerified() string {
 
 // BeaconPlain says "This port is plain adb tcpip, not Wireless debugging. Not saved."
 // in the language the app shows.
-func BeaconPlain() string { return In(i18n.Locale()).BeaconPlain() }
+func BeaconPlain() string {
+	return Catalog.Say("BeaconPlain", nil)
+}
 
 // BeaconPlain says "This port is plain adb tcpip, not Wireless debugging. Not saved."
 // in the language of msgs.
@@ -1546,7 +2568,9 @@ func (msgs Messages) BeaconPlain() string {
 
 // BeaconUnverified says "Saved, but nothing answers on this port right now"
 // in the language the app shows.
-func BeaconUnverified() string { return In(i18n.Locale()).BeaconUnverified() }
+func BeaconUnverified() string {
+	return Catalog.Say("BeaconUnverified", nil)
+}
 
 // BeaconUnverified says "Saved, but nothing answers on this port right now"
 // in the language of msgs.
@@ -1556,7 +2580,9 @@ func (msgs Messages) BeaconUnverified() string {
 
 // ActionCancel says "Cancel"
 // in the language the app shows.
-func ActionCancel() string { return In(i18n.Locale()).ActionCancel() }
+func ActionCancel() string {
+	return Catalog.Say("ActionCancel", nil)
+}
 
 // ActionCancel says "Cancel"
 // in the language of msgs.
@@ -1566,7 +2592,9 @@ func (msgs Messages) ActionCancel() string {
 
 // ActionDisconnectWireless says "Disconnect Wi-Fi"
 // in the language the app shows.
-func ActionDisconnectWireless() string { return In(i18n.Locale()).ActionDisconnectWireless() }
+func ActionDisconnectWireless() string {
+	return Catalog.Say("ActionDisconnectWireless", nil)
+}
 
 // ActionDisconnectWireless says "Disconnect Wi-Fi"
 // in the language of msgs.
@@ -1576,7 +2604,9 @@ func (msgs Messages) ActionDisconnectWireless() string {
 
 // ActionEdit says "Edit"
 // in the language the app shows.
-func ActionEdit() string { return In(i18n.Locale()).ActionEdit() }
+func ActionEdit() string {
+	return Catalog.Say("ActionEdit", nil)
+}
 
 // ActionEdit says "Edit"
 // in the language of msgs.
@@ -1586,7 +2616,9 @@ func (msgs Messages) ActionEdit() string {
 
 // ActionPairCompanion says "Install and pair AndroFuse Companion"
 // in the language the app shows.
-func ActionPairCompanion() string { return In(i18n.Locale()).ActionPairCompanion() }
+func ActionPairCompanion() string {
+	return Catalog.Say("ActionPairCompanion", nil)
+}
 
 // ActionPairCompanion says "Install and pair AndroFuse Companion"
 // in the language of msgs.
@@ -1596,7 +2628,9 @@ func (msgs Messages) ActionPairCompanion() string {
 
 // ActionPhoneScreenOff says "Phone screen off"
 // in the language the app shows.
-func ActionPhoneScreenOff() string { return In(i18n.Locale()).ActionPhoneScreenOff() }
+func ActionPhoneScreenOff() string {
+	return Catalog.Say("ActionPhoneScreenOff", nil)
+}
 
 // ActionPhoneScreenOff says "Phone screen off"
 // in the language of msgs.
@@ -1606,7 +2640,9 @@ func (msgs Messages) ActionPhoneScreenOff() string {
 
 // ActionPlaySound says "Play sound"
 // in the language the app shows.
-func ActionPlaySound() string { return In(i18n.Locale()).ActionPlaySound() }
+func ActionPlaySound() string {
+	return Catalog.Say("ActionPlaySound", nil)
+}
 
 // ActionPlaySound says "Play sound"
 // in the language of msgs.
@@ -1616,7 +2652,9 @@ func (msgs Messages) ActionPlaySound() string {
 
 // ActionMute says "Mute"
 // in the language the app shows.
-func ActionMute() string { return In(i18n.Locale()).ActionMute() }
+func ActionMute() string {
+	return Catalog.Say("ActionMute", nil)
+}
 
 // ActionMute says "Mute"
 // in the language of msgs.
@@ -1626,7 +2664,9 @@ func (msgs Messages) ActionMute() string {
 
 // ActionSwitchCamera says "Switch camera"
 // in the language the app shows.
-func ActionSwitchCamera() string { return In(i18n.Locale()).ActionSwitchCamera() }
+func ActionSwitchCamera() string {
+	return Catalog.Say("ActionSwitchCamera", nil)
+}
 
 // ActionSwitchCamera says "Switch camera"
 // in the language of msgs.
@@ -1636,7 +2676,9 @@ func (msgs Messages) ActionSwitchCamera() string {
 
 // ActionRename says "Rename…"
 // in the language the app shows.
-func ActionRename() string { return In(i18n.Locale()).ActionRename() }
+func ActionRename() string {
+	return Catalog.Say("ActionRename", nil)
+}
 
 // ActionRename says "Rename…"
 // in the language of msgs.
@@ -1646,7 +2688,9 @@ func (msgs Messages) ActionRename() string {
 
 // ActionSave says "Save"
 // in the language the app shows.
-func ActionSave() string { return In(i18n.Locale()).ActionSave() }
+func ActionSave() string {
+	return Catalog.Say("ActionSave", nil)
+}
 
 // ActionSave says "Save"
 // in the language of msgs.
@@ -1656,7 +2700,9 @@ func (msgs Messages) ActionSave() string {
 
 // ActionSendClipboard says "Send clipboard"
 // in the language the app shows.
-func ActionSendClipboard() string { return In(i18n.Locale()).ActionSendClipboard() }
+func ActionSendClipboard() string {
+	return Catalog.Say("ActionSendClipboard", nil)
+}
 
 // ActionSendClipboard says "Send clipboard"
 // in the language of msgs.
@@ -1666,7 +2712,9 @@ func (msgs Messages) ActionSendClipboard() string {
 
 // ActionSendFile says "Send file"
 // in the language the app shows.
-func ActionSendFile() string { return In(i18n.Locale()).ActionSendFile() }
+func ActionSendFile() string {
+	return Catalog.Say("ActionSendFile", nil)
+}
 
 // ActionSendFile says "Send file"
 // in the language of msgs.
@@ -1676,7 +2724,9 @@ func (msgs Messages) ActionSendFile() string {
 
 // ActionSendFileMenu says "Send file…"
 // in the language the app shows.
-func ActionSendFileMenu() string { return In(i18n.Locale()).ActionSendFileMenu() }
+func ActionSendFileMenu() string {
+	return Catalog.Say("ActionSendFileMenu", nil)
+}
 
 // ActionSendFileMenu says "Send file…"
 // in the language of msgs.
@@ -1686,7 +2736,9 @@ func (msgs Messages) ActionSendFileMenu() string {
 
 // ApprovalAllowOnce says "Allow once"
 // in the language the app shows.
-func ApprovalAllowOnce() string { return In(i18n.Locale()).ApprovalAllowOnce() }
+func ApprovalAllowOnce() string {
+	return Catalog.Say("ApprovalAllowOnce", nil)
+}
 
 // ApprovalAllowOnce says "Allow once"
 // in the language of msgs.
@@ -1696,7 +2748,9 @@ func (msgs Messages) ApprovalAllowOnce() string {
 
 // ApprovalDeny says "Deny"
 // in the language the app shows.
-func ApprovalDeny() string { return In(i18n.Locale()).ApprovalDeny() }
+func ApprovalDeny() string {
+	return Catalog.Say("ApprovalDeny", nil)
+}
 
 // ApprovalDeny says "Deny"
 // in the language of msgs.
@@ -1706,7 +2760,9 @@ func (msgs Messages) ApprovalDeny() string {
 
 // ApprovalNotify says "Open AndroFuse to allow or deny it."
 // in the language the app shows.
-func ApprovalNotify() string { return In(i18n.Locale()).ApprovalNotify() }
+func ApprovalNotify() string {
+	return Catalog.Say("ApprovalNotify", nil)
+}
 
 // ApprovalNotify says "Open AndroFuse to allow or deny it."
 // in the language of msgs.
@@ -1716,7 +2772,9 @@ func (msgs Messages) ApprovalNotify() string {
 
 // ApprovalTitle says "The local assistant wants to {what}"
 // in the language the app shows.
-func ApprovalTitle(what string) string { return In(i18n.Locale()).ApprovalTitle(what) }
+func ApprovalTitle(what string) string {
+	return Catalog.Say("ApprovalTitle", map[string]any{"what": what})
+}
 
 // ApprovalTitle says "The local assistant wants to {what}"
 // in the language of msgs.
@@ -1726,7 +2784,9 @@ func (msgs Messages) ApprovalTitle(what string) string {
 
 // AuditAllowed says "{what} · allowed"
 // in the language the app shows.
-func AuditAllowed(what string) string { return In(i18n.Locale()).AuditAllowed(what) }
+func AuditAllowed(what string) string {
+	return Catalog.Say("AuditAllowed", map[string]any{"what": what})
+}
 
 // AuditAllowed says "{what} · allowed"
 // in the language of msgs.
@@ -1736,7 +2796,9 @@ func (msgs Messages) AuditAllowed(what string) string {
 
 // AuditDenied says "{what} · denied"
 // in the language the app shows.
-func AuditDenied(what string) string { return In(i18n.Locale()).AuditDenied(what) }
+func AuditDenied(what string) string {
+	return Catalog.Say("AuditDenied", map[string]any{"what": what})
+}
 
 // AuditDenied says "{what} · denied"
 // in the language of msgs.
@@ -1746,7 +2808,9 @@ func (msgs Messages) AuditDenied(what string) string {
 
 // CheckAttention says "Needs attention"
 // in the language the app shows.
-func CheckAttention() string { return In(i18n.Locale()).CheckAttention() }
+func CheckAttention() string {
+	return Catalog.Say("CheckAttention", nil)
+}
 
 // CheckAttention says "Needs attention"
 // in the language of msgs.
@@ -1756,7 +2820,9 @@ func (msgs Messages) CheckAttention() string {
 
 // CheckEmulated says "{arch} through translation — install the native version"
 // in the language the app shows.
-func CheckEmulated(arch string) string { return In(i18n.Locale()).CheckEmulated(arch) }
+func CheckEmulated(arch string) string {
+	return Catalog.Say("CheckEmulated", map[string]any{"arch": arch})
+}
 
 // CheckEmulated says "{arch} through translation — install the native version"
 // in the language of msgs.
@@ -1766,7 +2832,9 @@ func (msgs Messages) CheckEmulated(arch string) string {
 
 // CheckMiracast says "Wireless display to this computer (Miracast)"
 // in the language the app shows.
-func CheckMiracast() string { return In(i18n.Locale()).CheckMiracast() }
+func CheckMiracast() string {
+	return Catalog.Say("CheckMiracast", nil)
+}
 
 // CheckMiracast says "Wireless display to this computer (Miracast)"
 // in the language of msgs.
@@ -1776,7 +2844,9 @@ func (msgs Messages) CheckMiracast() string {
 
 // CheckMiracastSub says "Turned off: it crashes some Wi-Fi drivers. Wireless Samsung DeX uses encrypted wireless debugging instead."
 // in the language the app shows.
-func CheckMiracastSub() string { return In(i18n.Locale()).CheckMiracastSub() }
+func CheckMiracastSub() string {
+	return Catalog.Say("CheckMiracastSub", nil)
+}
 
 // CheckMiracastSub says "Turned off: it crashes some Wi-Fi drivers. Wireless Samsung DeX uses encrypted wireless debugging instead."
 // in the language of msgs.
@@ -1786,7 +2856,9 @@ func (msgs Messages) CheckMiracastSub() string {
 
 // CheckNative says "{arch}, running natively"
 // in the language the app shows.
-func CheckNative(arch string) string { return In(i18n.Locale()).CheckNative(arch) }
+func CheckNative(arch string) string {
+	return Catalog.Say("CheckNative", map[string]any{"arch": arch})
+}
 
 // CheckNative says "{arch}, running natively"
 // in the language of msgs.
@@ -1796,7 +2868,9 @@ func (msgs Messages) CheckNative(arch string) string {
 
 // CheckOK says "OK"
 // in the language the app shows.
-func CheckOK() string { return In(i18n.Locale()).CheckOK() }
+func CheckOK() string {
+	return Catalog.Say("CheckOK", nil)
+}
 
 // CheckOK says "OK"
 // in the language of msgs.
@@ -1806,7 +2880,9 @@ func (msgs Messages) CheckOK() string {
 
 // CheckOff says "Off"
 // in the language the app shows.
-func CheckOff() string { return In(i18n.Locale()).CheckOff() }
+func CheckOff() string {
+	return Catalog.Say("CheckOff", nil)
+}
 
 // CheckOff says "Off"
 // in the language of msgs.
@@ -1816,7 +2892,9 @@ func (msgs Messages) CheckOff() string {
 
 // CheckProcessor says "Processor"
 // in the language the app shows.
-func CheckProcessor() string { return In(i18n.Locale()).CheckProcessor() }
+func CheckProcessor() string {
+	return Catalog.Say("CheckProcessor", nil)
+}
 
 // CheckProcessor says "Processor"
 // in the language of msgs.
@@ -1826,7 +2904,9 @@ func (msgs Messages) CheckProcessor() string {
 
 // CheckTools says "Phone connection tools"
 // in the language the app shows.
-func CheckTools() string { return In(i18n.Locale()).CheckTools() }
+func CheckTools() string {
+	return Catalog.Say("CheckTools", nil)
+}
 
 // CheckTools says "Phone connection tools"
 // in the language of msgs.
@@ -1836,7 +2916,9 @@ func (msgs Messages) CheckTools() string {
 
 // CheckToolsMissing says "Will download automatically when needed"
 // in the language the app shows.
-func CheckToolsMissing() string { return In(i18n.Locale()).CheckToolsMissing() }
+func CheckToolsMissing() string {
+	return Catalog.Say("CheckToolsMissing", nil)
+}
 
 // CheckToolsMissing says "Will download automatically when needed"
 // in the language of msgs.
@@ -1846,7 +2928,9 @@ func (msgs Messages) CheckToolsMissing() string {
 
 // CheckToolsOK says "Ready"
 // in the language the app shows.
-func CheckToolsOK() string { return In(i18n.Locale()).CheckToolsOK() }
+func CheckToolsOK() string {
+	return Catalog.Say("CheckToolsOK", nil)
+}
 
 // CheckToolsOK says "Ready"
 // in the language of msgs.
@@ -1856,7 +2940,9 @@ func (msgs Messages) CheckToolsOK() string {
 
 // ConnectBadAddress says "That is not an address AndroFuse can use"
 // in the language the app shows.
-func ConnectBadAddress() string { return In(i18n.Locale()).ConnectBadAddress() }
+func ConnectBadAddress() string {
+	return Catalog.Say("ConnectBadAddress", nil)
+}
 
 // ConnectBadAddress says "That is not an address AndroFuse can use"
 // in the language of msgs.
@@ -1866,7 +2952,9 @@ func (msgs Messages) ConnectBadAddress() string {
 
 // ConnectGo says "Connect"
 // in the language the app shows.
-func ConnectGo() string { return In(i18n.Locale()).ConnectGo() }
+func ConnectGo() string {
+	return Catalog.Say("ConnectGo", nil)
+}
 
 // ConnectGo says "Connect"
 // in the language of msgs.
@@ -1876,7 +2964,9 @@ func (msgs Messages) ConnectGo() string {
 
 // ConnectLooking says "Looking for {host}…"
 // in the language the app shows.
-func ConnectLooking(host string) string { return In(i18n.Locale()).ConnectLooking(host) }
+func ConnectLooking(host string) string {
+	return Catalog.Say("ConnectLooking", map[string]any{"host": host})
+}
 
 // ConnectLooking says "Looking for {host}…"
 // in the language of msgs.
@@ -1886,7 +2976,9 @@ func (msgs Messages) ConnectLooking(host string) string {
 
 // ConnectMeshNeedsCompanion says "This address is in one of your networks; it is reached through the phone's AndroFuse Companion. Pair the phone over U…"
 // in the language the app shows.
-func ConnectMeshNeedsCompanion() string { return In(i18n.Locale()).ConnectMeshNeedsCompanion() }
+func ConnectMeshNeedsCompanion() string {
+	return Catalog.Say("ConnectMeshNeedsCompanion", nil)
+}
 
 // ConnectMeshNeedsCompanion says "This address is in one of your networks; it is reached through the phone's AndroFuse Companion. Pair the phone over U…"
 // in the language of msgs.
@@ -1896,7 +2988,9 @@ func (msgs Messages) ConnectMeshNeedsCompanion() string {
 
 // ConnectNoAnswer says "{host} didn't answer"
 // in the language the app shows.
-func ConnectNoAnswer(host string) string { return In(i18n.Locale()).ConnectNoAnswer(host) }
+func ConnectNoAnswer(host string) string {
+	return Catalog.Say("ConnectNoAnswer", map[string]any{"host": host})
+}
 
 // ConnectNoAnswer says "{host} didn't answer"
 // in the language of msgs.
@@ -1906,7 +3000,9 @@ func (msgs Messages) ConnectNoAnswer(host string) string {
 
 // ConnectNoAnswerHint says "The phone and this computer must be on the same network or in the same cross-network, with Wireless debugging or Andr…"
 // in the language the app shows.
-func ConnectNoAnswerHint() string { return In(i18n.Locale()).ConnectNoAnswerHint() }
+func ConnectNoAnswerHint() string {
+	return Catalog.Say("ConnectNoAnswerHint", nil)
+}
 
 // ConnectNoAnswerHint says "The phone and this computer must be on the same network or in the same cross-network, with Wireless debugging or Andr…"
 // in the language of msgs.
@@ -1916,7 +3012,9 @@ func (msgs Messages) ConnectNoAnswerHint() string {
 
 // ConnectNoSuchPhone says "No phone is called {name}"
 // in the language the app shows.
-func ConnectNoSuchPhone(name string) string { return In(i18n.Locale()).ConnectNoSuchPhone(name) }
+func ConnectNoSuchPhone(name string) string {
+	return Catalog.Say("ConnectNoSuchPhone", map[string]any{"name": name})
+}
 
 // ConnectNoSuchPhone says "No phone is called {name}"
 // in the language of msgs.
@@ -1926,7 +3024,9 @@ func (msgs Messages) ConnectNoSuchPhone(name string) string {
 
 // ConnectOfflinePhone says "{name} isn't reachable right now"
 // in the language the app shows.
-func ConnectOfflinePhone(name string) string { return In(i18n.Locale()).ConnectOfflinePhone(name) }
+func ConnectOfflinePhone(name string) string {
+	return Catalog.Say("ConnectOfflinePhone", map[string]any{"name": name})
+}
 
 // ConnectOfflinePhone says "{name} isn't reachable right now"
 // in the language of msgs.
@@ -1936,7 +3036,9 @@ func (msgs Messages) ConnectOfflinePhone(name string) string {
 
 // ConnectOpenAs says "Open as"
 // in the language the app shows.
-func ConnectOpenAs() string { return In(i18n.Locale()).ConnectOpenAs() }
+func ConnectOpenAs() string {
+	return Catalog.Say("ConnectOpenAs", nil)
+}
 
 // ConnectOpenAs says "Open as"
 // in the language of msgs.
@@ -1946,7 +3048,9 @@ func (msgs Messages) ConnectOpenAs() string {
 
 // ConnectPhone says "Connect a phone"
 // in the language the app shows.
-func ConnectPhone() string { return In(i18n.Locale()).ConnectPhone() }
+func ConnectPhone() string {
+	return Catalog.Say("ConnectPhone", nil)
+}
 
 // ConnectPhone says "Connect a phone"
 // in the language of msgs.
@@ -1956,7 +3060,9 @@ func (msgs Messages) ConnectPhone() string {
 
 // ConnectPlaceholder says "IP address, domain or phone name"
 // in the language the app shows.
-func ConnectPlaceholder() string { return In(i18n.Locale()).ConnectPlaceholder() }
+func ConnectPlaceholder() string {
+	return Catalog.Say("ConnectPlaceholder", nil)
+}
 
 // ConnectPlaceholder says "IP address, domain or phone name"
 // in the language of msgs.
@@ -1966,7 +3072,9 @@ func (msgs Messages) ConnectPlaceholder() string {
 
 // ConnectPortPlaceholder says "Port"
 // in the language the app shows.
-func ConnectPortPlaceholder() string { return In(i18n.Locale()).ConnectPortPlaceholder() }
+func ConnectPortPlaceholder() string {
+	return Catalog.Say("ConnectPortPlaceholder", nil)
+}
 
 // ConnectPortPlaceholder says "Port"
 // in the language of msgs.
@@ -1976,7 +3084,9 @@ func (msgs Messages) ConnectPortPlaceholder() string {
 
 // ConnectRetry says "Try again"
 // in the language the app shows.
-func ConnectRetry() string { return In(i18n.Locale()).ConnectRetry() }
+func ConnectRetry() string {
+	return Catalog.Say("ConnectRetry", nil)
+}
 
 // ConnectRetry says "Try again"
 // in the language of msgs.
@@ -1986,7 +3096,9 @@ func (msgs Messages) ConnectRetry() string {
 
 // ConnectWirelessOff says "Wireless debugging is off on {name}. Connect the phone to Wi-Fi and turn it on."
 // in the language the app shows.
-func ConnectWirelessOff(name string) string { return In(i18n.Locale()).ConnectWirelessOff(name) }
+func ConnectWirelessOff(name string) string {
+	return Catalog.Say("ConnectWirelessOff", map[string]any{"name": name})
+}
 
 // ConnectWirelessOff says "Wireless debugging is off on {name}. Connect the phone to Wi-Fi and turn it on."
 // in the language of msgs.
@@ -1996,7 +3108,9 @@ func (msgs Messages) ConnectWirelessOff(name string) string {
 
 // DecodeHardware says "hardware"
 // in the language the app shows.
-func DecodeHardware() string { return In(i18n.Locale()).DecodeHardware() }
+func DecodeHardware() string {
+	return Catalog.Say("DecodeHardware", nil)
+}
 
 // DecodeHardware says "hardware"
 // in the language of msgs.
@@ -2006,7 +3120,9 @@ func (msgs Messages) DecodeHardware() string {
 
 // DecodeSoftware says "software"
 // in the language the app shows.
-func DecodeSoftware() string { return In(i18n.Locale()).DecodeSoftware() }
+func DecodeSoftware() string {
+	return Catalog.Say("DecodeSoftware", nil)
+}
 
 // DecodeSoftware says "software"
 // in the language of msgs.
@@ -2016,7 +3132,9 @@ func (msgs Messages) DecodeSoftware() string {
 
 // EmulatorName says "Android emulator"
 // in the language the app shows.
-func EmulatorName() string { return In(i18n.Locale()).EmulatorName() }
+func EmulatorName() string {
+	return Catalog.Say("EmulatorName", nil)
+}
 
 // EmulatorName says "Android emulator"
 // in the language of msgs.
@@ -2026,7 +3144,9 @@ func (msgs Messages) EmulatorName() string {
 
 // FigBattery says "Battery"
 // in the language the app shows.
-func FigBattery() string { return In(i18n.Locale()).FigBattery() }
+func FigBattery() string {
+	return Catalog.Say("FigBattery", nil)
+}
 
 // FigBattery says "Battery"
 // in the language of msgs.
@@ -2036,7 +3156,9 @@ func (msgs Messages) FigBattery() string {
 
 // FigNetwork says "Network"
 // in the language the app shows.
-func FigNetwork() string { return In(i18n.Locale()).FigNetwork() }
+func FigNetwork() string {
+	return Catalog.Say("FigNetwork", nil)
+}
 
 // FigNetwork says "Network"
 // in the language of msgs.
@@ -2046,7 +3168,9 @@ func (msgs Messages) FigNetwork() string {
 
 // FigTemperature says "Temperature"
 // in the language the app shows.
-func FigTemperature() string { return In(i18n.Locale()).FigTemperature() }
+func FigTemperature() string {
+	return Catalog.Say("FigTemperature", nil)
+}
 
 // FigTemperature says "Temperature"
 // in the language of msgs.
@@ -2056,7 +3180,9 @@ func (msgs Messages) FigTemperature() string {
 
 // FilesSent says "{count, plural, one{File sent to the phone} other{{count} files sent to the phone}}"
 // in the language the app shows.
-func FilesSent(count int) string { return In(i18n.Locale()).FilesSent(count) }
+func FilesSent(count int) string {
+	return Catalog.Say("FilesSent", map[string]any{"count": count})
+}
 
 // FilesSent says "{count, plural, one{File sent to the phone} other{{count} files sent to the phone}}"
 // in the language of msgs.
@@ -2066,7 +3192,9 @@ func (msgs Messages) FilesSent(count int) string {
 
 // HomeAll says "All"
 // in the language the app shows.
-func HomeAll() string { return In(i18n.Locale()).HomeAll() }
+func HomeAll() string {
+	return Catalog.Say("HomeAll", nil)
+}
 
 // HomeAll says "All"
 // in the language of msgs.
@@ -2076,7 +3204,9 @@ func (msgs Messages) HomeAll() string {
 
 // HomeDecodeHardwareBoth says "Hardware decoding, H.264 and H.265"
 // in the language the app shows.
-func HomeDecodeHardwareBoth() string { return In(i18n.Locale()).HomeDecodeHardwareBoth() }
+func HomeDecodeHardwareBoth() string {
+	return Catalog.Say("HomeDecodeHardwareBoth", nil)
+}
 
 // HomeDecodeHardwareBoth says "Hardware decoding, H.264 and H.265"
 // in the language of msgs.
@@ -2086,7 +3216,9 @@ func (msgs Messages) HomeDecodeHardwareBoth() string {
 
 // HomeDecodeHardwareH264 says "Hardware decoding, H.264"
 // in the language the app shows.
-func HomeDecodeHardwareH264() string { return In(i18n.Locale()).HomeDecodeHardwareH264() }
+func HomeDecodeHardwareH264() string {
+	return Catalog.Say("HomeDecodeHardwareH264", nil)
+}
 
 // HomeDecodeHardwareH264 says "Hardware decoding, H.264"
 // in the language of msgs.
@@ -2096,7 +3228,9 @@ func (msgs Messages) HomeDecodeHardwareH264() string {
 
 // HomeDecodeSoftware says "Software decoding"
 // in the language the app shows.
-func HomeDecodeSoftware() string { return In(i18n.Locale()).HomeDecodeSoftware() }
+func HomeDecodeSoftware() string {
+	return Catalog.Say("HomeDecodeSoftware", nil)
+}
 
 // HomeDecodeSoftware says "Software decoding"
 // in the language of msgs.
@@ -2106,7 +3240,9 @@ func (msgs Messages) HomeDecodeSoftware() string {
 
 // HomeNetwork says "Cross-network"
 // in the language the app shows.
-func HomeNetwork() string { return In(i18n.Locale()).HomeNetwork() }
+func HomeNetwork() string {
+	return Catalog.Say("HomeNetwork", nil)
+}
 
 // HomeNetwork says "Cross-network"
 // in the language of msgs.
@@ -2116,7 +3252,9 @@ func (msgs Messages) HomeNetwork() string {
 
 // HomeNetworkSettings says "Network settings"
 // in the language the app shows.
-func HomeNetworkSettings() string { return In(i18n.Locale()).HomeNetworkSettings() }
+func HomeNetworkSettings() string {
+	return Catalog.Say("HomeNetworkSettings", nil)
+}
 
 // HomeNetworkSettings says "Network settings"
 // in the language of msgs.
@@ -2126,7 +3264,9 @@ func (msgs Messages) HomeNetworkSettings() string {
 
 // HomeOnline says "Online"
 // in the language the app shows.
-func HomeOnline() string { return In(i18n.Locale()).HomeOnline() }
+func HomeOnline() string {
+	return Catalog.Say("HomeOnline", nil)
+}
 
 // HomeOnline says "Online"
 // in the language of msgs.
@@ -2136,7 +3276,9 @@ func (msgs Messages) HomeOnline() string {
 
 // HomeOthersInNetworks says "Others in my networks"
 // in the language the app shows.
-func HomeOthersInNetworks() string { return In(i18n.Locale()).HomeOthersInNetworks() }
+func HomeOthersInNetworks() string {
+	return Catalog.Say("HomeOthersInNetworks", nil)
+}
 
 // HomeOthersInNetworks says "Others in my networks"
 // in the language of msgs.
@@ -2146,7 +3288,9 @@ func (msgs Messages) HomeOthersInNetworks() string {
 
 // HomePhones says "Phones"
 // in the language the app shows.
-func HomePhones() string { return In(i18n.Locale()).HomePhones() }
+func HomePhones() string {
+	return Catalog.Say("HomePhones", nil)
+}
 
 // HomePhones says "Phones"
 // in the language of msgs.
@@ -2156,7 +3300,9 @@ func (msgs Messages) HomePhones() string {
 
 // HomePicture says "Picture"
 // in the language the app shows.
-func HomePicture() string { return In(i18n.Locale()).HomePicture() }
+func HomePicture() string {
+	return Catalog.Say("HomePicture", nil)
+}
 
 // HomePicture says "Picture"
 // in the language of msgs.
@@ -2166,7 +3312,9 @@ func (msgs Messages) HomePicture() string {
 
 // HomeThisComputer says "This computer"
 // in the language the app shows.
-func HomeThisComputer() string { return In(i18n.Locale()).HomeThisComputer() }
+func HomeThisComputer() string {
+	return Catalog.Say("HomeThisComputer", nil)
+}
 
 // HomeThisComputer says "This computer"
 // in the language of msgs.
@@ -2176,7 +3324,9 @@ func (msgs Messages) HomeThisComputer() string {
 
 // InNetworkNever says "In {network} · not paired"
 // in the language the app shows.
-func InNetworkNever(network string) string { return In(i18n.Locale()).InNetworkNever(network) }
+func InNetworkNever(network string) string {
+	return Catalog.Say("InNetworkNever", map[string]any{"network": network})
+}
 
 // InNetworkNever says "In {network} · not paired"
 // in the language of msgs.
@@ -2186,7 +3336,9 @@ func (msgs Messages) InNetworkNever(network string) string {
 
 // KindApp says "App window"
 // in the language the app shows.
-func KindApp() string { return In(i18n.Locale()).KindApp() }
+func KindApp() string {
+	return Catalog.Say("KindApp", nil)
+}
 
 // KindApp says "App window"
 // in the language of msgs.
@@ -2196,7 +3348,9 @@ func (msgs Messages) KindApp() string {
 
 // KindAppMenu says "App window…"
 // in the language the app shows.
-func KindAppMenu() string { return In(i18n.Locale()).KindAppMenu() }
+func KindAppMenu() string {
+	return Catalog.Say("KindAppMenu", nil)
+}
 
 // KindAppMenu says "App window…"
 // in the language of msgs.
@@ -2206,7 +3360,9 @@ func (msgs Messages) KindAppMenu() string {
 
 // KindCamera says "Camera"
 // in the language the app shows.
-func KindCamera() string { return In(i18n.Locale()).KindCamera() }
+func KindCamera() string {
+	return Catalog.Say("KindCamera", nil)
+}
 
 // KindCamera says "Camera"
 // in the language of msgs.
@@ -2216,7 +3372,9 @@ func (msgs Messages) KindCamera() string {
 
 // KindDeX says "Samsung DeX"
 // in the language the app shows.
-func KindDeX() string { return In(i18n.Locale()).KindDeX() }
+func KindDeX() string {
+	return Catalog.Say("KindDeX", nil)
+}
 
 // KindDeX says "Samsung DeX"
 // in the language of msgs.
@@ -2226,7 +3384,9 @@ func (msgs Messages) KindDeX() string {
 
 // KindDeXFallback says "Android desktop mode"
 // in the language the app shows.
-func KindDeXFallback() string { return In(i18n.Locale()).KindDeXFallback() }
+func KindDeXFallback() string {
+	return Catalog.Say("KindDeXFallback", nil)
+}
 
 // KindDeXFallback says "Android desktop mode"
 // in the language of msgs.
@@ -2236,7 +3396,9 @@ func (msgs Messages) KindDeXFallback() string {
 
 // KindDeXFallbackShort says "Android desktop mode"
 // in the language the app shows.
-func KindDeXFallbackShort() string { return In(i18n.Locale()).KindDeXFallbackShort() }
+func KindDeXFallbackShort() string {
+	return Catalog.Say("KindDeXFallbackShort", nil)
+}
 
 // KindDeXFallbackShort says "Android desktop mode"
 // in the language of msgs.
@@ -2246,7 +3408,9 @@ func (msgs Messages) KindDeXFallbackShort() string {
 
 // KindScreen says "Phone screen"
 // in the language the app shows.
-func KindScreen() string { return In(i18n.Locale()).KindScreen() }
+func KindScreen() string {
+	return Catalog.Say("KindScreen", nil)
+}
 
 // KindScreen says "Phone screen"
 // in the language of msgs.
@@ -2256,7 +3420,9 @@ func (msgs Messages) KindScreen() string {
 
 // LastConnected says "Last connected {time}"
 // in the language the app shows.
-func LastConnected(time_ string) string { return In(i18n.Locale()).LastConnected(time_) }
+func LastConnected(time_ string) string {
+	return Catalog.Say("LastConnected", map[string]any{"time": time_})
+}
 
 // LastConnected says "Last connected {time}"
 // in the language of msgs.
@@ -2266,7 +3432,9 @@ func (msgs Messages) LastConnected(time_ string) string {
 
 // NatEasy says "easy to connect directly"
 // in the language the app shows.
-func NatEasy() string { return In(i18n.Locale()).NatEasy() }
+func NatEasy() string {
+	return Catalog.Say("NatEasy", nil)
+}
 
 // NatEasy says "easy to connect directly"
 // in the language of msgs.
@@ -2276,7 +3444,9 @@ func (msgs Messages) NatEasy() string {
 
 // NatHard says "hard to connect directly"
 // in the language the app shows.
-func NatHard() string { return In(i18n.Locale()).NatHard() }
+func NatHard() string {
+	return Catalog.Say("NatHard", nil)
+}
 
 // NatHard says "hard to connect directly"
 // in the language of msgs.
@@ -2286,7 +3456,9 @@ func (msgs Messages) NatHard() string {
 
 // NatMedium says "can often connect directly"
 // in the language the app shows.
-func NatMedium() string { return In(i18n.Locale()).NatMedium() }
+func NatMedium() string {
+	return Catalog.Say("NatMedium", nil)
+}
 
 // NatMedium says "can often connect directly"
 // in the language of msgs.
@@ -2296,7 +3468,9 @@ func (msgs Messages) NatMedium() string {
 
 // NatUnknown says "direct connections not tested yet"
 // in the language the app shows.
-func NatUnknown() string { return In(i18n.Locale()).NatUnknown() }
+func NatUnknown() string {
+	return Catalog.Say("NatUnknown", nil)
+}
 
 // NatUnknown says "direct connections not tested yet"
 // in the language of msgs.
@@ -2306,7 +3480,9 @@ func (msgs Messages) NatUnknown() string {
 
 // NavHome says "Home"
 // in the language the app shows.
-func NavHome() string { return In(i18n.Locale()).NavHome() }
+func NavHome() string {
+	return Catalog.Say("NavHome", nil)
+}
 
 // NavHome says "Home"
 // in the language of msgs.
@@ -2316,7 +3492,9 @@ func (msgs Messages) NavHome() string {
 
 // NetAdd says "Add a network"
 // in the language the app shows.
-func NetAdd() string { return In(i18n.Locale()).NetAdd() }
+func NetAdd() string {
+	return Catalog.Say("NetAdd", nil)
+}
 
 // NetAdd says "Add a network"
 // in the language of msgs.
@@ -2326,7 +3504,9 @@ func (msgs Messages) NetAdd() string {
 
 // NetAdvanced says "Advanced"
 // in the language the app shows.
-func NetAdvanced() string { return In(i18n.Locale()).NetAdvanced() }
+func NetAdvanced() string {
+	return Catalog.Say("NetAdvanced", nil)
+}
 
 // NetAdvanced says "Advanced"
 // in the language of msgs.
@@ -2336,7 +3516,9 @@ func (msgs Messages) NetAdvanced() string {
 
 // NetBuiltIn says "Built in"
 // in the language the app shows.
-func NetBuiltIn() string { return In(i18n.Locale()).NetBuiltIn() }
+func NetBuiltIn() string {
+	return Catalog.Say("NetBuiltIn", nil)
+}
 
 // NetBuiltIn says "Built in"
 // in the language of msgs.
@@ -2346,7 +3528,9 @@ func (msgs Messages) NetBuiltIn() string {
 
 // NetCellular says "Mobile data"
 // in the language the app shows.
-func NetCellular() string { return In(i18n.Locale()).NetCellular() }
+func NetCellular() string {
+	return Catalog.Say("NetCellular", nil)
+}
 
 // NetCellular says "Mobile data"
 // in the language of msgs.
@@ -2356,7 +3540,9 @@ func (msgs Messages) NetCellular() string {
 
 // NetCouldNot says "Couldn't connect: {reason}"
 // in the language the app shows.
-func NetCouldNot(reason string) string { return In(i18n.Locale()).NetCouldNot(reason) }
+func NetCouldNot(reason string) string {
+	return Catalog.Say("NetCouldNot", map[string]any{"reason": reason})
+}
 
 // NetCouldNot says "Couldn't connect: {reason}"
 // in the language of msgs.
@@ -2366,7 +3552,9 @@ func (msgs Messages) NetCouldNot(reason string) string {
 
 // NetEngine says "Network engine"
 // in the language the app shows.
-func NetEngine() string { return In(i18n.Locale()).NetEngine() }
+func NetEngine() string {
+	return Catalog.Say("NetEngine", nil)
+}
 
 // NetEngine says "Network engine"
 // in the language of msgs.
@@ -2376,7 +3564,9 @@ func (msgs Messages) NetEngine() string {
 
 // NetEngineSub says "EasyTier 2.7.1, built in and updated with AndroFuse"
 // in the language the app shows.
-func NetEngineSub() string { return In(i18n.Locale()).NetEngineSub() }
+func NetEngineSub() string {
+	return Catalog.Say("NetEngineSub", nil)
+}
 
 // NetEngineSub says "EasyTier 2.7.1, built in and updated with AndroFuse"
 // in the language of msgs.
@@ -2386,7 +3576,9 @@ func (msgs Messages) NetEngineSub() string {
 
 // NetEthernet says "Ethernet"
 // in the language the app shows.
-func NetEthernet() string { return In(i18n.Locale()).NetEthernet() }
+func NetEthernet() string {
+	return Catalog.Say("NetEthernet", nil)
+}
 
 // NetEthernet says "Ethernet"
 // in the language of msgs.
@@ -2396,7 +3588,9 @@ func (msgs Messages) NetEthernet() string {
 
 // NetFormLabel says "Name shown here (optional)"
 // in the language the app shows.
-func NetFormLabel() string { return In(i18n.Locale()).NetFormLabel() }
+func NetFormLabel() string {
+	return Catalog.Say("NetFormLabel", nil)
+}
 
 // NetFormLabel says "Name shown here (optional)"
 // in the language of msgs.
@@ -2406,7 +3600,9 @@ func (msgs Messages) NetFormLabel() string {
 
 // NetFormName says "Network name"
 // in the language the app shows.
-func NetFormName() string { return In(i18n.Locale()).NetFormName() }
+func NetFormName() string {
+	return Catalog.Say("NetFormName", nil)
+}
 
 // NetFormName says "Network name"
 // in the language of msgs.
@@ -2416,7 +3612,9 @@ func (msgs Messages) NetFormName() string {
 
 // NetFormSecret says "Network secret"
 // in the language the app shows.
-func NetFormSecret() string { return In(i18n.Locale()).NetFormSecret() }
+func NetFormSecret() string {
+	return Catalog.Say("NetFormSecret", nil)
+}
 
 // NetFormSecret says "Network secret"
 // in the language of msgs.
@@ -2426,7 +3624,9 @@ func (msgs Messages) NetFormSecret() string {
 
 // NetFormSecretHint says "Leave empty to keep the saved secret"
 // in the language the app shows.
-func NetFormSecretHint() string { return In(i18n.Locale()).NetFormSecretHint() }
+func NetFormSecretHint() string {
+	return Catalog.Say("NetFormSecretHint", nil)
+}
 
 // NetFormSecretHint says "Leave empty to keep the saved secret"
 // in the language of msgs.
@@ -2436,7 +3636,9 @@ func (msgs Messages) NetFormSecretHint() string {
 
 // NetFormServers says "Servers (one per line)"
 // in the language the app shows.
-func NetFormServers() string { return In(i18n.Locale()).NetFormServers() }
+func NetFormServers() string {
+	return Catalog.Say("NetFormServers", nil)
+}
 
 // NetFormServers says "Servers (one per line)"
 // in the language of msgs.
@@ -2446,7 +3648,9 @@ func (msgs Messages) NetFormServers() string {
 
 // NetFormServersHint says "Your own relay, or a public one; through a public relay the encrypted traffic passes a third party's server."
 // in the language the app shows.
-func NetFormServersHint() string { return In(i18n.Locale()).NetFormServersHint() }
+func NetFormServersHint() string {
+	return Catalog.Say("NetFormServersHint", nil)
+}
 
 // NetFormServersHint says "Your own relay, or a public one; through a public relay the encrypted traffic passes a third party's server."
 // in the language of msgs.
@@ -2456,7 +3660,9 @@ func (msgs Messages) NetFormServersHint() string {
 
 // NetFormWeak says "This secret is short. 12 characters or more keep others out better."
 // in the language the app shows.
-func NetFormWeak() string { return In(i18n.Locale()).NetFormWeak() }
+func NetFormWeak() string {
+	return Catalog.Say("NetFormWeak", nil)
+}
 
 // NetFormWeak says "This secret is short. 12 characters or more keep others out better."
 // in the language of msgs.
@@ -2466,7 +3672,9 @@ func (msgs Messages) NetFormWeak() string {
 
 // NetJoin says "Join"
 // in the language the app shows.
-func NetJoin() string { return In(i18n.Locale()).NetJoin() }
+func NetJoin() string {
+	return Catalog.Say("NetJoin", nil)
+}
 
 // NetJoin says "Join"
 // in the language of msgs.
@@ -2476,7 +3684,9 @@ func (msgs Messages) NetJoin() string {
 
 // NetLead says "Lets phones connect when they are not on the same Wi-Fi. Built on EasyTier; it installs no virtual network adapter an…"
 // in the language the app shows.
-func NetLead() string { return In(i18n.Locale()).NetLead() }
+func NetLead() string {
+	return Catalog.Say("NetLead", nil)
+}
 
 // NetLead says "Lets phones connect when they are not on the same Wi-Fi. Built on EasyTier; it installs no virtual network adapter an…"
 // in the language of msgs.
@@ -2486,7 +3696,9 @@ func (msgs Messages) NetLead() string {
 
 // NetListening says "accepting direct connections on port {port, number, ::group-off}"
 // in the language the app shows.
-func NetListening(port int) string { return In(i18n.Locale()).NetListening(port) }
+func NetListening(port int) string {
+	return Catalog.Say("NetListening", map[string]any{"port": port})
+}
 
 // NetListening says "accepting direct connections on port {port, number, ::group-off}"
 // in the language of msgs.
@@ -2496,7 +3708,9 @@ func (msgs Messages) NetListening(port int) string {
 
 // NetName says "Network name {name}"
 // in the language the app shows.
-func NetName(name string) string { return In(i18n.Locale()).NetName(name) }
+func NetName(name string) string {
+	return Catalog.Say("NetName", map[string]any{"name": name})
+}
 
 // NetName says "Network name {name}"
 // in the language of msgs.
@@ -2506,7 +3720,9 @@ func (msgs Messages) NetName(name string) string {
 
 // NetNameRequired says "Enter the network name"
 // in the language the app shows.
-func NetNameRequired() string { return In(i18n.Locale()).NetNameRequired() }
+func NetNameRequired() string {
+	return Catalog.Say("NetNameRequired", nil)
+}
 
 // NetNameRequired says "Enter the network name"
 // in the language of msgs.
@@ -2516,7 +3732,9 @@ func (msgs Messages) NetNameRequired() string {
 
 // NetNewPhones says "New phones"
 // in the language the app shows.
-func NetNewPhones() string { return In(i18n.Locale()).NetNewPhones() }
+func NetNewPhones() string {
+	return Catalog.Say("NetNewPhones", nil)
+}
 
 // NetNewPhones says "New phones"
 // in the language of msgs.
@@ -2526,7 +3744,9 @@ func (msgs Messages) NetNewPhones() string {
 
 // NetNoNetwork says "None"
 // in the language the app shows.
-func NetNoNetwork() string { return In(i18n.Locale()).NetNoNetwork() }
+func NetNoNetwork() string {
+	return Catalog.Say("NetNoNetwork", nil)
+}
 
 // NetNoNetwork says "None"
 // in the language of msgs.
@@ -2536,7 +3756,9 @@ func (msgs Messages) NetNoNetwork() string {
 
 // NetNone says "No networks yet"
 // in the language the app shows.
-func NetNone() string { return In(i18n.Locale()).NetNone() }
+func NetNone() string {
+	return Catalog.Say("NetNone", nil)
+}
 
 // NetNone says "No networks yet"
 // in the language of msgs.
@@ -2546,7 +3768,9 @@ func (msgs Messages) NetNone() string {
 
 // NetOffline says "No network"
 // in the language the app shows.
-func NetOffline() string { return In(i18n.Locale()).NetOffline() }
+func NetOffline() string {
+	return Catalog.Say("NetOffline", nil)
+}
 
 // NetOffline says "No network"
 // in the language of msgs.
@@ -2556,7 +3780,9 @@ func (msgs Messages) NetOffline() string {
 
 // NetNoneSub says "Add a network to connect phones that are not on the same Wi-Fi."
 // in the language the app shows.
-func NetNoneSub() string { return In(i18n.Locale()).NetNoneSub() }
+func NetNoneSub() string {
+	return Catalog.Say("NetNoneSub", nil)
+}
 
 // NetNoneSub says "Add a network to connect phones that are not on the same Wi-Fi."
 // in the language of msgs.
@@ -2566,7 +3792,9 @@ func (msgs Messages) NetNoneSub() string {
 
 // NetNotJoined says "not joined"
 // in the language the app shows.
-func NetNotJoined() string { return In(i18n.Locale()).NetNotJoined() }
+func NetNotJoined() string {
+	return Catalog.Say("NetNotJoined", nil)
+}
 
 // NetNotJoined says "not joined"
 // in the language of msgs.
@@ -2576,7 +3804,9 @@ func (msgs Messages) NetNotJoined() string {
 
 // NetOtherWays says "Other ways in"
 // in the language the app shows.
-func NetOtherWays() string { return In(i18n.Locale()).NetOtherWays() }
+func NetOtherWays() string {
+	return Catalog.Say("NetOtherWays", nil)
+}
 
 // NetOtherWays says "Other ways in"
 // in the language of msgs.
@@ -2586,7 +3816,9 @@ func (msgs Messages) NetOtherWays() string {
 
 // NetPairJoins says "Network new phones join"
 // in the language the app shows.
-func NetPairJoins() string { return In(i18n.Locale()).NetPairJoins() }
+func NetPairJoins() string {
+	return Catalog.Say("NetPairJoins", nil)
+}
 
 // NetPairJoins says "Network new phones join"
 // in the language of msgs.
@@ -2596,7 +3828,9 @@ func (msgs Messages) NetPairJoins() string {
 
 // NetPairJoinsSub says "The phone remembers it and joins again after a restart"
 // in the language the app shows.
-func NetPairJoinsSub() string { return In(i18n.Locale()).NetPairJoinsSub() }
+func NetPairJoinsSub() string {
+	return Catalog.Say("NetPairJoinsSub", nil)
+}
 
 // NetPairJoinsSub says "The phone remembers it and joins again after a restart"
 // in the language of msgs.
@@ -2606,7 +3840,9 @@ func (msgs Messages) NetPairJoinsSub() string {
 
 // NetRemove says "Remove"
 // in the language the app shows.
-func NetRemove() string { return In(i18n.Locale()).NetRemove() }
+func NetRemove() string {
+	return Catalog.Say("NetRemove", nil)
+}
 
 // NetRemove says "Remove"
 // in the language of msgs.
@@ -2616,7 +3852,9 @@ func (msgs Messages) NetRemove() string {
 
 // NetRemoveBody says "AndroFuse leaves it and forgets its servers, name and secret."
 // in the language the app shows.
-func NetRemoveBody() string { return In(i18n.Locale()).NetRemoveBody() }
+func NetRemoveBody() string {
+	return Catalog.Say("NetRemoveBody", nil)
+}
 
 // NetRemoveBody says "AndroFuse leaves it and forgets its servers, name and secret."
 // in the language of msgs.
@@ -2626,7 +3864,9 @@ func (msgs Messages) NetRemoveBody() string {
 
 // NetRemoveTitle says "Remove {name}?"
 // in the language the app shows.
-func NetRemoveTitle(name string) string { return In(i18n.Locale()).NetRemoveTitle(name) }
+func NetRemoveTitle(name string) string {
+	return Catalog.Say("NetRemoveTitle", map[string]any{"name": name})
+}
 
 // NetRemoveTitle says "Remove {name}?"
 // in the language of msgs.
@@ -2636,7 +3876,9 @@ func (msgs Messages) NetRemoveTitle(name string) string {
 
 // NetSecretRequired says "Enter the network secret"
 // in the language the app shows.
-func NetSecretRequired() string { return In(i18n.Locale()).NetSecretRequired() }
+func NetSecretRequired() string {
+	return Catalog.Say("NetSecretRequired", nil)
+}
 
 // NetSecretRequired says "Enter the network secret"
 // in the language of msgs.
@@ -2646,7 +3888,9 @@ func (msgs Messages) NetSecretRequired() string {
 
 // NetServerInvalid says "{server} is not a server address such as tcp://relay.example.com:11010"
 // in the language the app shows.
-func NetServerInvalid(server string) string { return In(i18n.Locale()).NetServerInvalid(server) }
+func NetServerInvalid(server string) string {
+	return Catalog.Say("NetServerInvalid", map[string]any{"server": server})
+}
 
 // NetServerInvalid says "{server} is not a server address such as tcp://relay.example.com:11010"
 // in the language of msgs.
@@ -2656,7 +3900,9 @@ func (msgs Messages) NetServerInvalid(server string) string {
 
 // NetSummaryConnected says "Connected"
 // in the language the app shows.
-func NetSummaryConnected() string { return In(i18n.Locale()).NetSummaryConnected() }
+func NetSummaryConnected() string {
+	return Catalog.Say("NetSummaryConnected", nil)
+}
 
 // NetSummaryConnected says "Connected"
 // in the language of msgs.
@@ -2666,7 +3912,9 @@ func (msgs Messages) NetSummaryConnected() string {
 
 // NetSummaryConnecting says "Connecting…"
 // in the language the app shows.
-func NetSummaryConnecting() string { return In(i18n.Locale()).NetSummaryConnecting() }
+func NetSummaryConnecting() string {
+	return Catalog.Say("NetSummaryConnecting", nil)
+}
 
 // NetSummaryConnecting says "Connecting…"
 // in the language of msgs.
@@ -2677,7 +3925,7 @@ func (msgs Messages) NetSummaryConnecting() string {
 // NetSummaryCount says "{networks, plural, =0{No networks yet} one{1 network} other{{networks} networks}} · {up} connected"
 // in the language the app shows.
 func NetSummaryCount(networks int, up int) string {
-	return In(i18n.Locale()).NetSummaryCount(networks, up)
+	return Catalog.Say("NetSummaryCount", map[string]any{"networks": networks, "up": up})
 }
 
 // NetSummaryCount says "{networks, plural, =0{No networks yet} one{1 network} other{{networks} networks}} · {up} connected"
@@ -2688,7 +3936,9 @@ func (msgs Messages) NetSummaryCount(networks int, up int) string {
 
 // NetSummaryFailed says "Couldn't connect"
 // in the language the app shows.
-func NetSummaryFailed() string { return In(i18n.Locale()).NetSummaryFailed() }
+func NetSummaryFailed() string {
+	return Catalog.Say("NetSummaryFailed", nil)
+}
 
 // NetSummaryFailed says "Couldn't connect"
 // in the language of msgs.
@@ -2698,7 +3948,9 @@ func (msgs Messages) NetSummaryFailed() string {
 
 // NetSummaryOff says "Off"
 // in the language the app shows.
-func NetSummaryOff() string { return In(i18n.Locale()).NetSummaryOff() }
+func NetSummaryOff() string {
+	return Catalog.Say("NetSummaryOff", nil)
+}
 
 // NetSummaryOff says "Off"
 // in the language of msgs.
@@ -2708,7 +3960,9 @@ func (msgs Messages) NetSummaryOff() string {
 
 // NetThisComputer says "this computer {ip}"
 // in the language the app shows.
-func NetThisComputer(ip string) string { return In(i18n.Locale()).NetThisComputer(ip) }
+func NetThisComputer(ip string) string {
+	return Catalog.Say("NetThisComputer", map[string]any{"ip": ip})
+}
 
 // NetThisComputer says "this computer {ip}"
 // in the language of msgs.
@@ -2718,7 +3972,9 @@ func (msgs Messages) NetThisComputer(ip string) string {
 
 // NetTooMany says "{count, plural, one{At most 1 network} other{At most {count} networks}}"
 // in the language the app shows.
-func NetTooMany(count int) string { return In(i18n.Locale()).NetTooMany(count) }
+func NetTooMany(count int) string {
+	return Catalog.Say("NetTooMany", map[string]any{"count": count})
+}
 
 // NetTooMany says "{count, plural, one{At most 1 network} other{At most {count} networks}}"
 // in the language of msgs.
@@ -2728,7 +3984,9 @@ func (msgs Messages) NetTooMany(count int) string {
 
 // OfflineAutoHint says "Reconnects when the phone is back."
 // in the language the app shows.
-func OfflineAutoHint() string { return In(i18n.Locale()).OfflineAutoHint() }
+func OfflineAutoHint() string {
+	return Catalog.Say("OfflineAutoHint", nil)
+}
 
 // OfflineAutoHint says "Reconnects when the phone is back."
 // in the language of msgs.
@@ -2738,7 +3996,9 @@ func (msgs Messages) OfflineAutoHint() string {
 
 // PairAndConnect says "Pair and connect"
 // in the language the app shows.
-func PairAndConnect() string { return In(i18n.Locale()).PairAndConnect() }
+func PairAndConnect() string {
+	return Catalog.Say("PairAndConnect", nil)
+}
 
 // PairAndConnect says "Pair and connect"
 // in the language of msgs.
@@ -2748,7 +4008,9 @@ func (msgs Messages) PairAndConnect() string {
 
 // PairCodeLabel says "Pairing code"
 // in the language the app shows.
-func PairCodeLabel() string { return In(i18n.Locale()).PairCodeLabel() }
+func PairCodeLabel() string {
+	return Catalog.Say("PairCodeLabel", nil)
+}
 
 // PairCodeLabel says "Pairing code"
 // in the language of msgs.
@@ -2758,7 +4020,9 @@ func (msgs Messages) PairCodeLabel() string {
 
 // PairNotYet says "This phone isn't paired with this computer yet"
 // in the language the app shows.
-func PairNotYet() string { return In(i18n.Locale()).PairNotYet() }
+func PairNotYet() string {
+	return Catalog.Say("PairNotYet", nil)
+}
 
 // PairNotYet says "This phone isn't paired with this computer yet"
 // in the language of msgs.
@@ -2768,7 +4032,9 @@ func (msgs Messages) PairNotYet() string {
 
 // PairOnPhoneSub says "Open the notification or AndroFuse Companion on the phone and tap the matching code."
 // in the language the app shows.
-func PairOnPhoneSub() string { return In(i18n.Locale()).PairOnPhoneSub() }
+func PairOnPhoneSub() string {
+	return Catalog.Say("PairOnPhoneSub", nil)
+}
 
 // PairOnPhoneSub says "Open the notification or AndroFuse Companion on the phone and tap the matching code."
 // in the language of msgs.
@@ -2778,7 +4044,9 @@ func (msgs Messages) PairOnPhoneSub() string {
 
 // PairOnPhoneTitle says "Allow pairing on {name}"
 // in the language the app shows.
-func PairOnPhoneTitle(name string) string { return In(i18n.Locale()).PairOnPhoneTitle(name) }
+func PairOnPhoneTitle(name string) string {
+	return Catalog.Say("PairOnPhoneTitle", map[string]any{"name": name})
+}
 
 // PairOnPhoneTitle says "Allow pairing on {name}"
 // in the language of msgs.
@@ -2788,7 +4056,9 @@ func (msgs Messages) PairOnPhoneTitle(name string) string {
 
 // PairPortLabel says "Pairing port"
 // in the language the app shows.
-func PairPortLabel() string { return In(i18n.Locale()).PairPortLabel() }
+func PairPortLabel() string {
+	return Catalog.Say("PairPortLabel", nil)
+}
 
 // PairPortLabel says "Pairing port"
 // in the language of msgs.
@@ -2798,7 +4068,9 @@ func (msgs Messages) PairPortLabel() string {
 
 // PairSteps says "On the phone open Settings › Developer options › Wireless debugging › Pair device with pairing code, then enter…"
 // in the language the app shows.
-func PairSteps() string { return In(i18n.Locale()).PairSteps() }
+func PairSteps() string {
+	return Catalog.Say("PairSteps", nil)
+}
 
 // PairSteps says "On the phone open Settings › Developer options › Wireless debugging › Pair device with pairing code, then enter…"
 // in the language of msgs.
@@ -2808,7 +4080,9 @@ func (msgs Messages) PairSteps() string {
 
 // PaneClose says "Close"
 // in the language the app shows.
-func PaneClose() string { return In(i18n.Locale()).PaneClose() }
+func PaneClose() string {
+	return Catalog.Say("PaneClose", nil)
+}
 
 // PaneClose says "Close"
 // in the language of msgs.
@@ -2818,7 +4092,9 @@ func (msgs Messages) PaneClose() string {
 
 // PaneNoRoom says "No room to split this pane"
 // in the language the app shows.
-func PaneNoRoom() string { return In(i18n.Locale()).PaneNoRoom() }
+func PaneNoRoom() string {
+	return Catalog.Say("PaneNoRoom", nil)
+}
 
 // PaneNoRoom says "No room to split this pane"
 // in the language of msgs.
@@ -2828,7 +4104,9 @@ func (msgs Messages) PaneNoRoom() string {
 
 // PickerAddressHint says "IP address or domain; the port is optional"
 // in the language the app shows.
-func PickerAddressHint() string { return In(i18n.Locale()).PickerAddressHint() }
+func PickerAddressHint() string {
+	return Catalog.Say("PickerAddressHint", nil)
+}
 
 // PickerAddressHint says "IP address or domain; the port is optional"
 // in the language of msgs.
@@ -2838,7 +4116,9 @@ func (msgs Messages) PickerAddressHint() string {
 
 // PickerBeside says "Beside current"
 // in the language the app shows.
-func PickerBeside() string { return In(i18n.Locale()).PickerBeside() }
+func PickerBeside() string {
+	return Catalog.Say("PickerBeside", nil)
+}
 
 // PickerBeside says "Beside current"
 // in the language of msgs.
@@ -2849,7 +4129,7 @@ func (msgs Messages) PickerBeside() string {
 // PickerConnectAddress says "Connect to {address}"
 // in the language the app shows.
 func PickerConnectAddress(address string) string {
-	return In(i18n.Locale()).PickerConnectAddress(address)
+	return Catalog.Say("PickerConnectAddress", map[string]any{"address": address})
 }
 
 // PickerConnectAddress says "Connect to {address}"
@@ -2860,7 +4140,9 @@ func (msgs Messages) PickerConnectAddress(address string) string {
 
 // PickerInNetworks says "In your networks"
 // in the language the app shows.
-func PickerInNetworks() string { return In(i18n.Locale()).PickerInNetworks() }
+func PickerInNetworks() string {
+	return Catalog.Say("PickerInNetworks", nil)
+}
 
 // PickerInNetworks says "In your networks"
 // in the language of msgs.
@@ -2870,7 +4152,9 @@ func (msgs Messages) PickerInNetworks() string {
 
 // PickerNoApps says "No apps listed yet"
 // in the language the app shows.
-func PickerNoApps() string { return In(i18n.Locale()).PickerNoApps() }
+func PickerNoApps() string {
+	return Catalog.Say("PickerNoApps", nil)
+}
 
 // PickerNoApps says "No apps listed yet"
 // in the language of msgs.
@@ -2880,7 +4164,9 @@ func (msgs Messages) PickerNoApps() string {
 
 // PickerNoCamera says "This one has no camera"
 // in the language the app shows.
-func PickerNoCamera() string { return In(i18n.Locale()).PickerNoCamera() }
+func PickerNoCamera() string {
+	return Catalog.Say("PickerNoCamera", nil)
+}
 
 // PickerNoCamera says "This one has no camera"
 // in the language of msgs.
@@ -2890,7 +4176,9 @@ func (msgs Messages) PickerNoCamera() string {
 
 // PickerNoDeX says "This phone has no Samsung DeX"
 // in the language the app shows.
-func PickerNoDeX() string { return In(i18n.Locale()).PickerNoDeX() }
+func PickerNoDeX() string {
+	return Catalog.Say("PickerNoDeX", nil)
+}
 
 // PickerNoDeX says "This phone has no Samsung DeX"
 // in the language of msgs.
@@ -2900,7 +4188,9 @@ func (msgs Messages) PickerNoDeX() string {
 
 // PickerOpen says "Open…"
 // in the language the app shows.
-func PickerOpen() string { return In(i18n.Locale()).PickerOpen() }
+func PickerOpen() string {
+	return Catalog.Say("PickerOpen", nil)
+}
 
 // PickerOpen says "Open…"
 // in the language of msgs.
@@ -2910,7 +4200,9 @@ func (msgs Messages) PickerOpen() string {
 
 // PickerOpenDevice says "Open a phone…"
 // in the language the app shows.
-func PickerOpenDevice() string { return In(i18n.Locale()).PickerOpenDevice() }
+func PickerOpenDevice() string {
+	return Catalog.Say("PickerOpenDevice", nil)
+}
 
 // PickerOpenDevice says "Open a phone…"
 // in the language of msgs.
@@ -2920,7 +4212,9 @@ func (msgs Messages) PickerOpenDevice() string {
 
 // PickerOpensIn says "Opens"
 // in the language the app shows.
-func PickerOpensIn() string { return In(i18n.Locale()).PickerOpensIn() }
+func PickerOpensIn() string {
+	return Catalog.Say("PickerOpensIn", nil)
+}
 
 // PickerOpensIn says "Opens"
 // in the language of msgs.
@@ -2930,7 +4224,9 @@ func (msgs Messages) PickerOpensIn() string {
 
 // PickerOwn says "On its own"
 // in the language the app shows.
-func PickerOwn() string { return In(i18n.Locale()).PickerOwn() }
+func PickerOwn() string {
+	return Catalog.Say("PickerOwn", nil)
+}
 
 // PickerOwn says "On its own"
 // in the language of msgs.
@@ -2940,7 +4236,9 @@ func (msgs Messages) PickerOwn() string {
 
 // PickerSearch says "Search phones, or type an address"
 // in the language the app shows.
-func PickerSearch() string { return In(i18n.Locale()).PickerSearch() }
+func PickerSearch() string {
+	return Catalog.Say("PickerSearch", nil)
+}
 
 // PickerSearch says "Search phones, or type an address"
 // in the language of msgs.
@@ -2950,7 +4248,9 @@ func (msgs Messages) PickerSearch() string {
 
 // RememberedForgetPhone says "Forget this phone"
 // in the language the app shows.
-func RememberedForgetPhone() string { return In(i18n.Locale()).RememberedForgetPhone() }
+func RememberedForgetPhone() string {
+	return Catalog.Say("RememberedForgetPhone", nil)
+}
 
 // RememberedForgetPhone says "Forget this phone"
 // in the language of msgs.
@@ -2960,7 +4260,9 @@ func (msgs Messages) RememberedForgetPhone() string {
 
 // RenameHint says "The phone's own name: {name}. Empty restores it."
 // in the language the app shows.
-func RenameHint(name string) string { return In(i18n.Locale()).RenameHint(name) }
+func RenameHint(name string) string {
+	return Catalog.Say("RenameHint", map[string]any{"name": name})
+}
 
 // RenameHint says "The phone's own name: {name}. Empty restores it."
 // in the language of msgs.
@@ -2970,7 +4272,9 @@ func (msgs Messages) RenameHint(name string) string {
 
 // RenameLabel says "Name (shown only on this computer)"
 // in the language the app shows.
-func RenameLabel() string { return In(i18n.Locale()).RenameLabel() }
+func RenameLabel() string {
+	return Catalog.Say("RenameLabel", nil)
+}
 
 // RenameLabel says "Name (shown only on this computer)"
 // in the language of msgs.
@@ -2980,7 +4284,9 @@ func (msgs Messages) RenameLabel() string {
 
 // RouteCompanion says "Through AndroFuse Companion"
 // in the language the app shows.
-func RouteCompanion() string { return In(i18n.Locale()).RouteCompanion() }
+func RouteCompanion() string {
+	return Catalog.Say("RouteCompanion", nil)
+}
 
 // RouteCompanion says "Through AndroFuse Companion"
 // in the language of msgs.
@@ -2990,7 +4296,9 @@ func (msgs Messages) RouteCompanion() string {
 
 // RouteCrossNetwork says "Cross-network"
 // in the language the app shows.
-func RouteCrossNetwork() string { return In(i18n.Locale()).RouteCrossNetwork() }
+func RouteCrossNetwork() string {
+	return Catalog.Say("RouteCrossNetwork", nil)
+}
 
 // RouteCrossNetwork says "Cross-network"
 // in the language of msgs.
@@ -3000,7 +4308,9 @@ func (msgs Messages) RouteCrossNetwork() string {
 
 // RouteThisComputer says "On this computer"
 // in the language the app shows.
-func RouteThisComputer() string { return In(i18n.Locale()).RouteThisComputer() }
+func RouteThisComputer() string {
+	return Catalog.Say("RouteThisComputer", nil)
+}
 
 // RouteThisComputer says "On this computer"
 // in the language of msgs.
@@ -3010,7 +4320,9 @@ func (msgs Messages) RouteThisComputer() string {
 
 // RouteUSB says "USB"
 // in the language the app shows.
-func RouteUSB() string { return In(i18n.Locale()).RouteUSB() }
+func RouteUSB() string {
+	return Catalog.Say("RouteUSB", nil)
+}
 
 // RouteUSB says "USB"
 // in the language of msgs.
@@ -3020,7 +4332,9 @@ func (msgs Messages) RouteUSB() string {
 
 // RouteUSBWithWiFi says "USB · switches to Wi-Fi when unplugged"
 // in the language the app shows.
-func RouteUSBWithWiFi() string { return In(i18n.Locale()).RouteUSBWithWiFi() }
+func RouteUSBWithWiFi() string {
+	return Catalog.Say("RouteUSBWithWiFi", nil)
+}
 
 // RouteUSBWithWiFi says "USB · switches to Wi-Fi when unplugged"
 // in the language of msgs.
@@ -3030,7 +4344,9 @@ func (msgs Messages) RouteUSBWithWiFi() string {
 
 // RouteWiFi says "Wi-Fi"
 // in the language the app shows.
-func RouteWiFi() string { return In(i18n.Locale()).RouteWiFi() }
+func RouteWiFi() string {
+	return Catalog.Say("RouteWiFi", nil)
+}
 
 // RouteWiFi says "Wi-Fi"
 // in the language of msgs.
@@ -3040,7 +4356,9 @@ func (msgs Messages) RouteWiFi() string {
 
 // ScreenshotFailed says "The phone didn't give a screenshot"
 // in the language the app shows.
-func ScreenshotFailed() string { return In(i18n.Locale()).ScreenshotFailed() }
+func ScreenshotFailed() string {
+	return Catalog.Say("ScreenshotFailed", nil)
+}
 
 // ScreenshotFailed says "The phone didn't give a screenshot"
 // in the language of msgs.
@@ -3050,7 +4368,9 @@ func (msgs Messages) ScreenshotFailed() string {
 
 // SearchActions says "Actions"
 // in the language the app shows.
-func SearchActions() string { return In(i18n.Locale()).SearchActions() }
+func SearchActions() string {
+	return Catalog.Say("SearchActions", nil)
+}
 
 // SearchActions says "Actions"
 // in the language of msgs.
@@ -3060,7 +4380,9 @@ func (msgs Messages) SearchActions() string {
 
 // SearchApps says "Apps"
 // in the language the app shows.
-func SearchApps() string { return In(i18n.Locale()).SearchApps() }
+func SearchApps() string {
+	return Catalog.Say("SearchApps", nil)
+}
 
 // SearchApps says "Apps"
 // in the language of msgs.
@@ -3070,7 +4392,9 @@ func (msgs Messages) SearchApps() string {
 
 // SearchNothing says "Nothing matches"
 // in the language the app shows.
-func SearchNothing() string { return In(i18n.Locale()).SearchNothing() }
+func SearchNothing() string {
+	return Catalog.Say("SearchNothing", nil)
+}
 
 // SearchNothing says "Nothing matches"
 // in the language of msgs.
@@ -3080,7 +4404,9 @@ func (msgs Messages) SearchNothing() string {
 
 // SearchOpen says "Search (Ctrl+K)"
 // in the language the app shows.
-func SearchOpen() string { return In(i18n.Locale()).SearchOpen() }
+func SearchOpen() string {
+	return Catalog.Say("SearchOpen", nil)
+}
 
 // SearchOpen says "Search (Ctrl+K)"
 // in the language of msgs.
@@ -3090,7 +4416,9 @@ func (msgs Messages) SearchOpen() string {
 
 // SearchOpenOn says "Open on {name}"
 // in the language the app shows.
-func SearchOpenOn(name string) string { return In(i18n.Locale()).SearchOpenOn(name) }
+func SearchOpenOn(name string) string {
+	return Catalog.Say("SearchOpenOn", map[string]any{"name": name})
+}
 
 // SearchOpenOn says "Open on {name}"
 // in the language of msgs.
@@ -3100,7 +4428,9 @@ func (msgs Messages) SearchOpenOn(name string) string {
 
 // SearchPlaceholder says "Search pictures, phones, apps and settings"
 // in the language the app shows.
-func SearchPlaceholder() string { return In(i18n.Locale()).SearchPlaceholder() }
+func SearchPlaceholder() string {
+	return Catalog.Say("SearchPlaceholder", nil)
+}
 
 // SearchPlaceholder says "Search pictures, phones, apps and settings"
 // in the language of msgs.
@@ -3110,7 +4440,9 @@ func (msgs Messages) SearchPlaceholder() string {
 
 // SetAbout says "About and updates"
 // in the language the app shows.
-func SetAbout() string { return In(i18n.Locale()).SetAbout() }
+func SetAbout() string {
+	return Catalog.Say("SetAbout", nil)
+}
 
 // SetAbout says "About and updates"
 // in the language of msgs.
@@ -3120,7 +4452,9 @@ func (msgs Messages) SetAbout() string {
 
 // SetAboutLead says "The version, updates and this computer's checks."
 // in the language the app shows.
-func SetAboutLead() string { return In(i18n.Locale()).SetAboutLead() }
+func SetAboutLead() string {
+	return Catalog.Say("SetAboutLead", nil)
+}
 
 // SetAboutLead says "The version, updates and this computer's checks."
 // in the language of msgs.
@@ -3130,7 +4464,9 @@ func (msgs Messages) SetAboutLead() string {
 
 // SetAcceptDirect says "Accept direct connections"
 // in the language the app shows.
-func SetAcceptDirect() string { return In(i18n.Locale()).SetAcceptDirect() }
+func SetAcceptDirect() string {
+	return Catalog.Say("SetAcceptDirect", nil)
+}
 
 // SetAcceptDirect says "Accept direct connections"
 // in the language of msgs.
@@ -3140,7 +4476,9 @@ func (msgs Messages) SetAcceptDirect() string {
 
 // SetAcceptDirectSub says "Other devices can connect straight to this computer, without the servers, on a random high port"
 // in the language the app shows.
-func SetAcceptDirectSub() string { return In(i18n.Locale()).SetAcceptDirectSub() }
+func SetAcceptDirectSub() string {
+	return Catalog.Say("SetAcceptDirectSub", nil)
+}
 
 // SetAcceptDirectSub says "Other devices can connect straight to this computer, without the servers, on a random high port"
 // in the language of msgs.
@@ -3150,7 +4488,9 @@ func (msgs Messages) SetAcceptDirectSub() string {
 
 // SetAlwaysOn says "Always on"
 // in the language the app shows.
-func SetAlwaysOn() string { return In(i18n.Locale()).SetAlwaysOn() }
+func SetAlwaysOn() string {
+	return Catalog.Say("SetAlwaysOn", nil)
+}
 
 // SetAlwaysOn says "Always on"
 // in the language of msgs.
@@ -3160,7 +4500,9 @@ func (msgs Messages) SetAlwaysOn() string {
 
 // SetAssistant says "Local assistant"
 // in the language the app shows.
-func SetAssistant() string { return In(i18n.Locale()).SetAssistant() }
+func SetAssistant() string {
+	return Catalog.Say("SetAssistant", nil)
+}
 
 // SetAssistant says "Local assistant"
 // in the language of msgs.
@@ -3170,7 +4512,9 @@ func (msgs Messages) SetAssistant() string {
 
 // SetAssistantAddress says "Listening on this computer only: {addr}"
 // in the language the app shows.
-func SetAssistantAddress(addr string) string { return In(i18n.Locale()).SetAssistantAddress(addr) }
+func SetAssistantAddress(addr string) string {
+	return Catalog.Say("SetAssistantAddress", map[string]any{"addr": addr})
+}
 
 // SetAssistantAddress says "Listening on this computer only: {addr}"
 // in the language of msgs.
@@ -3180,7 +4524,9 @@ func (msgs Messages) SetAssistantAddress(addr string) string {
 
 // SetAssistantAskHint says "Anything not ticked asks you each time, in a card above the panes."
 // in the language the app shows.
-func SetAssistantAskHint() string { return In(i18n.Locale()).SetAssistantAskHint() }
+func SetAssistantAskHint() string {
+	return Catalog.Say("SetAssistantAskHint", nil)
+}
 
 // SetAssistantAskHint says "Anything not ticked asks you each time, in a card above the panes."
 // in the language of msgs.
@@ -3190,7 +4536,9 @@ func (msgs Messages) SetAssistantAskHint() string {
 
 // SetAssistantOn says "Let the local assistant control phones"
 // in the language the app shows.
-func SetAssistantOn() string { return In(i18n.Locale()).SetAssistantOn() }
+func SetAssistantOn() string {
+	return Catalog.Say("SetAssistantOn", nil)
+}
 
 // SetAssistantOn says "Let the local assistant control phones"
 // in the language of msgs.
@@ -3200,7 +4548,9 @@ func (msgs Messages) SetAssistantOn() string {
 
 // SetAssistantOnSub says "Only programs on this computer; turns off after 30 minutes; the tray can stop it at any time"
 // in the language the app shows.
-func SetAssistantOnSub() string { return In(i18n.Locale()).SetAssistantOnSub() }
+func SetAssistantOnSub() string {
+	return Catalog.Say("SetAssistantOnSub", nil)
+}
 
 // SetAssistantOnSub says "Only programs on this computer; turns off after 30 minutes; the tray can stop it at any time"
 // in the language of msgs.
@@ -3210,7 +4560,9 @@ func (msgs Messages) SetAssistantOnSub() string {
 
 // SetAssistantRecent says "Recent actions"
 // in the language the app shows.
-func SetAssistantRecent() string { return In(i18n.Locale()).SetAssistantRecent() }
+func SetAssistantRecent() string {
+	return Catalog.Say("SetAssistantRecent", nil)
+}
 
 // SetAssistantRecent says "Recent actions"
 // in the language of msgs.
@@ -3220,7 +4572,9 @@ func (msgs Messages) SetAssistantRecent() string {
 
 // SetAssistantTools says "What it may do without asking"
 // in the language the app shows.
-func SetAssistantTools() string { return In(i18n.Locale()).SetAssistantTools() }
+func SetAssistantTools() string {
+	return Catalog.Say("SetAssistantTools", nil)
+}
 
 // SetAssistantTools says "What it may do without asking"
 // in the language of msgs.
@@ -3230,7 +4584,9 @@ func (msgs Messages) SetAssistantTools() string {
 
 // SetAuto says "Auto"
 // in the language the app shows.
-func SetAuto() string { return In(i18n.Locale()).SetAuto() }
+func SetAuto() string {
+	return Catalog.Say("SetAuto", nil)
+}
 
 // SetAuto says "Auto"
 // in the language of msgs.
@@ -3240,7 +4596,9 @@ func (msgs Messages) SetAuto() string {
 
 // SetCamera says "Camera and microphone"
 // in the language the app shows.
-func SetCamera() string { return In(i18n.Locale()).SetCamera() }
+func SetCamera() string {
+	return Catalog.Say("SetCamera", nil)
+}
 
 // SetCamera says "Camera and microphone"
 // in the language of msgs.
@@ -3250,7 +4608,9 @@ func (msgs Messages) SetCamera() string {
 
 // SetCameraForApps says "Use the phone camera in other apps"
 // in the language the app shows.
-func SetCameraForApps() string { return In(i18n.Locale()).SetCameraForApps() }
+func SetCameraForApps() string {
+	return Catalog.Say("SetCameraForApps", nil)
+}
 
 // SetCameraForApps says "Use the phone camera in other apps"
 // in the language of msgs.
@@ -3260,7 +4620,9 @@ func (msgs Messages) SetCameraForApps() string {
 
 // SetCameraForAppsNoWin11 says "Needs Windows 11."
 // in the language the app shows.
-func SetCameraForAppsNoWin11() string { return In(i18n.Locale()).SetCameraForAppsNoWin11() }
+func SetCameraForAppsNoWin11() string {
+	return Catalog.Say("SetCameraForAppsNoWin11", nil)
+}
 
 // SetCameraForAppsNoWin11 says "Needs Windows 11."
 // in the language of msgs.
@@ -3270,7 +4632,9 @@ func (msgs Messages) SetCameraForAppsNoWin11() string {
 
 // SetCameraForAppsSub says "Needs the AndroFuse Camera component, which Windows registers only with administrator rights. Not available in this v…"
 // in the language the app shows.
-func SetCameraForAppsSub() string { return In(i18n.Locale()).SetCameraForAppsSub() }
+func SetCameraForAppsSub() string {
+	return Catalog.Say("SetCameraForAppsSub", nil)
+}
 
 // SetCameraForAppsSub says "Needs the AndroFuse Camera component, which Windows registers only with administrator rights. Not available in this v…"
 // in the language of msgs.
@@ -3280,7 +4644,9 @@ func (msgs Messages) SetCameraForAppsSub() string {
 
 // SetCameraLead says "Use the phone's camera on this computer, or send this computer's microphone to the phone."
 // in the language the app shows.
-func SetCameraLead() string { return In(i18n.Locale()).SetCameraLead() }
+func SetCameraLead() string {
+	return Catalog.Say("SetCameraLead", nil)
+}
 
 // SetCameraLead says "Use the phone's camera on this computer, or send this computer's microphone to the phone."
 // in the language of msgs.
@@ -3290,7 +4656,9 @@ func (msgs Messages) SetCameraLead() string {
 
 // SetCloseQuit says "Quit"
 // in the language the app shows.
-func SetCloseQuit() string { return In(i18n.Locale()).SetCloseQuit() }
+func SetCloseQuit() string {
+	return Catalog.Say("SetCloseQuit", nil)
+}
 
 // SetCloseQuit says "Quit"
 // in the language of msgs.
@@ -3300,7 +4668,9 @@ func (msgs Messages) SetCloseQuit() string {
 
 // SetCloseTray says "Stay in the tray"
 // in the language the app shows.
-func SetCloseTray() string { return In(i18n.Locale()).SetCloseTray() }
+func SetCloseTray() string {
+	return Catalog.Say("SetCloseTray", nil)
+}
 
 // SetCloseTray says "Stay in the tray"
 // in the language of msgs.
@@ -3310,7 +4680,9 @@ func (msgs Messages) SetCloseTray() string {
 
 // SetCodec says "Video format"
 // in the language the app shows.
-func SetCodec() string { return In(i18n.Locale()).SetCodec() }
+func SetCodec() string {
+	return Catalog.Say("SetCodec", nil)
+}
 
 // SetCodec says "Video format"
 // in the language of msgs.
@@ -3320,7 +4692,9 @@ func (msgs Messages) SetCodec() string {
 
 // SetCodecSub says "H.265 needs less data; H.264 works on more phones"
 // in the language the app shows.
-func SetCodecSub() string { return In(i18n.Locale()).SetCodecSub() }
+func SetCodecSub() string {
+	return Catalog.Say("SetCodecSub", nil)
+}
 
 // SetCodecSub says "H.265 needs less data; H.264 works on more phones"
 // in the language of msgs.
@@ -3330,7 +4704,9 @@ func (msgs Messages) SetCodecSub() string {
 
 // SetComputerMic says "This computer's microphone"
 // in the language the app shows.
-func SetComputerMic() string { return In(i18n.Locale()).SetComputerMic() }
+func SetComputerMic() string {
+	return Catalog.Say("SetComputerMic", nil)
+}
 
 // SetComputerMic says "This computer's microphone"
 // in the language of msgs.
@@ -3340,7 +4716,9 @@ func (msgs Messages) SetComputerMic() string {
 
 // SetConnection says "Connection"
 // in the language the app shows.
-func SetConnection() string { return In(i18n.Locale()).SetConnection() }
+func SetConnection() string {
+	return Catalog.Say("SetConnection", nil)
+}
 
 // SetConnection says "Connection"
 // in the language of msgs.
@@ -3350,7 +4728,9 @@ func (msgs Messages) SetConnection() string {
 
 // SetDefaultCamera says "Default camera"
 // in the language the app shows.
-func SetDefaultCamera() string { return In(i18n.Locale()).SetDefaultCamera() }
+func SetDefaultCamera() string {
+	return Catalog.Say("SetDefaultCamera", nil)
+}
 
 // SetDefaultCamera says "Default camera"
 // in the language of msgs.
@@ -3360,7 +4740,9 @@ func (msgs Messages) SetDefaultCamera() string {
 
 // SetDefaultCameraSub says "You can switch it in the picture's header too"
 // in the language the app shows.
-func SetDefaultCameraSub() string { return In(i18n.Locale()).SetDefaultCameraSub() }
+func SetDefaultCameraSub() string {
+	return Catalog.Say("SetDefaultCameraSub", nil)
+}
 
 // SetDefaultCameraSub says "You can switch it in the picture's header too"
 // in the language of msgs.
@@ -3370,7 +4752,9 @@ func (msgs Messages) SetDefaultCameraSub() string {
 
 // SetFollowPhone says "Follow the phone"
 // in the language the app shows.
-func SetFollowPhone() string { return In(i18n.Locale()).SetFollowPhone() }
+func SetFollowPhone() string {
+	return Catalog.Say("SetFollowPhone", nil)
+}
 
 // SetFollowPhone says "Follow the phone"
 // in the language of msgs.
@@ -3380,7 +4764,9 @@ func (msgs Messages) SetFollowPhone() string {
 
 // SetGeneralLead says "Language, appearance, and how AndroFuse starts and closes."
 // in the language the app shows.
-func SetGeneralLead() string { return In(i18n.Locale()).SetGeneralLead() }
+func SetGeneralLead() string {
+	return Catalog.Say("SetGeneralLead", nil)
+}
 
 // SetGeneralLead says "Language, appearance, and how AndroFuse starts and closes."
 // in the language of msgs.
@@ -3390,7 +4776,9 @@ func (msgs Messages) SetGeneralLead() string {
 
 // SetGroupPrefs says "Preferences"
 // in the language the app shows.
-func SetGroupPrefs() string { return In(i18n.Locale()).SetGroupPrefs() }
+func SetGroupPrefs() string {
+	return Catalog.Say("SetGroupPrefs", nil)
+}
 
 // SetGroupPrefs says "Preferences"
 // in the language of msgs.
@@ -3400,7 +4788,9 @@ func (msgs Messages) SetGroupPrefs() string {
 
 // SetHandoff says "Keep going when USB is unplugged"
 // in the language the app shows.
-func SetHandoff() string { return In(i18n.Locale()).SetHandoff() }
+func SetHandoff() string {
+	return Catalog.Say("SetHandoff", nil)
+}
 
 // SetHandoff says "Keep going when USB is unplugged"
 // in the language of msgs.
@@ -3410,7 +4800,9 @@ func (msgs Messages) SetHandoff() string {
 
 // SetHandoffSub says "Samsung DeX and open windows continue through Enhanced mode (phones without it: Wireless debugging)"
 // in the language the app shows.
-func SetHandoffSub() string { return In(i18n.Locale()).SetHandoffSub() }
+func SetHandoffSub() string {
+	return Catalog.Say("SetHandoffSub", nil)
+}
 
 // SetHandoffSub says "Samsung DeX and open windows continue through Enhanced mode (phones without it: Wireless debugging)"
 // in the language of msgs.
@@ -3420,7 +4812,9 @@ func (msgs Messages) SetHandoffSub() string {
 
 // SetLatencyFirst says "Prefer the lowest-latency route"
 // in the language the app shows.
-func SetLatencyFirst() string { return In(i18n.Locale()).SetLatencyFirst() }
+func SetLatencyFirst() string {
+	return Catalog.Say("SetLatencyFirst", nil)
+}
 
 // SetLatencyFirst says "Prefer the lowest-latency route"
 // in the language of msgs.
@@ -3430,7 +4824,9 @@ func (msgs Messages) SetLatencyFirst() string {
 
 // SetLatencyFirstSub says "With several routes, use the fastest instead of the shortest"
 // in the language the app shows.
-func SetLatencyFirstSub() string { return In(i18n.Locale()).SetLatencyFirstSub() }
+func SetLatencyFirstSub() string {
+	return Catalog.Say("SetLatencyFirstSub", nil)
+}
 
 // SetLatencyFirstSub says "With several routes, use the fastest instead of the shortest"
 // in the language of msgs.
@@ -3440,7 +4836,9 @@ func (msgs Messages) SetLatencyFirstSub() string {
 
 // SetLicense says "Open source, GPL-3.0 license"
 // in the language the app shows.
-func SetLicense() string { return In(i18n.Locale()).SetLicense() }
+func SetLicense() string {
+	return Catalog.Say("SetLicense", nil)
+}
 
 // SetLicense says "Open source, GPL-3.0 license"
 // in the language of msgs.
@@ -3450,7 +4848,9 @@ func (msgs Messages) SetLicense() string {
 
 // SetLogs says "Logs"
 // in the language the app shows.
-func SetLogs() string { return In(i18n.Locale()).SetLogs() }
+func SetLogs() string {
+	return Catalog.Say("SetLogs", nil)
+}
 
 // SetLogs says "Logs"
 // in the language of msgs.
@@ -3460,7 +4860,9 @@ func (msgs Messages) SetLogs() string {
 
 // SetLogsSaved says "Logs saved"
 // in the language the app shows.
-func SetLogsSaved() string { return In(i18n.Locale()).SetLogsSaved() }
+func SetLogsSaved() string {
+	return Catalog.Say("SetLogsSaved", nil)
+}
 
 // SetLogsSaved says "Logs saved"
 // in the language of msgs.
@@ -3470,7 +4872,9 @@ func (msgs Messages) SetLogsSaved() string {
 
 // SetLookTitle says "Language and look"
 // in the language the app shows.
-func SetLookTitle() string { return In(i18n.Locale()).SetLookTitle() }
+func SetLookTitle() string {
+	return Catalog.Say("SetLookTitle", nil)
+}
 
 // SetLookTitle says "Language and look"
 // in the language of msgs.
@@ -3480,7 +4884,9 @@ func (msgs Messages) SetLookTitle() string {
 
 // SetMaxFPS says "Frame rate limit"
 // in the language the app shows.
-func SetMaxFPS() string { return In(i18n.Locale()).SetMaxFPS() }
+func SetMaxFPS() string {
+	return Catalog.Say("SetMaxFPS", nil)
+}
 
 // SetMaxFPS says "Frame rate limit"
 // in the language of msgs.
@@ -3490,7 +4896,9 @@ func (msgs Messages) SetMaxFPS() string {
 
 // SetMaxFPSSub says "A target, not a promise; the header shows what is measured"
 // in the language the app shows.
-func SetMaxFPSSub() string { return In(i18n.Locale()).SetMaxFPSSub() }
+func SetMaxFPSSub() string {
+	return Catalog.Say("SetMaxFPSSub", nil)
+}
 
 // SetMaxFPSSub says "A target, not a promise; the header shows what is measured"
 // in the language of msgs.
@@ -3500,7 +4908,9 @@ func (msgs Messages) SetMaxFPSSub() string {
 
 // SetMaxSize says "Size limit"
 // in the language the app shows.
-func SetMaxSize() string { return In(i18n.Locale()).SetMaxSize() }
+func SetMaxSize() string {
+	return Catalog.Say("SetMaxSize", nil)
+}
 
 // SetMaxSize says "Size limit"
 // in the language of msgs.
@@ -3510,7 +4920,9 @@ func (msgs Messages) SetMaxSize() string {
 
 // SetMaxSizeSub says "The header shows the size the phone actually sends"
 // in the language the app shows.
-func SetMaxSizeSub() string { return In(i18n.Locale()).SetMaxSizeSub() }
+func SetMaxSizeSub() string {
+	return Catalog.Say("SetMaxSizeSub", nil)
+}
 
 // SetMaxSizeSub says "The header shows the size the phone actually sends"
 // in the language of msgs.
@@ -3520,7 +4932,9 @@ func (msgs Messages) SetMaxSizeSub() string {
 
 // SetMicToPhone says "Send this computer's microphone to the phone"
 // in the language the app shows.
-func SetMicToPhone() string { return In(i18n.Locale()).SetMicToPhone() }
+func SetMicToPhone() string {
+	return Catalog.Say("SetMicToPhone", nil)
+}
 
 // SetMicToPhone says "Send this computer's microphone to the phone"
 // in the language of msgs.
@@ -3530,7 +4944,9 @@ func (msgs Messages) SetMicToPhone() string {
 
 // SetMicToPhoneSub says "Needs the phone's Companion, with \"Receive the computer's microphone\" allowed there"
 // in the language the app shows.
-func SetMicToPhoneSub() string { return In(i18n.Locale()).SetMicToPhoneSub() }
+func SetMicToPhoneSub() string {
+	return Catalog.Say("SetMicToPhoneSub", nil)
+}
 
 // SetMicToPhoneSub says "Needs the phone's Companion, with \"Receive the computer's microphone\" allowed there"
 // in the language of msgs.
@@ -3540,7 +4956,9 @@ func (msgs Messages) SetMicToPhoneSub() string {
 
 // SetNetworks says "Networks"
 // in the language the app shows.
-func SetNetworks() string { return In(i18n.Locale()).SetNetworks() }
+func SetNetworks() string {
+	return Catalog.Say("SetNetworks", nil)
+}
 
 // SetNetworks says "Networks"
 // in the language of msgs.
@@ -3550,7 +4968,9 @@ func (msgs Messages) SetNetworks() string {
 
 // SetNotInstalled says "Not available"
 // in the language the app shows.
-func SetNotInstalled() string { return In(i18n.Locale()).SetNotInstalled() }
+func SetNotInstalled() string {
+	return Catalog.Say("SetNotInstalled", nil)
+}
 
 // SetNotInstalled says "Not available"
 // in the language of msgs.
@@ -3560,7 +4980,9 @@ func (msgs Messages) SetNotInstalled() string {
 
 // SetOfferCompanion says "Offer AndroFuse Companion on a first USB connection"
 // in the language the app shows.
-func SetOfferCompanion() string { return In(i18n.Locale()).SetOfferCompanion() }
+func SetOfferCompanion() string {
+	return Catalog.Say("SetOfferCompanion", nil)
+}
 
 // SetOfferCompanion says "Offer AndroFuse Companion on a first USB connection"
 // in the language of msgs.
@@ -3570,7 +4992,9 @@ func (msgs Messages) SetOfferCompanion() string {
 
 // SetOfferCompanionSub says "The Companion brings notifications, clipboard, files and cross-network connection"
 // in the language the app shows.
-func SetOfferCompanionSub() string { return In(i18n.Locale()).SetOfferCompanionSub() }
+func SetOfferCompanionSub() string {
+	return Catalog.Say("SetOfferCompanionSub", nil)
+}
 
 // SetOfferCompanionSub says "The Companion brings notifications, clipboard, files and cross-network connection"
 // in the language of msgs.
@@ -3580,7 +5004,9 @@ func (msgs Messages) SetOfferCompanionSub() string {
 
 // SetOnClose says "When the main window closes"
 // in the language the app shows.
-func SetOnClose() string { return In(i18n.Locale()).SetOnClose() }
+func SetOnClose() string {
+	return Catalog.Say("SetOnClose", nil)
+}
 
 // SetOnClose says "When the main window closes"
 // in the language of msgs.
@@ -3590,7 +5016,9 @@ func (msgs Messages) SetOnClose() string {
 
 // SetOnCloseSub says "The first time it stays in the tray, AndroFuse says so"
 // in the language the app shows.
-func SetOnCloseSub() string { return In(i18n.Locale()).SetOnCloseSub() }
+func SetOnCloseSub() string {
+	return Catalog.Say("SetOnCloseSub", nil)
+}
 
 // SetOnCloseSub says "The first time it stays in the tray, AndroFuse says so"
 // in the language of msgs.
@@ -3600,7 +5028,9 @@ func (msgs Messages) SetOnCloseSub() string {
 
 // SetOpenDataFolder says "Open data folder"
 // in the language the app shows.
-func SetOpenDataFolder() string { return In(i18n.Locale()).SetOpenDataFolder() }
+func SetOpenDataFolder() string {
+	return Catalog.Say("SetOpenDataFolder", nil)
+}
 
 // SetOpenDataFolder says "Open data folder"
 // in the language of msgs.
@@ -3610,7 +5040,9 @@ func (msgs Messages) SetOpenDataFolder() string {
 
 // SetOpenTitle says "Where things open"
 // in the language the app shows.
-func SetOpenTitle() string { return In(i18n.Locale()).SetOpenTitle() }
+func SetOpenTitle() string {
+	return Catalog.Say("SetOpenTitle", nil)
+}
 
 // SetOpenTitle says "Where things open"
 // in the language of msgs.
@@ -3620,7 +5052,9 @@ func (msgs Messages) SetOpenTitle() string {
 
 // SetPhoneCamera says "Phone camera"
 // in the language the app shows.
-func SetPhoneCamera() string { return In(i18n.Locale()).SetPhoneCamera() }
+func SetPhoneCamera() string {
+	return Catalog.Say("SetPhoneCamera", nil)
+}
 
 // SetPhoneCamera says "Phone camera"
 // in the language of msgs.
@@ -3630,7 +5064,9 @@ func (msgs Messages) SetPhoneCamera() string {
 
 // SetPhones says "Phones and picture"
 // in the language the app shows.
-func SetPhones() string { return In(i18n.Locale()).SetPhones() }
+func SetPhones() string {
+	return Catalog.Say("SetPhones", nil)
+}
 
 // SetPhones says "Phones and picture"
 // in the language of msgs.
@@ -3640,7 +5076,9 @@ func (msgs Messages) SetPhones() string {
 
 // SetPhonesLead says "Remembered phones, picture quality and connections."
 // in the language the app shows.
-func SetPhonesLead() string { return In(i18n.Locale()).SetPhonesLead() }
+func SetPhonesLead() string {
+	return Catalog.Say("SetPhonesLead", nil)
+}
 
 // SetPhonesLead says "Remembered phones, picture quality and connections."
 // in the language of msgs.
@@ -3650,7 +5088,9 @@ func (msgs Messages) SetPhonesLead() string {
 
 // SetPicture says "Picture"
 // in the language the app shows.
-func SetPicture() string { return In(i18n.Locale()).SetPicture() }
+func SetPicture() string {
+	return Catalog.Say("SetPicture", nil)
+}
 
 // SetPicture says "Picture"
 // in the language of msgs.
@@ -3660,7 +5100,9 @@ func (msgs Messages) SetPicture() string {
 
 // SetPlaySound says "Play the phone's sound"
 // in the language the app shows.
-func SetPlaySound() string { return In(i18n.Locale()).SetPlaySound() }
+func SetPlaySound() string {
+	return Catalog.Say("SetPlaySound", nil)
+}
 
 // SetPlaySound says "Play the phone's sound"
 // in the language of msgs.
@@ -3670,7 +5112,9 @@ func (msgs Messages) SetPlaySound() string {
 
 // SetPlaySoundSub says "Android 11 and later"
 // in the language the app shows.
-func SetPlaySoundSub() string { return In(i18n.Locale()).SetPlaySoundSub() }
+func SetPlaySoundSub() string {
+	return Catalog.Say("SetPlaySoundSub", nil)
+}
 
 // SetPlaySoundSub says "Android 11 and later"
 // in the language of msgs.
@@ -3680,7 +5124,9 @@ func (msgs Messages) SetPlaySoundSub() string {
 
 // SetRemembered says "Remembered phones"
 // in the language the app shows.
-func SetRemembered() string { return In(i18n.Locale()).SetRemembered() }
+func SetRemembered() string {
+	return Catalog.Say("SetRemembered", nil)
+}
 
 // SetRemembered says "Remembered phones"
 // in the language of msgs.
@@ -3690,7 +5136,9 @@ func (msgs Messages) SetRemembered() string {
 
 // SetRememberedNone says "No phones yet"
 // in the language the app shows.
-func SetRememberedNone() string { return In(i18n.Locale()).SetRememberedNone() }
+func SetRememberedNone() string {
+	return Catalog.Say("SetRememberedNone", nil)
+}
 
 // SetRememberedNone says "No phones yet"
 // in the language of msgs.
@@ -3700,7 +5148,9 @@ func (msgs Messages) SetRememberedNone() string {
 
 // SetSaveLogs says "Save logs…"
 // in the language the app shows.
-func SetSaveLogs() string { return In(i18n.Locale()).SetSaveLogs() }
+func SetSaveLogs() string {
+	return Catalog.Say("SetSaveLogs", nil)
+}
 
 // SetSaveLogs says "Save logs…"
 // in the language of msgs.
@@ -3710,7 +5160,9 @@ func (msgs Messages) SetSaveLogs() string {
 
 // SetScrub says "Hide phone serials, addresses and secrets in logs"
 // in the language the app shows.
-func SetScrub() string { return In(i18n.Locale()).SetScrub() }
+func SetScrub() string {
+	return Catalog.Say("SetScrub", nil)
+}
 
 // SetScrub says "Hide phone serials, addresses and secrets in logs"
 // in the language of msgs.
@@ -3720,7 +5172,9 @@ func (msgs Messages) SetScrub() string {
 
 // SetSearch says "Search settings"
 // in the language the app shows.
-func SetSearch() string { return In(i18n.Locale()).SetSearch() }
+func SetSearch() string {
+	return Catalog.Say("SetSearch", nil)
+}
 
 // SetSearch says "Search settings"
 // in the language of msgs.
@@ -3730,7 +5184,9 @@ func (msgs Messages) SetSearch() string {
 
 // SetSecurity says "Security and privacy"
 // in the language the app shows.
-func SetSecurity() string { return In(i18n.Locale()).SetSecurity() }
+func SetSecurity() string {
+	return Catalog.Say("SetSecurity", nil)
+}
 
 // SetSecurity says "Security and privacy"
 // in the language of msgs.
@@ -3740,7 +5196,9 @@ func (msgs Messages) SetSecurity() string {
 
 // SetSecurityLead says "What the local assistant may do, and what logs keep."
 // in the language the app shows.
-func SetSecurityLead() string { return In(i18n.Locale()).SetSecurityLead() }
+func SetSecurityLead() string {
+	return Catalog.Say("SetSecurityLead", nil)
+}
 
 // SetSecurityLead says "What the local assistant may do, and what logs keep."
 // in the language of msgs.
@@ -3750,7 +5208,9 @@ func (msgs Messages) SetSecurityLead() string {
 
 // SetSourceCode says "Source code"
 // in the language the app shows.
-func SetSourceCode() string { return In(i18n.Locale()).SetSourceCode() }
+func SetSourceCode() string {
+	return Catalog.Say("SetSourceCode", nil)
+}
 
 // SetSourceCode says "Source code"
 // in the language of msgs.
@@ -3760,7 +5220,9 @@ func (msgs Messages) SetSourceCode() string {
 
 // SetStartAtLogin says "Start when you sign in to Windows"
 // in the language the app shows.
-func SetStartAtLogin() string { return In(i18n.Locale()).SetStartAtLogin() }
+func SetStartAtLogin() string {
+	return Catalog.Say("SetStartAtLogin", nil)
+}
 
 // SetStartAtLogin says "Start when you sign in to Windows"
 // in the language of msgs.
@@ -3770,7 +5232,9 @@ func (msgs Messages) SetStartAtLogin() string {
 
 // SetStartAtLoginSub says "Remembered phones connect as soon as they are online"
 // in the language the app shows.
-func SetStartAtLoginSub() string { return In(i18n.Locale()).SetStartAtLoginSub() }
+func SetStartAtLoginSub() string {
+	return Catalog.Say("SetStartAtLoginSub", nil)
+}
 
 // SetStartAtLoginSub says "Remembered phones connect as soon as they are online"
 // in the language of msgs.
@@ -3780,7 +5244,9 @@ func (msgs Messages) SetStartAtLoginSub() string {
 
 // SetStartTitle says "Start and close"
 // in the language the app shows.
-func SetStartTitle() string { return In(i18n.Locale()).SetStartTitle() }
+func SetStartTitle() string {
+	return Catalog.Say("SetStartTitle", nil)
+}
 
 // SetStartTitle says "Start and close"
 // in the language of msgs.
@@ -3790,7 +5256,9 @@ func (msgs Messages) SetStartTitle() string {
 
 // SetStopNow says "Stop now"
 // in the language the app shows.
-func SetStopNow() string { return In(i18n.Locale()).SetStopNow() }
+func SetStopNow() string {
+	return Catalog.Say("SetStopNow", nil)
+}
 
 // SetStopNow says "Stop now"
 // in the language of msgs.
@@ -3800,7 +5268,9 @@ func (msgs Messages) SetStopNow() string {
 
 // SetStreamsOpen says "Samsung DeX and phone screens"
 // in the language the app shows.
-func SetStreamsOpen() string { return In(i18n.Locale()).SetStreamsOpen() }
+func SetStreamsOpen() string {
+	return Catalog.Say("SetStreamsOpen", nil)
+}
 
 // SetStreamsOpen says "Samsung DeX and phone screens"
 // in the language of msgs.
@@ -3810,7 +5280,9 @@ func (msgs Messages) SetStreamsOpen() string {
 
 // SetStreamsOpenSub says "You can choose each time with ▾ too"
 // in the language the app shows.
-func SetStreamsOpenSub() string { return In(i18n.Locale()).SetStreamsOpenSub() }
+func SetStreamsOpenSub() string {
+	return Catalog.Say("SetStreamsOpenSub", nil)
+}
 
 // SetStreamsOpenSub says "You can choose each time with ▾ too"
 // in the language of msgs.
@@ -3820,7 +5292,9 @@ func (msgs Messages) SetStreamsOpenSub() string {
 
 // SetTechDetails says "Technical details"
 // in the language the app shows.
-func SetTechDetails() string { return In(i18n.Locale()).SetTechDetails() }
+func SetTechDetails() string {
+	return Catalog.Say("SetTechDetails", nil)
+}
 
 // SetTechDetails says "Technical details"
 // in the language of msgs.
@@ -3830,7 +5304,9 @@ func (msgs Messages) SetTechDetails() string {
 
 // SetTrayOnLogin says "Only the tray icon at sign-in"
 // in the language the app shows.
-func SetTrayOnLogin() string { return In(i18n.Locale()).SetTrayOnLogin() }
+func SetTrayOnLogin() string {
+	return Catalog.Say("SetTrayOnLogin", nil)
+}
 
 // SetTrayOnLogin says "Only the tray icon at sign-in"
 // in the language of msgs.
@@ -3840,7 +5316,9 @@ func (msgs Messages) SetTrayOnLogin() string {
 
 // SetTrayOnLoginSub says "No main window when Windows starts AndroFuse"
 // in the language the app shows.
-func SetTrayOnLoginSub() string { return In(i18n.Locale()).SetTrayOnLoginSub() }
+func SetTrayOnLoginSub() string {
+	return Catalog.Say("SetTrayOnLoginSub", nil)
+}
 
 // SetTrayOnLoginSub says "No main window when Windows starts AndroFuse"
 // in the language of msgs.
@@ -3850,7 +5328,9 @@ func (msgs Messages) SetTrayOnLoginSub() string {
 
 // SetTryDirect says "Try direct connections"
 // in the language the app shows.
-func SetTryDirect() string { return In(i18n.Locale()).SetTryDirect() }
+func SetTryDirect() string {
+	return Catalog.Say("SetTryDirect", nil)
+}
 
 // SetTryDirect says "Try direct connections"
 // in the language of msgs.
@@ -3860,7 +5340,9 @@ func (msgs Messages) SetTryDirect() string {
 
 // SetTryDirectSub says "Lower latency when phones can connect directly; this computer is also easier to discover"
 // in the language the app shows.
-func SetTryDirectSub() string { return In(i18n.Locale()).SetTryDirectSub() }
+func SetTryDirectSub() string {
+	return Catalog.Say("SetTryDirectSub", nil)
+}
 
 // SetTryDirectSub says "Lower latency when phones can connect directly; this computer is also easier to discover"
 // in the language of msgs.
@@ -3870,7 +5352,9 @@ func (msgs Messages) SetTryDirectSub() string {
 
 // SetUpdates says "Updates"
 // in the language the app shows.
-func SetUpdates() string { return In(i18n.Locale()).SetUpdates() }
+func SetUpdates() string {
+	return Catalog.Say("SetUpdates", nil)
+}
 
 // SetUpdates says "Updates"
 // in the language of msgs.
@@ -3880,7 +5364,9 @@ func (msgs Messages) SetUpdates() string {
 
 // SidebarToggle says "Show or hide the sidebar"
 // in the language the app shows.
-func SidebarToggle() string { return In(i18n.Locale()).SidebarToggle() }
+func SidebarToggle() string {
+	return Catalog.Say("SidebarToggle", nil)
+}
 
 // SidebarToggle says "Show or hide the sidebar"
 // in the language of msgs.
@@ -3890,7 +5376,9 @@ func (msgs Messages) SidebarToggle() string {
 
 // StateConnected says "Connected"
 // in the language the app shows.
-func StateConnected() string { return In(i18n.Locale()).StateConnected() }
+func StateConnected() string {
+	return Catalog.Say("StateConnected", nil)
+}
 
 // StateConnected says "Connected"
 // in the language of msgs.
@@ -3900,7 +5388,9 @@ func (msgs Messages) StateConnected() string {
 
 // StateOffline says "Offline"
 // in the language the app shows.
-func StateOffline() string { return In(i18n.Locale()).StateOffline() }
+func StateOffline() string {
+	return Catalog.Say("StateOffline", nil)
+}
 
 // StateOffline says "Offline"
 // in the language of msgs.
@@ -3910,7 +5400,9 @@ func (msgs Messages) StateOffline() string {
 
 // StateUnavailable says "Not ready"
 // in the language the app shows.
-func StateUnavailable() string { return In(i18n.Locale()).StateUnavailable() }
+func StateUnavailable() string {
+	return Catalog.Say("StateUnavailable", nil)
+}
 
 // StateUnavailable says "Not ready"
 // in the language of msgs.
@@ -3920,7 +5412,9 @@ func (msgs Messages) StateUnavailable() string {
 
 // TelemetryConnection says "Connection"
 // in the language the app shows.
-func TelemetryConnection() string { return In(i18n.Locale()).TelemetryConnection() }
+func TelemetryConnection() string {
+	return Catalog.Say("TelemetryConnection", nil)
+}
 
 // TelemetryConnection says "Connection"
 // in the language of msgs.
@@ -3930,7 +5424,9 @@ func (msgs Messages) TelemetryConnection() string {
 
 // TelemetryDecode says "Decoding"
 // in the language the app shows.
-func TelemetryDecode() string { return In(i18n.Locale()).TelemetryDecode() }
+func TelemetryDecode() string {
+	return Catalog.Say("TelemetryDecode", nil)
+}
 
 // TelemetryDecode says "Decoding"
 // in the language of msgs.
@@ -3940,7 +5436,9 @@ func (msgs Messages) TelemetryDecode() string {
 
 // TelemetryDetails says "Picture details"
 // in the language the app shows.
-func TelemetryDetails() string { return In(i18n.Locale()).TelemetryDetails() }
+func TelemetryDetails() string {
+	return Catalog.Say("TelemetryDetails", nil)
+}
 
 // TelemetryDetails says "Picture details"
 // in the language of msgs.
@@ -3950,7 +5448,9 @@ func (msgs Messages) TelemetryDetails() string {
 
 // TelemetryMeasured says "fps measured"
 // in the language the app shows.
-func TelemetryMeasured() string { return In(i18n.Locale()).TelemetryMeasured() }
+func TelemetryMeasured() string {
+	return Catalog.Say("TelemetryMeasured", nil)
+}
 
 // TelemetryMeasured says "fps measured"
 // in the language of msgs.
@@ -3960,7 +5460,9 @@ func (msgs Messages) TelemetryMeasured() string {
 
 // TelemetryMode says "Mode"
 // in the language the app shows.
-func TelemetryMode() string { return In(i18n.Locale()).TelemetryMode() }
+func TelemetryMode() string {
+	return Catalog.Say("TelemetryMode", nil)
+}
 
 // TelemetryMode says "Mode"
 // in the language of msgs.
@@ -3970,7 +5472,9 @@ func (msgs Messages) TelemetryMode() string {
 
 // TelemetryPicture says "Size"
 // in the language the app shows.
-func TelemetryPicture() string { return In(i18n.Locale()).TelemetryPicture() }
+func TelemetryPicture() string {
+	return Catalog.Say("TelemetryPicture", nil)
+}
 
 // TelemetryPicture says "Size"
 // in the language of msgs.
@@ -3980,7 +5484,9 @@ func (msgs Messages) TelemetryPicture() string {
 
 // TelemetrySize says "{size} (what the phone sends)"
 // in the language the app shows.
-func TelemetrySize(size string) string { return In(i18n.Locale()).TelemetrySize(size) }
+func TelemetrySize(size string) string {
+	return Catalog.Say("TelemetrySize", map[string]any{"size": size})
+}
 
 // TelemetrySize says "{size} (what the phone sends)"
 // in the language of msgs.
@@ -3990,7 +5496,9 @@ func (msgs Messages) TelemetrySize(size string) string {
 
 // TelemetryTarget says "target {target}, not guaranteed"
 // in the language the app shows.
-func TelemetryTarget(target string) string { return In(i18n.Locale()).TelemetryTarget(target) }
+func TelemetryTarget(target string) string {
+	return Catalog.Say("TelemetryTarget", map[string]any{"target": target})
+}
 
 // TelemetryTarget says "target {target}, not guaranteed"
 // in the language of msgs.
@@ -4000,7 +5508,9 @@ func (msgs Messages) TelemetryTarget(target string) string {
 
 // ToolChecks says "run this computer's checks"
 // in the language the app shows.
-func ToolChecks() string { return In(i18n.Locale()).ToolChecks() }
+func ToolChecks() string {
+	return Catalog.Say("ToolChecks", nil)
+}
 
 // ToolChecks says "run this computer's checks"
 // in the language of msgs.
@@ -4010,7 +5520,9 @@ func (msgs Messages) ToolChecks() string {
 
 // ToolLaunch says "open an app"
 // in the language the app shows.
-func ToolLaunch() string { return In(i18n.Locale()).ToolLaunch() }
+func ToolLaunch() string {
+	return Catalog.Say("ToolLaunch", nil)
+}
 
 // ToolLaunch says "open an app"
 // in the language of msgs.
@@ -4020,7 +5532,9 @@ func (msgs Messages) ToolLaunch() string {
 
 // ToolSession says "Turned on or off"
 // in the language the app shows.
-func ToolSession() string { return In(i18n.Locale()).ToolSession() }
+func ToolSession() string {
+	return Catalog.Say("ToolSession", nil)
+}
 
 // ToolSession says "Turned on or off"
 // in the language of msgs.
@@ -4030,7 +5544,9 @@ func (msgs Messages) ToolSession() string {
 
 // ToolStatus says "see the phones and their state"
 // in the language the app shows.
-func ToolStatus() string { return In(i18n.Locale()).ToolStatus() }
+func ToolStatus() string {
+	return Catalog.Say("ToolStatus", nil)
+}
 
 // ToolStatus says "see the phones and their state"
 // in the language of msgs.
@@ -4040,7 +5556,9 @@ func (msgs Messages) ToolStatus() string {
 
 // TrayAllApps says "All apps…"
 // in the language the app shows.
-func TrayAllApps() string { return In(i18n.Locale()).TrayAllApps() }
+func TrayAllApps() string {
+	return Catalog.Say("TrayAllApps", nil)
+}
 
 // TrayAllApps says "All apps…"
 // in the language of msgs.
@@ -4050,7 +5568,9 @@ func (msgs Messages) TrayAllApps() string {
 
 // TrayCloseAll says "Close all"
 // in the language the app shows.
-func TrayCloseAll() string { return In(i18n.Locale()).TrayCloseAll() }
+func TrayCloseAll() string {
+	return Catalog.Say("TrayCloseAll", nil)
+}
 
 // TrayCloseAll says "Close all"
 // in the language of msgs.
@@ -4060,7 +5580,9 @@ func (msgs Messages) TrayCloseAll() string {
 
 // TrayConnectPhone says "Connect a phone…"
 // in the language the app shows.
-func TrayConnectPhone() string { return In(i18n.Locale()).TrayConnectPhone() }
+func TrayConnectPhone() string {
+	return Catalog.Say("TrayConnectPhone", nil)
+}
 
 // TrayConnectPhone says "Connect a phone…"
 // in the language of msgs.
@@ -4070,7 +5592,9 @@ func (msgs Messages) TrayConnectPhone() string {
 
 // TrayNetworkSettings says "Network settings…"
 // in the language the app shows.
-func TrayNetworkSettings() string { return In(i18n.Locale()).TrayNetworkSettings() }
+func TrayNetworkSettings() string {
+	return Catalog.Say("TrayNetworkSettings", nil)
+}
 
 // TrayNetworkSettings says "Network settings…"
 // in the language of msgs.
@@ -4080,7 +5604,9 @@ func (msgs Messages) TrayNetworkSettings() string {
 
 // TrayOpen says "Open pictures"
 // in the language the app shows.
-func TrayOpen() string { return In(i18n.Locale()).TrayOpen() }
+func TrayOpen() string {
+	return Catalog.Say("TrayOpen", nil)
+}
 
 // TrayOpen says "Open pictures"
 // in the language of msgs.
@@ -4090,7 +5616,9 @@ func (msgs Messages) TrayOpen() string {
 
 // TraySavedToPictures says "to Pictures"
 // in the language the app shows.
-func TraySavedToPictures() string { return In(i18n.Locale()).TraySavedToPictures() }
+func TraySavedToPictures() string {
+	return Catalog.Say("TraySavedToPictures", nil)
+}
 
 // TraySavedToPictures says "to Pictures"
 // in the language of msgs.
@@ -4100,7 +5628,9 @@ func (msgs Messages) TraySavedToPictures() string {
 
 // TrayScreenOff says "Turn the phone screen off"
 // in the language the app shows.
-func TrayScreenOff() string { return In(i18n.Locale()).TrayScreenOff() }
+func TrayScreenOff() string {
+	return Catalog.Say("TrayScreenOff", nil)
+}
 
 // TrayScreenOff says "Turn the phone screen off"
 // in the language of msgs.
@@ -4110,7 +5640,9 @@ func (msgs Messages) TrayScreenOff() string {
 
 // TrayState says "{online, plural, =0{No phone connected} one{1 phone connected} other{{online} phones connected}} · {net}"
 // in the language the app shows.
-func TrayState(net string, online int) string { return In(i18n.Locale()).TrayState(net, online) }
+func TrayState(net string, online int) string {
+	return Catalog.Say("TrayState", map[string]any{"net": net, "online": online})
+}
 
 // TrayState says "{online, plural, =0{No phone connected} one{1 phone connected} other{{online} phones connected}} · {net}"
 // in the language of msgs.
@@ -4120,7 +5652,9 @@ func (msgs Messages) TrayState(net string, online int) string {
 
 // TrayStillRunning says "AndroFuse keeps running in the tray, so remembered phones stay connected."
 // in the language the app shows.
-func TrayStillRunning() string { return In(i18n.Locale()).TrayStillRunning() }
+func TrayStillRunning() string {
+	return Catalog.Say("TrayStillRunning", nil)
+}
 
 // TrayStillRunning says "AndroFuse keeps running in the tray, so remembered phones stay connected."
 // in the language of msgs.
@@ -4130,7 +5664,9 @@ func (msgs Messages) TrayStillRunning() string {
 
 // TrayStopAssistant says "Stop the local assistant"
 // in the language the app shows.
-func TrayStopAssistant() string { return In(i18n.Locale()).TrayStopAssistant() }
+func TrayStopAssistant() string {
+	return Catalog.Say("TrayStopAssistant", nil)
+}
 
 // TrayStopAssistant says "Stop the local assistant"
 // in the language of msgs.
@@ -4140,7 +5676,9 @@ func (msgs Messages) TrayStopAssistant() string {
 
 // UpdateAuto says "Install updates automatically"
 // in the language the app shows.
-func UpdateAuto() string { return In(i18n.Locale()).UpdateAuto() }
+func UpdateAuto() string {
+	return Catalog.Say("UpdateAuto", nil)
+}
 
 // UpdateAuto says "Install updates automatically"
 // in the language of msgs.
@@ -4150,7 +5688,9 @@ func (msgs Messages) UpdateAuto() string {
 
 // UpdateAutoSub says "Only while no picture is open"
 // in the language the app shows.
-func UpdateAutoSub() string { return In(i18n.Locale()).UpdateAutoSub() }
+func UpdateAutoSub() string {
+	return Catalog.Say("UpdateAutoSub", nil)
+}
 
 // UpdateAutoSub says "Only while no picture is open"
 // in the language of msgs.
@@ -4160,7 +5700,9 @@ func (msgs Messages) UpdateAutoSub() string {
 
 // UpdateCheck says "Check for updates"
 // in the language the app shows.
-func UpdateCheck() string { return In(i18n.Locale()).UpdateCheck() }
+func UpdateCheck() string {
+	return Catalog.Say("UpdateCheck", nil)
+}
 
 // UpdateCheck says "Check for updates"
 // in the language of msgs.
@@ -4170,7 +5712,9 @@ func (msgs Messages) UpdateCheck() string {
 
 // UpdateChecking says "Checking for updates…"
 // in the language the app shows.
-func UpdateChecking() string { return In(i18n.Locale()).UpdateChecking() }
+func UpdateChecking() string {
+	return Catalog.Say("UpdateChecking", nil)
+}
 
 // UpdateChecking says "Checking for updates…"
 // in the language of msgs.
@@ -4180,7 +5724,9 @@ func (msgs Messages) UpdateChecking() string {
 
 // UpdateDaily says "Check every day"
 // in the language the app shows.
-func UpdateDaily() string { return In(i18n.Locale()).UpdateDaily() }
+func UpdateDaily() string {
+	return Catalog.Say("UpdateDaily", nil)
+}
 
 // UpdateDaily says "Check every day"
 // in the language of msgs.
@@ -4190,7 +5736,9 @@ func (msgs Messages) UpdateDaily() string {
 
 // UpdateFound says "AndroFuse {version} is available"
 // in the language the app shows.
-func UpdateFound(version string) string { return In(i18n.Locale()).UpdateFound(version) }
+func UpdateFound(version string) string {
+	return Catalog.Say("UpdateFound", map[string]any{"version": version})
+}
 
 // UpdateFound says "AndroFuse {version} is available"
 // in the language of msgs.
@@ -4200,7 +5748,9 @@ func (msgs Messages) UpdateFound(version string) string {
 
 // UpdateIdle says "When idle"
 // in the language the app shows.
-func UpdateIdle() string { return In(i18n.Locale()).UpdateIdle() }
+func UpdateIdle() string {
+	return Catalog.Say("UpdateIdle", nil)
+}
 
 // UpdateIdle says "When idle"
 // in the language of msgs.
@@ -4210,7 +5760,9 @@ func (msgs Messages) UpdateIdle() string {
 
 // UpdateInstall says "Install and restart"
 // in the language the app shows.
-func UpdateInstall() string { return In(i18n.Locale()).UpdateInstall() }
+func UpdateInstall() string {
+	return Catalog.Say("UpdateInstall", nil)
+}
 
 // UpdateInstall says "Install and restart"
 // in the language of msgs.
@@ -4220,7 +5772,9 @@ func (msgs Messages) UpdateInstall() string {
 
 // UpdateInstalling says "Installing {version}…"
 // in the language the app shows.
-func UpdateInstalling(version string) string { return In(i18n.Locale()).UpdateInstalling(version) }
+func UpdateInstalling(version string) string {
+	return Catalog.Say("UpdateInstalling", map[string]any{"version": version})
+}
 
 // UpdateInstalling says "Installing {version}…"
 // in the language of msgs.
@@ -4230,7 +5784,9 @@ func (msgs Messages) UpdateInstalling(version string) string {
 
 // UpdateLastCheck says "Last checked {time} · packages are signed and verified"
 // in the language the app shows.
-func UpdateLastCheck(time_ string) string { return In(i18n.Locale()).UpdateLastCheck(time_) }
+func UpdateLastCheck(time_ string) string {
+	return Catalog.Say("UpdateLastCheck", map[string]any{"time": time_})
+}
 
 // UpdateLastCheck says "Last checked {time} · packages are signed and verified"
 // in the language of msgs.
@@ -4240,7 +5796,9 @@ func (msgs Messages) UpdateLastCheck(time_ string) string {
 
 // UpdateNever says "Never"
 // in the language the app shows.
-func UpdateNever() string { return In(i18n.Locale()).UpdateNever() }
+func UpdateNever() string {
+	return Catalog.Say("UpdateNever", nil)
+}
 
 // UpdateNever says "Never"
 // in the language of msgs.
@@ -4250,7 +5808,9 @@ func (msgs Messages) UpdateNever() string {
 
 // UpdateNight says "At 3:00"
 // in the language the app shows.
-func UpdateNight() string { return In(i18n.Locale()).UpdateNight() }
+func UpdateNight() string {
+	return Catalog.Say("UpdateNight", nil)
+}
 
 // UpdateNight says "At 3:00"
 // in the language of msgs.
@@ -4260,7 +5820,9 @@ func (msgs Messages) UpdateNight() string {
 
 // UpdateUnavailable says "Updates come with the installer"
 // in the language the app shows.
-func UpdateUnavailable() string { return In(i18n.Locale()).UpdateUnavailable() }
+func UpdateUnavailable() string {
+	return Catalog.Say("UpdateUnavailable", nil)
+}
 
 // UpdateUnavailable says "Updates come with the installer"
 // in the language of msgs.
@@ -4270,7 +5832,9 @@ func (msgs Messages) UpdateUnavailable() string {
 
 // UpdateUnavailableSub says "This copy can't update itself (a development build, or a folder it can't write to)"
 // in the language the app shows.
-func UpdateUnavailableSub() string { return In(i18n.Locale()).UpdateUnavailableSub() }
+func UpdateUnavailableSub() string {
+	return Catalog.Say("UpdateUnavailableSub", nil)
+}
 
 // UpdateUnavailableSub says "This copy can't update itself (a development build, or a folder it can't write to)"
 // in the language of msgs.
@@ -4280,7 +5844,9 @@ func (msgs Messages) UpdateUnavailableSub() string {
 
 // UpdateUpToDate says "AndroFuse is up to date"
 // in the language the app shows.
-func UpdateUpToDate() string { return In(i18n.Locale()).UpdateUpToDate() }
+func UpdateUpToDate() string {
+	return Catalog.Say("UpdateUpToDate", nil)
+}
 
 // UpdateUpToDate says "AndroFuse is up to date"
 // in the language of msgs.
@@ -4290,7 +5856,9 @@ func (msgs Messages) UpdateUpToDate() string {
 
 // VMAndroid says "Android 16"
 // in the language the app shows.
-func VMAndroid() string { return In(i18n.Locale()).VMAndroid() }
+func VMAndroid() string {
+	return Catalog.Say("VMAndroid", nil)
+}
 
 // VMAndroid says "Android 16"
 // in the language of msgs.
@@ -4300,7 +5868,9 @@ func (msgs Messages) VMAndroid() string {
 
 // VMDelete says "Delete"
 // in the language the app shows.
-func VMDelete() string { return In(i18n.Locale()).VMDelete() }
+func VMDelete() string {
+	return Catalog.Say("VMDelete", nil)
+}
 
 // VMDelete says "Delete"
 // in the language of msgs.
@@ -4310,7 +5880,9 @@ func (msgs Messages) VMDelete() string {
 
 // VMDeleteBtn says "Delete…"
 // in the language the app shows.
-func VMDeleteBtn() string { return In(i18n.Locale()).VMDeleteBtn() }
+func VMDeleteBtn() string {
+	return Catalog.Say("VMDeleteBtn", nil)
+}
 
 // VMDeleteBtn says "Delete…"
 // in the language of msgs.
@@ -4320,7 +5892,9 @@ func (msgs Messages) VMDeleteBtn() string {
 
 // VMDeleteSub says "Frees the space; you can download it again"
 // in the language the app shows.
-func VMDeleteSub() string { return In(i18n.Locale()).VMDeleteSub() }
+func VMDeleteSub() string {
+	return Catalog.Say("VMDeleteSub", nil)
+}
 
 // VMDeleteSub says "Frees the space; you can download it again"
 // in the language of msgs.
@@ -4330,7 +5904,9 @@ func (msgs Messages) VMDeleteSub() string {
 
 // VMLead says "Run Android apps on this computer without a phone."
 // in the language the app shows.
-func VMLead() string { return In(i18n.Locale()).VMLead() }
+func VMLead() string {
+	return Catalog.Say("VMLead", nil)
+}
 
 // VMLead says "Run Android apps on this computer without a phone."
 // in the language of msgs.
@@ -4340,7 +5916,9 @@ func (msgs Messages) VMLead() string {
 
 // VMNative says "runs natively, no translation"
 // in the language the app shows.
-func VMNative() string { return In(i18n.Locale()).VMNative() }
+func VMNative() string {
+	return Catalog.Say("VMNative", nil)
+}
 
 // VMNative says "runs natively, no translation"
 // in the language of msgs.
@@ -4350,7 +5928,9 @@ func (msgs Messages) VMNative() string {
 
 // VMSection says "Android"
 // in the language the app shows.
-func VMSection() string { return In(i18n.Locale()).VMSection() }
+func VMSection() string {
+	return Catalog.Say("VMSection", nil)
+}
 
 // VMSection says "Android"
 // in the language of msgs.
@@ -4360,7 +5940,9 @@ func (msgs Messages) VMSection() string {
 
 // VMSize says "{gb} GB"
 // in the language the app shows.
-func VMSize(gb string) string { return In(i18n.Locale()).VMSize(gb) }
+func VMSize(gb string) string {
+	return Catalog.Say("VMSize", map[string]any{"gb": gb})
+}
 
 // VMSize says "{gb} GB"
 // in the language of msgs.
@@ -4370,7 +5952,9 @@ func (msgs Messages) VMSize(gb string) string {
 
 // VMStateRunningNow says "Running"
 // in the language the app shows.
-func VMStateRunningNow() string { return In(i18n.Locale()).VMStateRunningNow() }
+func VMStateRunningNow() string {
+	return Catalog.Say("VMStateRunningNow", nil)
+}
 
 // VMStateRunningNow says "Running"
 // in the language of msgs.
@@ -4380,7 +5964,9 @@ func (msgs Messages) VMStateRunningNow() string {
 
 // VMTitle says "Android on this PC"
 // in the language the app shows.
-func VMTitle() string { return In(i18n.Locale()).VMTitle() }
+func VMTitle() string {
+	return Catalog.Say("VMTitle", nil)
+}
 
 // VMTitle says "Android on this PC"
 // in the language of msgs.
@@ -4390,7 +5976,9 @@ func (msgs Messages) VMTitle() string {
 
 // WayDirect says "Direct"
 // in the language the app shows.
-func WayDirect() string { return In(i18n.Locale()).WayDirect() }
+func WayDirect() string {
+	return Catalog.Say("WayDirect", nil)
+}
 
 // WayDirect says "Direct"
 // in the language of msgs.
@@ -4400,7 +5988,9 @@ func (msgs Messages) WayDirect() string {
 
 // WayRelayed says "Relayed"
 // in the language the app shows.
-func WayRelayed() string { return In(i18n.Locale()).WayRelayed() }
+func WayRelayed() string {
+	return Catalog.Say("WayRelayed", nil)
+}
 
 // WayRelayed says "Relayed"
 // in the language of msgs.
@@ -4410,7 +6000,9 @@ func (msgs Messages) WayRelayed() string {
 
 // NetSidebar says "Cross-network · {state}"
 // in the language the app shows.
-func NetSidebar(state string) string { return In(i18n.Locale()).NetSidebar(state) }
+func NetSidebar(state string) string {
+	return Catalog.Say("NetSidebar", map[string]any{"state": state})
+}
 
 // NetSidebar says "Cross-network · {state}"
 // in the language of msgs.
@@ -4420,7 +6012,9 @@ func (msgs Messages) NetSidebar(state string) string {
 
 // FirstConnectTitle says "{name} is connected over USB for the first time"
 // in the language the app shows.
-func FirstConnectTitle(name string) string { return In(i18n.Locale()).FirstConnectTitle(name) }
+func FirstConnectTitle(name string) string {
+	return Catalog.Say("FirstConnectTitle", map[string]any{"name": name})
+}
 
 // FirstConnectTitle says "{name} is connected over USB for the first time"
 // in the language of msgs.
@@ -4430,7 +6024,9 @@ func (msgs Messages) FirstConnectTitle(name string) string {
 
 // FirstConnectSub says "AndroFuse Companion adds notifications, clipboard, files, and staying connected after USB is unplugged."
 // in the language the app shows.
-func FirstConnectSub() string { return In(i18n.Locale()).FirstConnectSub() }
+func FirstConnectSub() string {
+	return Catalog.Say("FirstConnectSub", nil)
+}
 
 // FirstConnectSub says "AndroFuse Companion adds notifications, clipboard, files, and staying connected after USB is unplugged."
 // in the language of msgs.
@@ -4440,7 +6036,9 @@ func (msgs Messages) FirstConnectSub() string {
 
 // FirstConnectInstall says "Install AndroFuse Companion"
 // in the language the app shows.
-func FirstConnectInstall() string { return In(i18n.Locale()).FirstConnectInstall() }
+func FirstConnectInstall() string {
+	return Catalog.Say("FirstConnectInstall", nil)
+}
 
 // FirstConnectInstall says "Install AndroFuse Companion"
 // in the language of msgs.
@@ -4450,7 +6048,9 @@ func (msgs Messages) FirstConnectInstall() string {
 
 // FirstConnectJoin says "Join the network \"{name}\""
 // in the language the app shows.
-func FirstConnectJoin(name string) string { return In(i18n.Locale()).FirstConnectJoin(name) }
+func FirstConnectJoin(name string) string {
+	return Catalog.Say("FirstConnectJoin", map[string]any{"name": name})
+}
 
 // FirstConnectJoin says "Join the network \"{name}\""
 // in the language of msgs.
@@ -4460,7 +6060,9 @@ func (msgs Messages) FirstConnectJoin(name string) string {
 
 // FirstConnectLater says "Not now"
 // in the language the app shows.
-func FirstConnectLater() string { return In(i18n.Locale()).FirstConnectLater() }
+func FirstConnectLater() string {
+	return Catalog.Say("FirstConnectLater", nil)
+}
 
 // FirstConnectLater says "Not now"
 // in the language of msgs.
@@ -4470,7 +6072,9 @@ func (msgs Messages) FirstConnectLater() string {
 
 // FirstConnectContinue says "Continue"
 // in the language the app shows.
-func FirstConnectContinue() string { return In(i18n.Locale()).FirstConnectContinue() }
+func FirstConnectContinue() string {
+	return Catalog.Say("FirstConnectContinue", nil)
+}
 
 // FirstConnectContinue says "Continue"
 // in the language of msgs.
@@ -4480,7 +6084,9 @@ func (msgs Messages) FirstConnectContinue() string {
 
 // PhoneADBTitle says "Wireless debugging"
 // in the language the app shows.
-func PhoneADBTitle() string { return In(i18n.Locale()).PhoneADBTitle() }
+func PhoneADBTitle() string {
+	return Catalog.Say("PhoneADBTitle", nil)
+}
 
 // PhoneADBTitle says "Wireless debugging"
 // in the language of msgs.
@@ -4490,7 +6096,9 @@ func (msgs Messages) PhoneADBTitle() string {
 
 // PhoneADBPort says "Port {port, number, ::group-off}"
 // in the language the app shows.
-func PhoneADBPort(port int) string { return In(i18n.Locale()).PhoneADBPort(port) }
+func PhoneADBPort(port int) string {
+	return Catalog.Say("PhoneADBPort", map[string]any{"port": port})
+}
 
 // PhoneADBPort says "Port {port, number, ::group-off}"
 // in the language of msgs.
@@ -4500,7 +6108,9 @@ func (msgs Messages) PhoneADBPort(port int) string {
 
 // PhoneADBPortSub says "Found automatically; the paired computer can use it"
 // in the language the app shows.
-func PhoneADBPortSub() string { return In(i18n.Locale()).PhoneADBPortSub() }
+func PhoneADBPortSub() string {
+	return Catalog.Say("PhoneADBPortSub", nil)
+}
 
 // PhoneADBPortSub says "Found automatically; the paired computer can use it"
 // in the language of msgs.
@@ -4510,7 +6120,9 @@ func (msgs Messages) PhoneADBPortSub() string {
 
 // PhoneADBNoWifi says "Not available on mobile data"
 // in the language the app shows.
-func PhoneADBNoWifi() string { return In(i18n.Locale()).PhoneADBNoWifi() }
+func PhoneADBNoWifi() string {
+	return Catalog.Say("PhoneADBNoWifi", nil)
+}
 
 // PhoneADBNoWifi says "Not available on mobile data"
 // in the language of msgs.
@@ -4520,7 +6132,9 @@ func (msgs Messages) PhoneADBNoWifi() string {
 
 // PhoneADBNoWifiSub says "On mobile data, the computer can still show this phone with Share screen while both are in the same network"
 // in the language the app shows.
-func PhoneADBNoWifiSub() string { return In(i18n.Locale()).PhoneADBNoWifiSub() }
+func PhoneADBNoWifiSub() string {
+	return Catalog.Say("PhoneADBNoWifiSub", nil)
+}
 
 // PhoneADBNoWifiSub says "On mobile data, the computer can still show this phone with Share screen while both are in the same network"
 // in the language of msgs.
@@ -4530,7 +6144,9 @@ func (msgs Messages) PhoneADBNoWifiSub() string {
 
 // PhoneADBOff says "Wireless debugging is off"
 // in the language the app shows.
-func PhoneADBOff() string { return In(i18n.Locale()).PhoneADBOff() }
+func PhoneADBOff() string {
+	return Catalog.Say("PhoneADBOff", nil)
+}
 
 // PhoneADBOff says "Wireless debugging is off"
 // in the language of msgs.
@@ -4540,7 +6156,9 @@ func (msgs Messages) PhoneADBOff() string {
 
 // PhoneADBOffSub says "Turn it on under Settings › Developer options › Wireless debugging"
 // in the language the app shows.
-func PhoneADBOffSub() string { return In(i18n.Locale()).PhoneADBOffSub() }
+func PhoneADBOffSub() string {
+	return Catalog.Say("PhoneADBOffSub", nil)
+}
 
 // PhoneADBOffSub says "Turn it on under Settings › Developer options › Wireless debugging"
 // in the language of msgs.
@@ -4550,7 +6168,9 @@ func (msgs Messages) PhoneADBOffSub() string {
 
 // PermScreenShare says "Screen, DeX and app windows without Wireless debugging"
 // in the language the app shows.
-func PermScreenShare() string { return In(i18n.Locale()).PermScreenShare() }
+func PermScreenShare() string {
+	return Catalog.Say("PermScreenShare", nil)
+}
 
 // PermScreenShare says "Screen, DeX and app windows without Wireless debugging"
 // in the language of msgs.
@@ -4560,7 +6180,9 @@ func (msgs Messages) PermScreenShare() string {
 
 // PermScreenShareSub says "On by default · lets paired computers show and control this phone through Enhanced mode"
 // in the language the app shows.
-func PermScreenShareSub() string { return In(i18n.Locale()).PermScreenShareSub() }
+func PermScreenShareSub() string {
+	return Catalog.Say("PermScreenShareSub", nil)
+}
 
 // PermScreenShareSub says "On by default · lets paired computers show and control this phone through Enhanced mode"
 // in the language of msgs.
@@ -4570,7 +6192,9 @@ func (msgs Messages) PermScreenShareSub() string {
 
 // ShareScreen says "Phone screen through the Companion"
 // in the language the app shows.
-func ShareScreen() string { return In(i18n.Locale()).ShareScreen() }
+func ShareScreen() string {
+	return Catalog.Say("ShareScreen", nil)
+}
 
 // ShareScreen says "Phone screen through the Companion"
 // in the language of msgs.
@@ -4580,7 +6204,9 @@ func (msgs Messages) ShareScreen() string {
 
 // FailSeeLogs says "Settings › About and updates › Save logs has the details."
 // in the language the app shows.
-func FailSeeLogs() string { return In(i18n.Locale()).FailSeeLogs() }
+func FailSeeLogs() string {
+	return Catalog.Say("FailSeeLogs", nil)
+}
 
 // FailSeeLogs says "Settings › About and updates › Save logs has the details."
 // in the language of msgs.
@@ -4590,7 +6216,9 @@ func (msgs Messages) FailSeeLogs() string {
 
 // FailCamera says "Couldn't open the phone's camera. If another app is using it, close that app and try again."
 // in the language the app shows.
-func FailCamera() string { return In(i18n.Locale()).FailCamera() }
+func FailCamera() string {
+	return Catalog.Say("FailCamera", nil)
+}
 
 // FailCamera says "Couldn't open the phone's camera. If another app is using it, close that app and try again."
 // in the language of msgs.
@@ -4600,7 +6228,9 @@ func (msgs Messages) FailCamera() string {
 
 // FailScreen says "Couldn't show the phone's screen. Check that it's still connected and try again."
 // in the language the app shows.
-func FailScreen() string { return In(i18n.Locale()).FailScreen() }
+func FailScreen() string {
+	return Catalog.Say("FailScreen", nil)
+}
 
 // FailScreen says "Couldn't show the phone's screen. Check that it's still connected and try again."
 // in the language of msgs.
@@ -4610,7 +6240,9 @@ func (msgs Messages) FailScreen() string {
 
 // FailDeX says "Couldn't start Samsung DeX. Check that the phone is still connected and try again."
 // in the language the app shows.
-func FailDeX() string { return In(i18n.Locale()).FailDeX() }
+func FailDeX() string {
+	return Catalog.Say("FailDeX", nil)
+}
 
 // FailDeX says "Couldn't start Samsung DeX. Check that the phone is still connected and try again."
 // in the language of msgs.
@@ -4620,7 +6252,9 @@ func (msgs Messages) FailDeX() string {
 
 // FailApp says "Couldn't open the app window. Check that the phone is still connected and try again."
 // in the language the app shows.
-func FailApp() string { return In(i18n.Locale()).FailApp() }
+func FailApp() string {
+	return Catalog.Say("FailApp", nil)
+}
 
 // FailApp says "Couldn't open the app window. Check that the phone is still connected and try again."
 // in the language of msgs.
@@ -4630,7 +6264,9 @@ func (msgs Messages) FailApp() string {
 
 // FailVM says "Android on this PC ran into a problem."
 // in the language the app shows.
-func FailVM() string { return In(i18n.Locale()).FailVM() }
+func FailVM() string {
+	return Catalog.Say("FailVM", nil)
+}
 
 // FailVM says "Android on this PC ran into a problem."
 // in the language of msgs.
@@ -4640,7 +6276,9 @@ func (msgs Messages) FailVM() string {
 
 // FailEngine says "AndroFuse couldn't start one of its parts. Restarting AndroFuse may help."
 // in the language the app shows.
-func FailEngine() string { return In(i18n.Locale()).FailEngine() }
+func FailEngine() string {
+	return Catalog.Say("FailEngine", nil)
+}
 
 // FailEngine says "AndroFuse couldn't start one of its parts. Restarting AndroFuse may help."
 // in the language of msgs.
@@ -4650,7 +6288,9 @@ func (msgs Messages) FailEngine() string {
 
 // FailCompanion says "Couldn't reach AndroFuse on the phone."
 // in the language the app shows.
-func FailCompanion() string { return In(i18n.Locale()).FailCompanion() }
+func FailCompanion() string {
+	return Catalog.Say("FailCompanion", nil)
+}
 
 // FailCompanion says "Couldn't reach AndroFuse on the phone."
 // in the language of msgs.
@@ -4660,7 +6300,9 @@ func (msgs Messages) FailCompanion() string {
 
 // FailMic says "Couldn't send this computer's microphone to the phone."
 // in the language the app shows.
-func FailMic() string { return In(i18n.Locale()).FailMic() }
+func FailMic() string {
+	return Catalog.Say("FailMic", nil)
+}
 
 // FailMic says "Couldn't send this computer's microphone to the phone."
 // in the language of msgs.
@@ -4670,7 +6312,9 @@ func (msgs Messages) FailMic() string {
 
 // FailDevices says "Couldn't look for phones."
 // in the language the app shows.
-func FailDevices() string { return In(i18n.Locale()).FailDevices() }
+func FailDevices() string {
+	return Catalog.Say("FailDevices", nil)
+}
 
 // FailDevices says "Couldn't look for phones."
 // in the language of msgs.
@@ -4680,7 +6324,9 @@ func (msgs Messages) FailDevices() string {
 
 // StateAllowDebugging says "Allow debugging on the phone's screen"
 // in the language the app shows.
-func StateAllowDebugging() string { return In(i18n.Locale()).StateAllowDebugging() }
+func StateAllowDebugging() string {
+	return Catalog.Say("StateAllowDebugging", nil)
+}
 
 // StateAllowDebugging says "Allow debugging on the phone's screen"
 // in the language of msgs.
@@ -4690,7 +6336,9 @@ func (msgs Messages) StateAllowDebugging() string {
 
 // StateNotResponding says "Not responding"
 // in the language the app shows.
-func StateNotResponding() string { return In(i18n.Locale()).StateNotResponding() }
+func StateNotResponding() string {
+	return Catalog.Say("StateNotResponding", nil)
+}
 
 // StateNotResponding says "Not responding"
 // in the language of msgs.
@@ -4700,7 +6348,9 @@ func (msgs Messages) StateNotResponding() string {
 
 // CompanionUpdated says "Updated AndroFuse on {name}"
 // in the language the app shows.
-func CompanionUpdated(name string) string { return In(i18n.Locale()).CompanionUpdated(name) }
+func CompanionUpdated(name string) string {
+	return Catalog.Say("CompanionUpdated", map[string]any{"name": name})
+}
 
 // CompanionUpdated says "Updated AndroFuse on {name}"
 // in the language of msgs.
@@ -4710,7 +6360,9 @@ func (msgs Messages) CompanionUpdated(name string) string {
 
 // CompanionUpdateFailed says "Couldn't update AndroFuse on {name}."
 // in the language the app shows.
-func CompanionUpdateFailed(name string) string { return In(i18n.Locale()).CompanionUpdateFailed(name) }
+func CompanionUpdateFailed(name string) string {
+	return Catalog.Say("CompanionUpdateFailed", map[string]any{"name": name})
+}
 
 // CompanionUpdateFailed says "Couldn't update AndroFuse on {name}."
 // in the language of msgs.
@@ -4720,7 +6372,9 @@ func (msgs Messages) CompanionUpdateFailed(name string) string {
 
 // MeshPhoneJoinOwn says "Join a network"
 // in the language the app shows.
-func MeshPhoneJoinOwn() string { return In(i18n.Locale()).MeshPhoneJoinOwn() }
+func MeshPhoneJoinOwn() string {
+	return Catalog.Say("MeshPhoneJoinOwn", nil)
+}
 
 // MeshPhoneJoinOwn says "Join a network"
 // in the language of msgs.
@@ -4730,7 +6384,9 @@ func (msgs Messages) MeshPhoneJoinOwn() string {
 
 // CardConnecting says "Connecting to {name}…"
 // in the language the app shows.
-func CardConnecting(name string) string { return In(i18n.Locale()).CardConnecting(name) }
+func CardConnecting(name string) string {
+	return Catalog.Say("CardConnecting", map[string]any{"name": name})
+}
 
 // CardConnecting says "Connecting to {name}…"
 // in the language of msgs.
@@ -4740,7 +6396,9 @@ func (msgs Messages) CardConnecting(name string) string {
 
 // CardReaching says "Reaching {name} through your network…"
 // in the language the app shows.
-func CardReaching(name string) string { return In(i18n.Locale()).CardReaching(name) }
+func CardReaching(name string) string {
+	return Catalog.Say("CardReaching", map[string]any{"name": name})
+}
 
 // CardReaching says "Reaching {name} through your network…"
 // in the language of msgs.
@@ -4750,7 +6408,9 @@ func (msgs Messages) CardReaching(name string) string {
 
 // CardCantReach says "Couldn't reach {name}. Connect it to Wi-Fi with Wireless debugging on, or plug it in with USB."
 // in the language the app shows.
-func CardCantReach(name string) string { return In(i18n.Locale()).CardCantReach(name) }
+func CardCantReach(name string) string {
+	return Catalog.Say("CardCantReach", map[string]any{"name": name})
+}
 
 // CardCantReach says "Couldn't reach {name}. Connect it to Wi-Fi with Wireless debugging on, or plug it in with USB."
 // in the language of msgs.
@@ -4760,7 +6420,9 @@ func (msgs Messages) CardCantReach(name string) string {
 
 // FigCharging says "charging"
 // in the language the app shows.
-func FigCharging() string { return In(i18n.Locale()).FigCharging() }
+func FigCharging() string {
+	return Catalog.Say("FigCharging", nil)
+}
 
 // FigCharging says "charging"
 // in the language of msgs.
@@ -4770,7 +6432,9 @@ func (msgs Messages) FigCharging() string {
 
 // StateInNetwork says "In network"
 // in the language the app shows.
-func StateInNetwork() string { return In(i18n.Locale()).StateInNetwork() }
+func StateInNetwork() string {
+	return Catalog.Say("StateInNetwork", nil)
+}
 
 // StateInNetwork says "In network"
 // in the language of msgs.
@@ -4780,7 +6444,9 @@ func (msgs Messages) StateInNetwork() string {
 
 // RouteInNetwork says "In {name}"
 // in the language the app shows.
-func RouteInNetwork(name string) string { return In(i18n.Locale()).RouteInNetwork(name) }
+func RouteInNetwork(name string) string {
+	return Catalog.Say("RouteInNetwork", map[string]any{"name": name})
+}
 
 // RouteInNetwork says "In {name}"
 // in the language of msgs.
@@ -4790,7 +6456,9 @@ func (msgs Messages) RouteInNetwork(name string) string {
 
 // PhoneComputersTitle says "Paired computers"
 // in the language the app shows.
-func PhoneComputersTitle() string { return In(i18n.Locale()).PhoneComputersTitle() }
+func PhoneComputersTitle() string {
+	return Catalog.Say("PhoneComputersTitle", nil)
+}
 
 // PhoneComputersTitle says "Paired computers"
 // in the language of msgs.
@@ -4800,7 +6468,9 @@ func (msgs Messages) PhoneComputersTitle() string {
 
 // PhoneComputersNone says "No computer yet. Pair this phone from AndroFuse on your computer."
 // in the language the app shows.
-func PhoneComputersNone() string { return In(i18n.Locale()).PhoneComputersNone() }
+func PhoneComputersNone() string {
+	return Catalog.Say("PhoneComputersNone", nil)
+}
 
 // PhoneComputersNone says "No computer yet. Pair this phone from AndroFuse on your computer."
 // in the language of msgs.
@@ -4810,7 +6480,9 @@ func (msgs Messages) PhoneComputersNone() string {
 
 // PhoneComputerLastSeen says "Last connected · {when}"
 // in the language the app shows.
-func PhoneComputerLastSeen(when string) string { return In(i18n.Locale()).PhoneComputerLastSeen(when) }
+func PhoneComputerLastSeen(when string) string {
+	return Catalog.Say("PhoneComputerLastSeen", map[string]any{"when": when})
+}
 
 // PhoneComputerLastSeen says "Last connected · {when}"
 // in the language of msgs.
@@ -4820,7 +6492,9 @@ func (msgs Messages) PhoneComputerLastSeen(when string) string {
 
 // PhoneComputerMore says "More"
 // in the language the app shows.
-func PhoneComputerMore() string { return In(i18n.Locale()).PhoneComputerMore() }
+func PhoneComputerMore() string {
+	return Catalog.Say("PhoneComputerMore", nil)
+}
 
 // PhoneComputerMore says "More"
 // in the language of msgs.
@@ -4830,7 +6504,9 @@ func (msgs Messages) PhoneComputerMore() string {
 
 // PhoneComputerForget says "Forget this computer"
 // in the language the app shows.
-func PhoneComputerForget() string { return In(i18n.Locale()).PhoneComputerForget() }
+func PhoneComputerForget() string {
+	return Catalog.Say("PhoneComputerForget", nil)
+}
 
 // PhoneComputerForget says "Forget this computer"
 // in the language of msgs.
@@ -4840,7 +6516,9 @@ func (msgs Messages) PhoneComputerForget() string {
 
 // PhoneAboutTitle says "About"
 // in the language the app shows.
-func PhoneAboutTitle() string { return In(i18n.Locale()).PhoneAboutTitle() }
+func PhoneAboutTitle() string {
+	return Catalog.Say("PhoneAboutTitle", nil)
+}
 
 // PhoneAboutTitle says "About"
 // in the language of msgs.
@@ -4850,7 +6528,9 @@ func (msgs Messages) PhoneAboutTitle() string {
 
 // PhoneVersion says "Version {v}"
 // in the language the app shows.
-func PhoneVersion(v string) string { return In(i18n.Locale()).PhoneVersion(v) }
+func PhoneVersion(v string) string {
+	return Catalog.Say("PhoneVersion", map[string]any{"v": v})
+}
 
 // PhoneVersion says "Version {v}"
 // in the language of msgs.
@@ -4860,7 +6540,9 @@ func (msgs Messages) PhoneVersion(v string) string {
 
 // ActionUpdateCompanion says "Update AndroFuse Companion"
 // in the language the app shows.
-func ActionUpdateCompanion() string { return In(i18n.Locale()).ActionUpdateCompanion() }
+func ActionUpdateCompanion() string {
+	return Catalog.Say("ActionUpdateCompanion", nil)
+}
 
 // ActionUpdateCompanion says "Update AndroFuse Companion"
 // in the language of msgs.
@@ -4870,7 +6552,9 @@ func (msgs Messages) ActionUpdateCompanion() string {
 
 // ActionRepairCompanion says "Pair AndroFuse Companion again"
 // in the language the app shows.
-func ActionRepairCompanion() string { return In(i18n.Locale()).ActionRepairCompanion() }
+func ActionRepairCompanion() string {
+	return Catalog.Say("ActionRepairCompanion", nil)
+}
 
 // ActionRepairCompanion says "Pair AndroFuse Companion again"
 // in the language of msgs.
@@ -4880,7 +6564,9 @@ func (msgs Messages) ActionRepairCompanion() string {
 
 // ActionPairOnlyCompanion says "Pair AndroFuse Companion"
 // in the language the app shows.
-func ActionPairOnlyCompanion() string { return In(i18n.Locale()).ActionPairOnlyCompanion() }
+func ActionPairOnlyCompanion() string {
+	return Catalog.Say("ActionPairOnlyCompanion", nil)
+}
 
 // ActionPairOnlyCompanion says "Pair AndroFuse Companion"
 // in the language of msgs.
@@ -4890,7 +6576,9 @@ func (msgs Messages) ActionPairOnlyCompanion() string {
 
 // CompanionUpdating says "Updating AndroFuse on {name}…"
 // in the language the app shows.
-func CompanionUpdating(name string) string { return In(i18n.Locale()).CompanionUpdating(name) }
+func CompanionUpdating(name string) string {
+	return Catalog.Say("CompanionUpdating", map[string]any{"name": name})
+}
 
 // CompanionUpdating says "Updating AndroFuse on {name}…"
 // in the language of msgs.
@@ -4900,7 +6588,9 @@ func (msgs Messages) CompanionUpdating(name string) string {
 
 // CameraSwitching says "Switching to the {camera}…"
 // in the language the app shows.
-func CameraSwitching(camera string) string { return In(i18n.Locale()).CameraSwitching(camera) }
+func CameraSwitching(camera string) string {
+	return Catalog.Say("CameraSwitching", map[string]any{"camera": camera})
+}
 
 // CameraSwitching says "Switching to the {camera}…"
 // in the language of msgs.
@@ -4910,7 +6600,9 @@ func (msgs Messages) CameraSwitching(camera string) string {
 
 // StateStarting says "Starting"
 // in the language the app shows.
-func StateStarting() string { return In(i18n.Locale()).StateStarting() }
+func StateStarting() string {
+	return Catalog.Say("StateStarting", nil)
+}
 
 // StateStarting says "Starting"
 // in the language of msgs.
@@ -4920,7 +6612,9 @@ func (msgs Messages) StateStarting() string {
 
 // VMBootingAndroid says "Android is starting…"
 // in the language the app shows.
-func VMBootingAndroid() string { return In(i18n.Locale()).VMBootingAndroid() }
+func VMBootingAndroid() string {
+	return Catalog.Say("VMBootingAndroid", nil)
+}
 
 // VMBootingAndroid says "Android is starting…"
 // in the language of msgs.
@@ -4930,7 +6624,9 @@ func (msgs Messages) VMBootingAndroid() string {
 
 // PhoneTagline says "Use this phone with AndroFuse on your Windows PC"
 // in the language the app shows.
-func PhoneTagline() string { return In(i18n.Locale()).PhoneTagline() }
+func PhoneTagline() string {
+	return Catalog.Say("PhoneTagline", nil)
+}
 
 // PhoneTagline says "Use this phone with AndroFuse on your Windows PC"
 // in the language of msgs.
@@ -4940,7 +6636,9 @@ func (msgs Messages) PhoneTagline() string {
 
 // PhoneSectionConnection says "Connection"
 // in the language the app shows.
-func PhoneSectionConnection() string { return In(i18n.Locale()).PhoneSectionConnection() }
+func PhoneSectionConnection() string {
+	return Catalog.Say("PhoneSectionConnection", nil)
+}
 
 // PhoneSectionConnection says "Connection"
 // in the language of msgs.
@@ -4950,7 +6648,9 @@ func (msgs Messages) PhoneSectionConnection() string {
 
 // PhoneSectionSettings says "Settings"
 // in the language the app shows.
-func PhoneSectionSettings() string { return In(i18n.Locale()).PhoneSectionSettings() }
+func PhoneSectionSettings() string {
+	return Catalog.Say("PhoneSectionSettings", nil)
+}
 
 // PhoneSectionSettings says "Settings"
 // in the language of msgs.
@@ -4960,7 +6660,9 @@ func (msgs Messages) PhoneSectionSettings() string {
 
 // PhoneSectionMore says "More"
 // in the language the app shows.
-func PhoneSectionMore() string { return In(i18n.Locale()).PhoneSectionMore() }
+func PhoneSectionMore() string {
+	return Catalog.Say("PhoneSectionMore", nil)
+}
 
 // PhoneSectionMore says "More"
 // in the language of msgs.
@@ -4970,7 +6672,9 @@ func (msgs Messages) PhoneSectionMore() string {
 
 // PhoneNotifTitle says "Notifications"
 // in the language the app shows.
-func PhoneNotifTitle() string { return In(i18n.Locale()).PhoneNotifTitle() }
+func PhoneNotifTitle() string {
+	return Catalog.Say("PhoneNotifTitle", nil)
+}
 
 // PhoneNotifTitle says "Notifications"
 // in the language of msgs.
@@ -4980,7 +6684,9 @@ func (msgs Messages) PhoneNotifTitle() string {
 
 // PhoneNotifSub says "Manage AndroFuse's notifications in Android settings"
 // in the language the app shows.
-func PhoneNotifSub() string { return In(i18n.Locale()).PhoneNotifSub() }
+func PhoneNotifSub() string {
+	return Catalog.Say("PhoneNotifSub", nil)
+}
 
 // PhoneNotifSub says "Manage AndroFuse's notifications in Android settings"
 // in the language of msgs.
@@ -4990,7 +6696,9 @@ func (msgs Messages) PhoneNotifSub() string {
 
 // PhoneBatteryTitle says "Battery usage"
 // in the language the app shows.
-func PhoneBatteryTitle() string { return In(i18n.Locale()).PhoneBatteryTitle() }
+func PhoneBatteryTitle() string {
+	return Catalog.Say("PhoneBatteryTitle", nil)
+}
 
 // PhoneBatteryTitle says "Battery usage"
 // in the language of msgs.
@@ -5000,7 +6708,9 @@ func (msgs Messages) PhoneBatteryTitle() string {
 
 // PhoneBatteryOn says "Unrestricted · AndroFuse can keep running in the background"
 // in the language the app shows.
-func PhoneBatteryOn() string { return In(i18n.Locale()).PhoneBatteryOn() }
+func PhoneBatteryOn() string {
+	return Catalog.Say("PhoneBatteryOn", nil)
+}
 
 // PhoneBatteryOn says "Unrestricted · AndroFuse can keep running in the background"
 // in the language of msgs.
@@ -5010,7 +6720,9 @@ func (msgs Messages) PhoneBatteryOn() string {
 
 // PhoneBatteryOff says "Restricted · Android may pause AndroFuse in the background"
 // in the language the app shows.
-func PhoneBatteryOff() string { return In(i18n.Locale()).PhoneBatteryOff() }
+func PhoneBatteryOff() string {
+	return Catalog.Say("PhoneBatteryOff", nil)
+}
 
 // PhoneBatteryOff says "Restricted · Android may pause AndroFuse in the background"
 // in the language of msgs.
@@ -5020,7 +6732,9 @@ func (msgs Messages) PhoneBatteryOff() string {
 
 // BatteryRemindTitle says "Let AndroFuse run in the background"
 // in the language the app shows.
-func BatteryRemindTitle() string { return In(i18n.Locale()).BatteryRemindTitle() }
+func BatteryRemindTitle() string {
+	return Catalog.Say("BatteryRemindTitle", nil)
+}
 
 // BatteryRemindTitle says "Let AndroFuse run in the background"
 // in the language of msgs.
@@ -5030,7 +6744,9 @@ func (msgs Messages) BatteryRemindTitle() string {
 
 // BatteryRemindSub says "Set Battery to Unrestricted. Otherwise Android may pause AndroFuse when the screen is off, and your PC can't reach th…"
 // in the language the app shows.
-func BatteryRemindSub() string { return In(i18n.Locale()).BatteryRemindSub() }
+func BatteryRemindSub() string {
+	return Catalog.Say("BatteryRemindSub", nil)
+}
 
 // BatteryRemindSub says "Set Battery to Unrestricted. Otherwise Android may pause AndroFuse when the screen is off, and your PC can't reach th…"
 // in the language of msgs.
@@ -5040,7 +6756,9 @@ func (msgs Messages) BatteryRemindSub() string {
 
 // BatteryRemindAction says "Open battery settings"
 // in the language the app shows.
-func BatteryRemindAction() string { return In(i18n.Locale()).BatteryRemindAction() }
+func BatteryRemindAction() string {
+	return Catalog.Say("BatteryRemindAction", nil)
+}
 
 // BatteryRemindAction says "Open battery settings"
 // in the language of msgs.
@@ -5050,7 +6768,9 @@ func (msgs Messages) BatteryRemindAction() string {
 
 // MeshPhoneNotJoined says "Not in a network"
 // in the language the app shows.
-func MeshPhoneNotJoined() string { return In(i18n.Locale()).MeshPhoneNotJoined() }
+func MeshPhoneNotJoined() string {
+	return Catalog.Say("MeshPhoneNotJoined", nil)
+}
 
 // MeshPhoneNotJoined says "Not in a network"
 // in the language of msgs.
@@ -5060,7 +6780,9 @@ func (msgs Messages) MeshPhoneNotJoined() string {
 
 // FailConnect says "Couldn't connect to the phone."
 // in the language the app shows.
-func FailConnect() string { return In(i18n.Locale()).FailConnect() }
+func FailConnect() string {
+	return Catalog.Say("FailConnect", nil)
+}
 
 // FailConnect says "Couldn't connect to the phone."
 // in the language of msgs.
@@ -5070,7 +6792,9 @@ func (msgs Messages) FailConnect() string {
 
 // FailPair says "Pairing didn't go through."
 // in the language the app shows.
-func FailPair() string { return In(i18n.Locale()).FailPair() }
+func FailPair() string {
+	return Catalog.Say("FailPair", nil)
+}
 
 // FailPair says "Pairing didn't go through."
 // in the language of msgs.
@@ -5080,7 +6804,9 @@ func (msgs Messages) FailPair() string {
 
 // FailAssistant says "Couldn't change the local assistant."
 // in the language the app shows.
-func FailAssistant() string { return In(i18n.Locale()).FailAssistant() }
+func FailAssistant() string {
+	return Catalog.Say("FailAssistant", nil)
+}
 
 // FailAssistant says "Couldn't change the local assistant."
 // in the language of msgs.
@@ -5090,7 +6816,9 @@ func (msgs Messages) FailAssistant() string {
 
 // PhoneDaemonReady says "Enhanced mode active"
 // in the language the app shows.
-func PhoneDaemonReady() string { return In(i18n.Locale()).PhoneDaemonReady() }
+func PhoneDaemonReady() string {
+	return Catalog.Say("PhoneDaemonReady", nil)
+}
 
 // PhoneDaemonReady says "Enhanced mode active"
 // in the language of msgs.
@@ -5100,7 +6828,9 @@ func (msgs Messages) PhoneDaemonReady() string {
 
 // PhoneDaemonReadySub says "Samsung DeX, App windows, and phone screen work over both Wi-Fi and 5G until the phone restarts"
 // in the language the app shows.
-func PhoneDaemonReadySub() string { return In(i18n.Locale()).PhoneDaemonReadySub() }
+func PhoneDaemonReadySub() string {
+	return Catalog.Say("PhoneDaemonReadySub", nil)
+}
 
 // PhoneDaemonReadySub says "Samsung DeX, App windows, and phone screen work over both Wi-Fi and 5G until the phone restarts"
 // in the language of msgs.
@@ -5110,7 +6840,9 @@ func (msgs Messages) PhoneDaemonReadySub() string {
 
 // PhoneDaemonOff says "Enhanced mode inactive"
 // in the language the app shows.
-func PhoneDaemonOff() string { return In(i18n.Locale()).PhoneDaemonOff() }
+func PhoneDaemonOff() string {
+	return Catalog.Say("PhoneDaemonOff", nil)
+}
 
 // PhoneDaemonOff says "Enhanced mode inactive"
 // in the language of msgs.
@@ -5120,7 +6852,9 @@ func (msgs Messages) PhoneDaemonOff() string {
 
 // PhoneDaemonOffSub says "Plug this phone into the computer with USB once to start it. After a restart it needs that once more; Wireless debugg…"
 // in the language the app shows.
-func PhoneDaemonOffSub() string { return In(i18n.Locale()).PhoneDaemonOffSub() }
+func PhoneDaemonOffSub() string {
+	return Catalog.Say("PhoneDaemonOffSub", nil)
+}
 
 // PhoneDaemonOffSub says "Plug this phone into the computer with USB once to start it. After a restart it needs that once more; Wireless debugg…"
 // in the language of msgs.
@@ -5131,7 +6865,7 @@ func (msgs Messages) PhoneDaemonOffSub() string {
 // CardSwitchingCompanion says "Switching {name} to Companion…"
 // in the language the app shows.
 func CardSwitchingCompanion(name string) string {
-	return In(i18n.Locale()).CardSwitchingCompanion(name)
+	return Catalog.Say("CardSwitchingCompanion", map[string]any{"name": name})
 }
 
 // CardSwitchingCompanion says "Switching {name} to Companion…"
@@ -5142,7 +6876,9 @@ func (msgs Messages) CardSwitchingCompanion(name string) string {
 
 // SessionReconnecting says "Switching network… Reconnecting"
 // in the language the app shows.
-func SessionReconnecting() string { return In(i18n.Locale()).SessionReconnecting() }
+func SessionReconnecting() string {
+	return Catalog.Say("SessionReconnecting", nil)
+}
 
 // SessionReconnecting says "Switching network… Reconnecting"
 // in the language of msgs.
@@ -5152,7 +6888,9 @@ func (msgs Messages) SessionReconnecting() string {
 
 // SessionUpgradingADB says "Wi-Fi ADB returned · Upgrading stream…"
 // in the language the app shows.
-func SessionUpgradingADB() string { return In(i18n.Locale()).SessionUpgradingADB() }
+func SessionUpgradingADB() string {
+	return Catalog.Say("SessionUpgradingADB", nil)
+}
 
 // SessionUpgradingADB says "Wi-Fi ADB returned · Upgrading stream…"
 // in the language of msgs.
@@ -5163,7 +6901,7 @@ func (msgs Messages) SessionUpgradingADB() string {
 // SessionUpgradedADB says "Upgraded to {transport}"
 // in the language the app shows.
 func SessionUpgradedADB(transport string) string {
-	return In(i18n.Locale()).SessionUpgradedADB(transport)
+	return Catalog.Say("SessionUpgradedADB", map[string]any{"transport": transport})
 }
 
 // SessionUpgradedADB says "Upgraded to {transport}"
@@ -5175,7 +6913,7 @@ func (msgs Messages) SessionUpgradedADB(transport string) string {
 // SessionSwitchedADB says "Switched to {transport}"
 // in the language the app shows.
 func SessionSwitchedADB(transport string) string {
-	return In(i18n.Locale()).SessionSwitchedADB(transport)
+	return Catalog.Say("SessionSwitchedADB", map[string]any{"transport": transport})
 }
 
 // SessionSwitchedADB says "Switched to {transport}"
@@ -5186,7 +6924,9 @@ func (msgs Messages) SessionSwitchedADB(transport string) string {
 
 // SessionReconnectedCompanion says "Reconnected over Companion"
 // in the language the app shows.
-func SessionReconnectedCompanion() string { return In(i18n.Locale()).SessionReconnectedCompanion() }
+func SessionReconnectedCompanion() string {
+	return Catalog.Say("SessionReconnectedCompanion", nil)
+}
 
 // SessionReconnectedCompanion says "Reconnected over Companion"
 // in the language of msgs.
@@ -5196,7 +6936,9 @@ func (msgs Messages) SessionReconnectedCompanion() string {
 
 // ActionReconnectNow says "Reconnect"
 // in the language the app shows.
-func ActionReconnectNow() string { return In(i18n.Locale()).ActionReconnectNow() }
+func ActionReconnectNow() string {
+	return Catalog.Say("ActionReconnectNow", nil)
+}
 
 // ActionReconnectNow says "Reconnect"
 // in the language of msgs.
@@ -5207,7 +6949,7 @@ func (msgs Messages) ActionReconnectNow() string {
 // CardActivatingEnhanced says "Activating Enhanced mode on {name}…"
 // in the language the app shows.
 func CardActivatingEnhanced(name string) string {
-	return In(i18n.Locale()).CardActivatingEnhanced(name)
+	return Catalog.Say("CardActivatingEnhanced", map[string]any{"name": name})
 }
 
 // CardActivatingEnhanced says "Activating Enhanced mode on {name}…"
@@ -5218,7 +6960,9 @@ func (msgs Messages) CardActivatingEnhanced(name string) string {
 
 // PickerLoadingApps says "Loading apps from phone…"
 // in the language the app shows.
-func PickerLoadingApps() string { return In(i18n.Locale()).PickerLoadingApps() }
+func PickerLoadingApps() string {
+	return Catalog.Say("PickerLoadingApps", nil)
+}
 
 // PickerLoadingApps says "Loading apps from phone…"
 // in the language of msgs.
@@ -5228,7 +6972,9 @@ func (msgs Messages) PickerLoadingApps() string {
 
 // ActionReloadApps says "Reload apps, names and icons"
 // in the language the app shows.
-func ActionReloadApps() string { return In(i18n.Locale()).ActionReloadApps() }
+func ActionReloadApps() string {
+	return Catalog.Say("ActionReloadApps", nil)
+}
 
 // ActionReloadApps says "Reload apps, names and icons"
 // in the language of msgs.
@@ -5238,7 +6984,9 @@ func (msgs Messages) ActionReloadApps() string {
 
 // AppsLoadFailed says "Couldn't get this phone's apps with their names and icons."
 // in the language the app shows.
-func AppsLoadFailed() string { return In(i18n.Locale()).AppsLoadFailed() }
+func AppsLoadFailed() string {
+	return Catalog.Say("AppsLoadFailed", nil)
+}
 
 // AppsLoadFailed says "Couldn't get this phone's apps with their names and icons."
 // in the language of msgs.
@@ -5248,7 +6996,9 @@ func (msgs Messages) AppsLoadFailed() string {
 
 // NetworkPairConnect says "Pair & connect"
 // in the language the app shows.
-func NetworkPairConnect() string { return In(i18n.Locale()).NetworkPairConnect() }
+func NetworkPairConnect() string {
+	return Catalog.Say("NetworkPairConnect", nil)
+}
 
 // NetworkPairConnect says "Pair & connect"
 // in the language of msgs.
@@ -5258,7 +7008,9 @@ func (msgs Messages) NetworkPairConnect() string {
 
 // NetworkPairCardHint says "Sends a pairing prompt to the phone — no USB cable needed."
 // in the language the app shows.
-func NetworkPairCardHint() string { return In(i18n.Locale()).NetworkPairCardHint() }
+func NetworkPairCardHint() string {
+	return Catalog.Say("NetworkPairCardHint", nil)
+}
 
 // NetworkPairCardHint says "Sends a pairing prompt to the phone — no USB cable needed."
 // in the language of msgs.
@@ -5268,7 +7020,9 @@ func (msgs Messages) NetworkPairCardHint() string {
 
 // MeshPairStarting says "Reaching {name} over the network…"
 // in the language the app shows.
-func MeshPairStarting(name string) string { return In(i18n.Locale()).MeshPairStarting(name) }
+func MeshPairStarting(name string) string {
+	return Catalog.Say("MeshPairStarting", map[string]any{"name": name})
+}
 
 // MeshPairStarting says "Reaching {name} over the network…"
 // in the language of msgs.
@@ -5279,7 +7033,7 @@ func (msgs Messages) MeshPairStarting(name string) string {
 // MeshPairWaiting says "Tap {code} on {name} to finish pairing."
 // in the language the app shows.
 func MeshPairWaiting(name string, code string) string {
-	return In(i18n.Locale()).MeshPairWaiting(name, code)
+	return Catalog.Say("MeshPairWaiting", map[string]any{"name": name, "code": code})
 }
 
 // MeshPairWaiting says "Tap {code} on {name} to finish pairing."
@@ -5290,7 +7044,9 @@ func (msgs Messages) MeshPairWaiting(name string, code string) string {
 
 // MeshPairDeclined says "Pairing was declined on {name}."
 // in the language the app shows.
-func MeshPairDeclined(name string) string { return In(i18n.Locale()).MeshPairDeclined(name) }
+func MeshPairDeclined(name string) string {
+	return Catalog.Say("MeshPairDeclined", map[string]any{"name": name})
+}
 
 // MeshPairDeclined says "Pairing was declined on {name}."
 // in the language of msgs.
@@ -5300,7 +7056,9 @@ func (msgs Messages) MeshPairDeclined(name string) string {
 
 // MeshPairFailedHint says "No pairing confirmation from {name}. Open AndroFuse on your phone and try again."
 // in the language the app shows.
-func MeshPairFailedHint(name string) string { return In(i18n.Locale()).MeshPairFailedHint(name) }
+func MeshPairFailedHint(name string) string {
+	return Catalog.Say("MeshPairFailedHint", map[string]any{"name": name})
+}
 
 // MeshPairFailedHint says "No pairing confirmation from {name}. Open AndroFuse on your phone and try again."
 // in the language of msgs.
@@ -5310,7 +7068,9 @@ func (msgs Messages) MeshPairFailedHint(name string) string {
 
 // HomeMyPhones says "My phones"
 // in the language the app shows.
-func HomeMyPhones() string { return In(i18n.Locale()).HomeMyPhones() }
+func HomeMyPhones() string {
+	return Catalog.Say("HomeMyPhones", nil)
+}
 
 // HomeMyPhones says "My phones"
 // in the language of msgs.
@@ -5320,7 +7080,9 @@ func (msgs Messages) HomeMyPhones() string {
 
 // HomeMyPhonesSub says "Plug in a USB cable, or add a phone on your Wi-Fi or networks."
 // in the language the app shows.
-func HomeMyPhonesSub() string { return In(i18n.Locale()).HomeMyPhonesSub() }
+func HomeMyPhonesSub() string {
+	return Catalog.Say("HomeMyPhonesSub", nil)
+}
 
 // HomeMyPhonesSub says "Plug in a USB cable, or add a phone on your Wi-Fi or networks."
 // in the language of msgs.
@@ -5330,7 +7092,9 @@ func (msgs Messages) HomeMyPhonesSub() string {
 
 // HomeFoundNew says "Found nearby or in your networks"
 // in the language the app shows.
-func HomeFoundNew() string { return In(i18n.Locale()).HomeFoundNew() }
+func HomeFoundNew() string {
+	return Catalog.Say("HomeFoundNew", nil)
+}
 
 // HomeFoundNew says "Found nearby or in your networks"
 // in the language of msgs.
@@ -5340,7 +7104,9 @@ func (msgs Messages) HomeFoundNew() string {
 
 // HomeDiscoveredSameWifi says "Same Wi-Fi · not paired yet"
 // in the language the app shows.
-func HomeDiscoveredSameWifi() string { return In(i18n.Locale()).HomeDiscoveredSameWifi() }
+func HomeDiscoveredSameWifi() string {
+	return Catalog.Say("HomeDiscoveredSameWifi", nil)
+}
 
 // HomeDiscoveredSameWifi says "Same Wi-Fi · not paired yet"
 // in the language of msgs.
@@ -5350,7 +7116,9 @@ func (msgs Messages) HomeDiscoveredSameWifi() string {
 
 // HomeDiscoveredWifiHint says "Pair wirelessly without typing an address"
 // in the language the app shows.
-func HomeDiscoveredWifiHint() string { return In(i18n.Locale()).HomeDiscoveredWifiHint() }
+func HomeDiscoveredWifiHint() string {
+	return Catalog.Say("HomeDiscoveredWifiHint", nil)
+}
 
 // HomeDiscoveredWifiHint says "Pair wirelessly without typing an address"
 // in the language of msgs.
@@ -5360,7 +7128,9 @@ func (msgs Messages) HomeDiscoveredWifiHint() string {
 
 // HomeEmptyTitle says "No phones added yet"
 // in the language the app shows.
-func HomeEmptyTitle() string { return In(i18n.Locale()).HomeEmptyTitle() }
+func HomeEmptyTitle() string {
+	return Catalog.Say("HomeEmptyTitle", nil)
+}
 
 // HomeEmptyTitle says "No phones added yet"
 // in the language of msgs.
@@ -5370,7 +7140,9 @@ func (msgs Messages) HomeEmptyTitle() string {
 
 // HomeEmptySub says "Plug in a USB cable, or click Add a phone to connect over Wi-Fi or across networks."
 // in the language the app shows.
-func HomeEmptySub() string { return In(i18n.Locale()).HomeEmptySub() }
+func HomeEmptySub() string {
+	return Catalog.Say("HomeEmptySub", nil)
+}
 
 // HomeEmptySub says "Plug in a USB cable, or click Add a phone to connect over Wi-Fi or across networks."
 // in the language of msgs.
@@ -5380,7 +7152,9 @@ func (msgs Messages) HomeEmptySub() string {
 
 // NavAddPhone says "Add a phone"
 // in the language the app shows.
-func NavAddPhone() string { return In(i18n.Locale()).NavAddPhone() }
+func NavAddPhone() string {
+	return Catalog.Say("NavAddPhone", nil)
+}
 
 // NavAddPhone says "Add a phone"
 // in the language of msgs.
@@ -5390,7 +7164,9 @@ func (msgs Messages) NavAddPhone() string {
 
 // ADBDownloadingTitle says "Preparing phone connection tools… {pct}%"
 // in the language the app shows.
-func ADBDownloadingTitle(pct int) string { return In(i18n.Locale()).ADBDownloadingTitle(pct) }
+func ADBDownloadingTitle(pct int) string {
+	return Catalog.Say("ADBDownloadingTitle", map[string]any{"pct": pct})
+}
 
 // ADBDownloadingTitle says "Preparing phone connection tools… {pct}%"
 // in the language of msgs.
@@ -5400,7 +7176,9 @@ func (msgs Messages) ADBDownloadingTitle(pct int) string {
 
 // ADBDownloadingSub says "Downloading required components for USB and Wi-Fi connections. Phones in your networks can already be paired below."
 // in the language the app shows.
-func ADBDownloadingSub() string { return In(i18n.Locale()).ADBDownloadingSub() }
+func ADBDownloadingSub() string {
+	return Catalog.Say("ADBDownloadingSub", nil)
+}
 
 // ADBDownloadingSub says "Downloading required components for USB and Wi-Fi connections. Phones in your networks can already be paired below."
 // in the language of msgs.
@@ -5410,7 +7188,9 @@ func (msgs Messages) ADBDownloadingSub() string {
 
 // ADBDownloadFailedTitle says "Couldn't download phone connection tools"
 // in the language the app shows.
-func ADBDownloadFailedTitle() string { return In(i18n.Locale()).ADBDownloadFailedTitle() }
+func ADBDownloadFailedTitle() string {
+	return Catalog.Say("ADBDownloadFailedTitle", nil)
+}
 
 // ADBDownloadFailedTitle says "Couldn't download phone connection tools"
 // in the language of msgs.
@@ -5420,7 +7200,9 @@ func (msgs Messages) ADBDownloadFailedTitle() string {
 
 // ADBDownloadFailedSub says "Check your internet connection and try again. Phones in your networks can still be paired below."
 // in the language the app shows.
-func ADBDownloadFailedSub() string { return In(i18n.Locale()).ADBDownloadFailedSub() }
+func ADBDownloadFailedSub() string {
+	return Catalog.Say("ADBDownloadFailedSub", nil)
+}
 
 // ADBDownloadFailedSub says "Check your internet connection and try again. Phones in your networks can still be paired below."
 // in the language of msgs.
@@ -5430,7 +7212,9 @@ func (msgs Messages) ADBDownloadFailedSub() string {
 
 // ADBActionDownload says "Download"
 // in the language the app shows.
-func ADBActionDownload() string { return In(i18n.Locale()).ADBActionDownload() }
+func ADBActionDownload() string {
+	return Catalog.Say("ADBActionDownload", nil)
+}
 
 // ADBActionDownload says "Download"
 // in the language of msgs.
@@ -5440,7 +7224,9 @@ func (msgs Messages) ADBActionDownload() string {
 
 // ADBActionRetry says "Retry"
 // in the language the app shows.
-func ADBActionRetry() string { return In(i18n.Locale()).ADBActionRetry() }
+func ADBActionRetry() string {
+	return Catalog.Say("ADBActionRetry", nil)
+}
 
 // ADBActionRetry says "Retry"
 // in the language of msgs.
@@ -5450,7 +7236,9 @@ func (msgs Messages) ADBActionRetry() string {
 
 // USBAuthBannerTitle says "Allow connection on your phone"
 // in the language the app shows.
-func USBAuthBannerTitle() string { return In(i18n.Locale()).USBAuthBannerTitle() }
+func USBAuthBannerTitle() string {
+	return Catalog.Say("USBAuthBannerTitle", nil)
+}
 
 // USBAuthBannerTitle says "Allow connection on your phone"
 // in the language of msgs.
@@ -5460,7 +7248,9 @@ func (msgs Messages) USBAuthBannerTitle() string {
 
 // USBAuthBannerSub says "{name} is plugged in over USB. Check \"Always allow from this computer\" and tap Allow on your phone."
 // in the language the app shows.
-func USBAuthBannerSub(name string) string { return In(i18n.Locale()).USBAuthBannerSub(name) }
+func USBAuthBannerSub(name string) string {
+	return Catalog.Say("USBAuthBannerSub", map[string]any{"name": name})
+}
 
 // USBAuthBannerSub says "{name} is plugged in over USB. Check \"Always allow from this computer\" and tap Allow on your phone."
 // in the language of msgs.
@@ -5470,7 +7260,9 @@ func (msgs Messages) USBAuthBannerSub(name string) string {
 
 // CardEnhancedReady says "Enhanced mode active"
 // in the language the app shows.
-func CardEnhancedReady() string { return In(i18n.Locale()).CardEnhancedReady() }
+func CardEnhancedReady() string {
+	return Catalog.Say("CardEnhancedReady", nil)
+}
 
 // CardEnhancedReady says "Enhanced mode active"
 // in the language of msgs.
@@ -5480,7 +7272,9 @@ func (msgs Messages) CardEnhancedReady() string {
 
 // CardEnhancedWifiHint says "Wireless debugging is on · AndroFuse starts Enhanced mode over it once, then turns it off"
 // in the language the app shows.
-func CardEnhancedWifiHint() string { return In(i18n.Locale()).CardEnhancedWifiHint() }
+func CardEnhancedWifiHint() string {
+	return Catalog.Say("CardEnhancedWifiHint", nil)
+}
 
 // CardEnhancedWifiHint says "Wireless debugging is on · AndroFuse starts Enhanced mode over it once, then turns it off"
 // in the language of msgs.
@@ -5490,7 +7284,9 @@ func (msgs Messages) CardEnhancedWifiHint() string {
 
 // CardEnhancedNeedsSetup says "Enhanced mode stopped (the phone restarted) · plug it in with USB once to start it again"
 // in the language the app shows.
-func CardEnhancedNeedsSetup() string { return In(i18n.Locale()).CardEnhancedNeedsSetup() }
+func CardEnhancedNeedsSetup() string {
+	return Catalog.Say("CardEnhancedNeedsSetup", nil)
+}
 
 // CardEnhancedNeedsSetup says "Enhanced mode stopped (the phone restarted) · plug it in with USB once to start it again"
 // in the language of msgs.
@@ -5500,7 +7296,9 @@ func (msgs Messages) CardEnhancedNeedsSetup() string {
 
 // ActionViewScreen says "Phone screen"
 // in the language the app shows.
-func ActionViewScreen() string { return In(i18n.Locale()).ActionViewScreen() }
+func ActionViewScreen() string {
+	return Catalog.Say("ActionViewScreen", nil)
+}
 
 // ActionViewScreen says "Phone screen"
 // in the language of msgs.
@@ -5510,7 +7308,9 @@ func (msgs Messages) ActionViewScreen() string {
 
 // ActionActivateEnhanced says "Activate Enhanced mode"
 // in the language the app shows.
-func ActionActivateEnhanced() string { return In(i18n.Locale()).ActionActivateEnhanced() }
+func ActionActivateEnhanced() string {
+	return Catalog.Say("ActionActivateEnhanced", nil)
+}
 
 // ActionActivateEnhanced says "Activate Enhanced mode"
 // in the language of msgs.
@@ -5520,7 +7320,9 @@ func (msgs Messages) ActionActivateEnhanced() string {
 
 // ActionPairNow says "Pair"
 // in the language the app shows.
-func ActionPairNow() string { return In(i18n.Locale()).ActionPairNow() }
+func ActionPairNow() string {
+	return Catalog.Say("ActionPairNow", nil)
+}
 
 // ActionPairNow says "Pair"
 // in the language of msgs.
@@ -5530,7 +7332,9 @@ func (msgs Messages) ActionPairNow() string {
 
 // ActionLater says "Later"
 // in the language the app shows.
-func ActionLater() string { return In(i18n.Locale()).ActionLater() }
+func ActionLater() string {
+	return Catalog.Say("ActionLater", nil)
+}
 
 // ActionLater says "Later"
 // in the language of msgs.
@@ -5540,7 +7344,9 @@ func (msgs Messages) ActionLater() string {
 
 // WizardTitle says "Add a phone"
 // in the language the app shows.
-func WizardTitle() string { return In(i18n.Locale()).WizardTitle() }
+func WizardTitle() string {
+	return Catalog.Say("WizardTitle", nil)
+}
 
 // WizardTitle says "Add a phone"
 // in the language of msgs.
@@ -5550,7 +7356,9 @@ func (msgs Messages) WizardTitle() string {
 
 // WizardSubtitle says "Choose the easiest way right now"
 // in the language the app shows.
-func WizardSubtitle() string { return In(i18n.Locale()).WizardSubtitle() }
+func WizardSubtitle() string {
+	return Catalog.Say("WizardSubtitle", nil)
+}
 
 // WizardSubtitle says "Choose the easiest way right now"
 // in the language of msgs.
@@ -5560,7 +7368,9 @@ func (msgs Messages) WizardSubtitle() string {
 
 // WizardTabUSB says "USB cable"
 // in the language the app shows.
-func WizardTabUSB() string { return In(i18n.Locale()).WizardTabUSB() }
+func WizardTabUSB() string {
+	return Catalog.Say("WizardTabUSB", nil)
+}
 
 // WizardTabUSB says "USB cable"
 // in the language of msgs.
@@ -5570,7 +7380,9 @@ func (msgs Messages) WizardTabUSB() string {
 
 // WizardTabUSBSub says "Best for first time"
 // in the language the app shows.
-func WizardTabUSBSub() string { return In(i18n.Locale()).WizardTabUSBSub() }
+func WizardTabUSBSub() string {
+	return Catalog.Say("WizardTabUSBSub", nil)
+}
 
 // WizardTabUSBSub says "Best for first time"
 // in the language of msgs.
@@ -5580,7 +7392,9 @@ func (msgs Messages) WizardTabUSBSub() string {
 
 // WizardTabWifi says "Same Wi-Fi"
 // in the language the app shows.
-func WizardTabWifi() string { return In(i18n.Locale()).WizardTabWifi() }
+func WizardTabWifi() string {
+	return Catalog.Say("WizardTabWifi", nil)
+}
 
 // WizardTabWifi says "Same Wi-Fi"
 // in the language of msgs.
@@ -5590,7 +7404,9 @@ func (msgs Messages) WizardTabWifi() string {
 
 // WizardTabWifiSub says "No cable, auto-discovered"
 // in the language the app shows.
-func WizardTabWifiSub() string { return In(i18n.Locale()).WizardTabWifiSub() }
+func WizardTabWifiSub() string {
+	return Catalog.Say("WizardTabWifiSub", nil)
+}
 
 // WizardTabWifiSub says "No cable, auto-discovered"
 // in the language of msgs.
@@ -5600,7 +7416,9 @@ func (msgs Messages) WizardTabWifiSub() string {
 
 // WizardTabMesh says "Cross-network"
 // in the language the app shows.
-func WizardTabMesh() string { return In(i18n.Locale()).WizardTabMesh() }
+func WizardTabMesh() string {
+	return Catalog.Say("WizardTabMesh", nil)
+}
 
 // WizardTabMesh says "Cross-network"
 // in the language of msgs.
@@ -5610,7 +7428,9 @@ func (msgs Messages) WizardTabMesh() string {
 
 // WizardTabMeshSub says "Away or on 5G"
 // in the language the app shows.
-func WizardTabMeshSub() string { return In(i18n.Locale()).WizardTabMeshSub() }
+func WizardTabMeshSub() string {
+	return Catalog.Say("WizardTabMeshSub", nil)
+}
 
 // WizardTabMeshSub says "Away or on 5G"
 // in the language of msgs.
@@ -5620,7 +7440,9 @@ func (msgs Messages) WizardTabMeshSub() string {
 
 // WizardUSBStep1Title says "Connect your phone with a USB cable"
 // in the language the app shows.
-func WizardUSBStep1Title() string { return In(i18n.Locale()).WizardUSBStep1Title() }
+func WizardUSBStep1Title() string {
+	return Catalog.Say("WizardUSBStep1Title", nil)
+}
 
 // WizardUSBStep1Title says "Connect your phone with a USB cable"
 // in the language of msgs.
@@ -5630,7 +7452,9 @@ func (msgs Messages) WizardUSBStep1Title() string {
 
 // WizardUSBStep1Sub says "If needed, open Settings › About phone, tap Build number 7 times, then turn on USB debugging in Developer options."
 // in the language the app shows.
-func WizardUSBStep1Sub() string { return In(i18n.Locale()).WizardUSBStep1Sub() }
+func WizardUSBStep1Sub() string {
+	return Catalog.Say("WizardUSBStep1Sub", nil)
+}
 
 // WizardUSBStep1Sub says "If needed, open Settings › About phone, tap Build number 7 times, then turn on USB debugging in Developer options."
 // in the language of msgs.
@@ -5640,7 +7464,9 @@ func (msgs Messages) WizardUSBStep1Sub() string {
 
 // WizardUSBStep2Title says "Tap Allow on your phone"
 // in the language the app shows.
-func WizardUSBStep2Title() string { return In(i18n.Locale()).WizardUSBStep2Title() }
+func WizardUSBStep2Title() string {
+	return Catalog.Say("WizardUSBStep2Title", nil)
+}
 
 // WizardUSBStep2Title says "Tap Allow on your phone"
 // in the language of msgs.
@@ -5650,7 +7476,9 @@ func (msgs Messages) WizardUSBStep2Title() string {
 
 // WizardUSBStep2Sub says "Check \"Always allow from this computer\" so future USB connections work immediately."
 // in the language the app shows.
-func WizardUSBStep2Sub() string { return In(i18n.Locale()).WizardUSBStep2Sub() }
+func WizardUSBStep2Sub() string {
+	return Catalog.Say("WizardUSBStep2Sub", nil)
+}
 
 // WizardUSBStep2Sub says "Check \"Always allow from this computer\" so future USB connections work immediately."
 // in the language of msgs.
@@ -5660,7 +7488,9 @@ func (msgs Messages) WizardUSBStep2Sub() string {
 
 // WizardUSBStep3Title says "Optional: Install AndroFuse on your phone"
 // in the language the app shows.
-func WizardUSBStep3Title() string { return In(i18n.Locale()).WizardUSBStep3Title() }
+func WizardUSBStep3Title() string {
+	return Catalog.Say("WizardUSBStep3Title", nil)
+}
 
 // WizardUSBStep3Title says "Optional: Install AndroFuse on your phone"
 // in the language of msgs.
@@ -5670,7 +7500,9 @@ func (msgs Messages) WizardUSBStep3Title() string {
 
 // WizardUSBStep3Sub says "Unlocks clipboard, notifications, file transfer, wireless handoff, and cross-network connection."
 // in the language the app shows.
-func WizardUSBStep3Sub() string { return In(i18n.Locale()).WizardUSBStep3Sub() }
+func WizardUSBStep3Sub() string {
+	return Catalog.Say("WizardUSBStep3Sub", nil)
+}
 
 // WizardUSBStep3Sub says "Unlocks clipboard, notifications, file transfer, wireless handoff, and cross-network connection."
 // in the language of msgs.
@@ -5680,7 +7512,9 @@ func (msgs Messages) WizardUSBStep3Sub() string {
 
 // WizardUSBWaiting says "Waiting for a USB phone…"
 // in the language the app shows.
-func WizardUSBWaiting() string { return In(i18n.Locale()).WizardUSBWaiting() }
+func WizardUSBWaiting() string {
+	return Catalog.Say("WizardUSBWaiting", nil)
+}
 
 // WizardUSBWaiting says "Waiting for a USB phone…"
 // in the language of msgs.
@@ -5690,7 +7524,9 @@ func (msgs Messages) WizardUSBWaiting() string {
 
 // WizardWifiStep1Title says "Keep your phone and PC on the same Wi-Fi"
 // in the language the app shows.
-func WizardWifiStep1Title() string { return In(i18n.Locale()).WizardWifiStep1Title() }
+func WizardWifiStep1Title() string {
+	return Catalog.Say("WizardWifiStep1Title", nil)
+}
 
 // WizardWifiStep1Title says "Keep your phone and PC on the same Wi-Fi"
 // in the language of msgs.
@@ -5700,7 +7536,9 @@ func (msgs Messages) WizardWifiStep1Title() string {
 
 // WizardWifiStep1Sub says "Open Settings › Developer options › Wireless debugging on your phone and tap Pair device with pairing code."
 // in the language the app shows.
-func WizardWifiStep1Sub() string { return In(i18n.Locale()).WizardWifiStep1Sub() }
+func WizardWifiStep1Sub() string {
+	return Catalog.Say("WizardWifiStep1Sub", nil)
+}
 
 // WizardWifiStep1Sub says "Open Settings › Developer options › Wireless debugging on your phone and tap Pair device with pairing code."
 // in the language of msgs.
@@ -5710,7 +7548,9 @@ func (msgs Messages) WizardWifiStep1Sub() string {
 
 // WizardWifiPairFound says "Ready to pair — enter the 6-digit code from your phone"
 // in the language the app shows.
-func WizardWifiPairFound() string { return In(i18n.Locale()).WizardWifiPairFound() }
+func WizardWifiPairFound() string {
+	return Catalog.Say("WizardWifiPairFound", nil)
+}
 
 // WizardWifiPairFound says "Ready to pair — enter the 6-digit code from your phone"
 // in the language of msgs.
@@ -5720,7 +7560,9 @@ func (msgs Messages) WizardWifiPairFound() string {
 
 // WizardWifiNone says "No pairing window detected on Wi-Fi yet. Tap \"Pair device with pairing code\" on your phone."
 // in the language the app shows.
-func WizardWifiNone() string { return In(i18n.Locale()).WizardWifiNone() }
+func WizardWifiNone() string {
+	return Catalog.Say("WizardWifiNone", nil)
+}
 
 // WizardWifiNone says "No pairing window detected on Wi-Fi yet. Tap \"Pair device with pairing code\" on your phone."
 // in the language of msgs.
@@ -5730,7 +7572,9 @@ func (msgs Messages) WizardWifiNone() string {
 
 // WizardMeshStep1Title says "Open AndroFuse on your phone and join the same network"
 // in the language the app shows.
-func WizardMeshStep1Title() string { return In(i18n.Locale()).WizardMeshStep1Title() }
+func WizardMeshStep1Title() string {
+	return Catalog.Say("WizardMeshStep1Title", nil)
+}
 
 // WizardMeshStep1Title says "Open AndroFuse on your phone and join the same network"
 // in the language of msgs.
@@ -5740,7 +7584,9 @@ func (msgs Messages) WizardMeshStep1Title() string {
 
 // WizardMeshStep1Sub says "No same Wi-Fi or USB debugging required; works even on mobile data."
 // in the language the app shows.
-func WizardMeshStep1Sub() string { return In(i18n.Locale()).WizardMeshStep1Sub() }
+func WizardMeshStep1Sub() string {
+	return Catalog.Say("WizardMeshStep1Sub", nil)
+}
 
 // WizardMeshStep1Sub says "No same Wi-Fi or USB debugging required; works even on mobile data."
 // in the language of msgs.
@@ -5750,7 +7596,9 @@ func (msgs Messages) WizardMeshStep1Sub() string {
 
 // WizardMeshNone says "No new phones seen in your joined networks right now."
 // in the language the app shows.
-func WizardMeshNone() string { return In(i18n.Locale()).WizardMeshNone() }
+func WizardMeshNone() string {
+	return Catalog.Say("WizardMeshNone", nil)
+}
 
 // WizardMeshNone says "No new phones seen in your joined networks right now."
 // in the language of msgs.
@@ -5760,7 +7608,9 @@ func (msgs Messages) WizardMeshNone() string {
 
 // WizardMeshNeedNet says "Join or add a network in Settings › Network first."
 // in the language the app shows.
-func WizardMeshNeedNet() string { return In(i18n.Locale()).WizardMeshNeedNet() }
+func WizardMeshNeedNet() string {
+	return Catalog.Say("WizardMeshNeedNet", nil)
+}
 
 // WizardMeshNeedNet says "Join or add a network in Settings › Network first."
 // in the language of msgs.
@@ -5770,7 +7620,9 @@ func (msgs Messages) WizardMeshNeedNet() string {
 
 // WizardOpenNetSettings says "Open Network settings"
 // in the language the app shows.
-func WizardOpenNetSettings() string { return In(i18n.Locale()).WizardOpenNetSettings() }
+func WizardOpenNetSettings() string {
+	return Catalog.Say("WizardOpenNetSettings", nil)
+}
 
 // WizardOpenNetSettings says "Open Network settings"
 // in the language of msgs.
@@ -5780,7 +7632,9 @@ func (msgs Messages) WizardOpenNetSettings() string {
 
 // WizardAdvancedTitle says "Advanced: Connect by address and port"
 // in the language the app shows.
-func WizardAdvancedTitle() string { return In(i18n.Locale()).WizardAdvancedTitle() }
+func WizardAdvancedTitle() string {
+	return Catalog.Say("WizardAdvancedTitle", nil)
+}
 
 // WizardAdvancedTitle says "Advanced: Connect by address and port"
 // in the language of msgs.
@@ -5790,7 +7644,9 @@ func (msgs Messages) WizardAdvancedTitle() string {
 
 // ActivateTitle says "Activate Enhanced mode on {name}"
 // in the language the app shows.
-func ActivateTitle(name string) string { return In(i18n.Locale()).ActivateTitle(name) }
+func ActivateTitle(name string) string {
+	return Catalog.Say("ActivateTitle", map[string]any{"name": name})
+}
 
 // ActivateTitle says "Activate Enhanced mode on {name}"
 // in the language of msgs.
@@ -5800,7 +7656,9 @@ func (msgs Messages) ActivateTitle(name string) string {
 
 // ActivateSub says "Unlocks Samsung DeX, App windows, and full control over both Wi-Fi and 5G until the phone restarts."
 // in the language the app shows.
-func ActivateSub() string { return In(i18n.Locale()).ActivateSub() }
+func ActivateSub() string {
+	return Catalog.Say("ActivateSub", nil)
+}
 
 // ActivateSub says "Unlocks Samsung DeX, App windows, and full control over both Wi-Fi and 5G until the phone restarts."
 // in the language of msgs.
@@ -5810,7 +7668,9 @@ func (msgs Messages) ActivateSub() string {
 
 // ActivateDoneTitle says "Enhanced mode is ready"
 // in the language the app shows.
-func ActivateDoneTitle() string { return In(i18n.Locale()).ActivateDoneTitle() }
+func ActivateDoneTitle() string {
+	return Catalog.Say("ActivateDoneTitle", nil)
+}
 
 // ActivateDoneTitle says "Enhanced mode is ready"
 // in the language of msgs.
@@ -5820,7 +7680,9 @@ func (msgs Messages) ActivateDoneTitle() string {
 
 // ActivateDoneSub says "Samsung DeX and App windows are now unlocked."
 // in the language the app shows.
-func ActivateDoneSub() string { return In(i18n.Locale()).ActivateDoneSub() }
+func ActivateDoneSub() string {
+	return Catalog.Say("ActivateDoneSub", nil)
+}
 
 // ActivateDoneSub says "Samsung DeX and App windows are now unlocked."
 // in the language of msgs.
@@ -5830,7 +7692,9 @@ func (msgs Messages) ActivateDoneSub() string {
 
 // ActivateOpenNow says "Continue"
 // in the language the app shows.
-func ActivateOpenNow() string { return In(i18n.Locale()).ActivateOpenNow() }
+func ActivateOpenNow() string {
+	return Catalog.Say("ActivateOpenNow", nil)
+}
 
 // ActivateOpenNow says "Continue"
 // in the language of msgs.
@@ -5840,7 +7704,9 @@ func (msgs Messages) ActivateOpenNow() string {
 
 // ChipWifiOn says "Phone on Wi-Fi"
 // in the language the app shows.
-func ChipWifiOn() string { return In(i18n.Locale()).ChipWifiOn() }
+func ChipWifiOn() string {
+	return Catalog.Say("ChipWifiOn", nil)
+}
 
 // ChipWifiOn says "Phone on Wi-Fi"
 // in the language of msgs.
@@ -5850,7 +7716,9 @@ func (msgs Messages) ChipWifiOn() string {
 
 // ChipCellularOn says "Phone on mobile data"
 // in the language the app shows.
-func ChipCellularOn() string { return In(i18n.Locale()).ChipCellularOn() }
+func ChipCellularOn() string {
+	return Catalog.Say("ChipCellularOn", nil)
+}
 
 // ChipCellularOn says "Phone on mobile data"
 // in the language of msgs.
@@ -5860,7 +7728,9 @@ func (msgs Messages) ChipCellularOn() string {
 
 // ChipWirelessADBOn says "Wireless debugging on"
 // in the language the app shows.
-func ChipWirelessADBOn() string { return In(i18n.Locale()).ChipWirelessADBOn() }
+func ChipWirelessADBOn() string {
+	return Catalog.Say("ChipWirelessADBOn", nil)
+}
 
 // ChipWirelessADBOn says "Wireless debugging on"
 // in the language of msgs.
@@ -5870,7 +7740,9 @@ func (msgs Messages) ChipWirelessADBOn() string {
 
 // ChipWirelessADBOff says "Wireless debugging off"
 // in the language the app shows.
-func ChipWirelessADBOff() string { return In(i18n.Locale()).ChipWirelessADBOff() }
+func ChipWirelessADBOff() string {
+	return Catalog.Say("ChipWirelessADBOff", nil)
+}
 
 // ChipWirelessADBOff says "Wireless debugging off"
 // in the language of msgs.
@@ -5880,7 +7752,9 @@ func (msgs Messages) ChipWirelessADBOff() string {
 
 // ChipPairWindowFound says "Pairing window ready"
 // in the language the app shows.
-func ChipPairWindowFound() string { return In(i18n.Locale()).ChipPairWindowFound() }
+func ChipPairWindowFound() string {
+	return Catalog.Say("ChipPairWindowFound", nil)
+}
 
 // ChipPairWindowFound says "Pairing window ready"
 // in the language of msgs.
@@ -5890,7 +7764,9 @@ func (msgs Messages) ChipPairWindowFound() string {
 
 // ChipWaitingPairWindow says "Waiting for pairing window…"
 // in the language the app shows.
-func ChipWaitingPairWindow() string { return In(i18n.Locale()).ChipWaitingPairWindow() }
+func ChipWaitingPairWindow() string {
+	return Catalog.Say("ChipWaitingPairWindow", nil)
+}
 
 // ChipWaitingPairWindow says "Waiting for pairing window…"
 // in the language of msgs.
@@ -5900,7 +7776,9 @@ func (msgs Messages) ChipWaitingPairWindow() string {
 
 // ChipAutoActivating says "Connecting automatically to activate Enhanced mode…"
 // in the language the app shows.
-func ChipAutoActivating() string { return In(i18n.Locale()).ChipAutoActivating() }
+func ChipAutoActivating() string {
+	return Catalog.Say("ChipAutoActivating", nil)
+}
 
 // ChipAutoActivating says "Connecting automatically to activate Enhanced mode…"
 // in the language of msgs.
@@ -5910,7 +7788,9 @@ func (msgs Messages) ChipAutoActivating() string {
 
 // ActivateWifiPairStep1 says "Open Wireless debugging › Pair device with pairing code on your phone"
 // in the language the app shows.
-func ActivateWifiPairStep1() string { return In(i18n.Locale()).ActivateWifiPairStep1() }
+func ActivateWifiPairStep1() string {
+	return Catalog.Say("ActivateWifiPairStep1", nil)
+}
 
 // ActivateWifiPairStep1 says "Open Wireless debugging › Pair device with pairing code on your phone"
 // in the language of msgs.
@@ -5920,7 +7800,9 @@ func (msgs Messages) ActivateWifiPairStep1() string {
 
 // ActivateWifiPairStep1Sub says "AndroFuse detects the pairing window automatically — just enter the 6-digit code below."
 // in the language the app shows.
-func ActivateWifiPairStep1Sub() string { return In(i18n.Locale()).ActivateWifiPairStep1Sub() }
+func ActivateWifiPairStep1Sub() string {
+	return Catalog.Say("ActivateWifiPairStep1Sub", nil)
+}
 
 // ActivateWifiPairStep1Sub says "AndroFuse detects the pairing window automatically — just enter the 6-digit code below."
 // in the language of msgs.
@@ -5930,7 +7812,9 @@ func (msgs Messages) ActivateWifiPairStep1Sub() string {
 
 // ActivateWifiPairStep2 says "Enter the 6-digit pairing code"
 // in the language the app shows.
-func ActivateWifiPairStep2() string { return In(i18n.Locale()).ActivateWifiPairStep2() }
+func ActivateWifiPairStep2() string {
+	return Catalog.Say("ActivateWifiPairStep2", nil)
+}
 
 // ActivateWifiPairStep2 says "Enter the 6-digit pairing code"
 // in the language of msgs.
@@ -5940,7 +7824,9 @@ func (msgs Messages) ActivateWifiPairStep2() string {
 
 // ActivateWifiPairBtn says "Pair & activate"
 // in the language the app shows.
-func ActivateWifiPairBtn() string { return In(i18n.Locale()).ActivateWifiPairBtn() }
+func ActivateWifiPairBtn() string {
+	return Catalog.Say("ActivateWifiPairBtn", nil)
+}
 
 // ActivateWifiPairBtn says "Pair & activate"
 // in the language of msgs.
@@ -5950,7 +7836,9 @@ func (msgs Messages) ActivateWifiPairBtn() string {
 
 // ActivateWifiOffOptionA says "Or turn on Wireless debugging for a moment"
 // in the language the app shows.
-func ActivateWifiOffOptionA() string { return In(i18n.Locale()).ActivateWifiOffOptionA() }
+func ActivateWifiOffOptionA() string {
+	return Catalog.Say("ActivateWifiOffOptionA", nil)
+}
 
 // ActivateWifiOffOptionA says "Or turn on Wireless debugging for a moment"
 // in the language of msgs.
@@ -5960,7 +7848,9 @@ func (msgs Messages) ActivateWifiOffOptionA() string {
 
 // ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging. Once Enhanced mode runs, AndroFuse turns it off again."
 // in the language the app shows.
-func ActivateWifiOffOptionASub() string { return In(i18n.Locale()).ActivateWifiOffOptionASub() }
+func ActivateWifiOffOptionASub() string {
+	return Catalog.Say("ActivateWifiOffOptionASub", nil)
+}
 
 // ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging. Once Enhanced mode runs, AndroFuse turns it off again."
 // in the language of msgs.
@@ -5970,7 +7860,9 @@ func (msgs Messages) ActivateWifiOffOptionASub() string {
 
 // ActivateUSBSub says "Plug in a USB cable and tap Allow once — activation completes automatically, then you can unplug."
 // in the language the app shows.
-func ActivateUSBSub() string { return In(i18n.Locale()).ActivateUSBSub() }
+func ActivateUSBSub() string {
+	return Catalog.Say("ActivateUSBSub", nil)
+}
 
 // ActivateUSBSub says "Plug in a USB cable and tap Allow once — activation completes automatically, then you can unplug."
 // in the language of msgs.
@@ -5980,7 +7872,9 @@ func (msgs Messages) ActivateUSBSub() string {
 
 // ActivateOptionUSBBrief says "Or plug in a USB cable"
 // in the language the app shows.
-func ActivateOptionUSBBrief() string { return In(i18n.Locale()).ActivateOptionUSBBrief() }
+func ActivateOptionUSBBrief() string {
+	return Catalog.Say("ActivateOptionUSBBrief", nil)
+}
 
 // ActivateOptionUSBBrief says "Or plug in a USB cable"
 // in the language of msgs.
@@ -5990,7 +7884,9 @@ func (msgs Messages) ActivateOptionUSBBrief() string {
 
 // ActivateCellularTitle says "Why a one-time setup is needed on mobile data"
 // in the language the app shows.
-func ActivateCellularTitle() string { return In(i18n.Locale()).ActivateCellularTitle() }
+func ActivateCellularTitle() string {
+	return Catalog.Say("ActivateCellularTitle", nil)
+}
 
 // ActivateCellularTitle says "Why a one-time setup is needed on mobile data"
 // in the language of msgs.
@@ -6000,7 +7896,9 @@ func (msgs Messages) ActivateCellularTitle() string {
 
 // ActivateCellularBody says "Android lets an app start Enhanced mode only over adb, so after each phone restart it needs a USB cable once (or Wire…"
 // in the language the app shows.
-func ActivateCellularBody() string { return In(i18n.Locale()).ActivateCellularBody() }
+func ActivateCellularBody() string {
+	return Catalog.Say("ActivateCellularBody", nil)
+}
 
 // ActivateCellularBody says "Android lets an app start Enhanced mode only over adb, so after each phone restart it needs a USB cable once (or Wire…"
 // in the language of msgs.
@@ -6010,7 +7908,9 @@ func (msgs Messages) ActivateCellularBody() string {
 
 // AppAtMainScreen says "Already on the app's main screen"
 // in the language the app shows.
-func AppAtMainScreen() string { return In(i18n.Locale()).AppAtMainScreen() }
+func AppAtMainScreen() string {
+	return Catalog.Say("AppAtMainScreen", nil)
+}
 
 // AppAtMainScreen says "Already on the app's main screen"
 // in the language of msgs.
@@ -6020,7 +7920,9 @@ func (msgs Messages) AppAtMainScreen() string {
 
 // CardSuggestCompanion says "Wireless ADB is ready. Pair Enhanced mode to unlock 5G DeX and App windows."
 // in the language the app shows.
-func CardSuggestCompanion() string { return In(i18n.Locale()).CardSuggestCompanion() }
+func CardSuggestCompanion() string {
+	return Catalog.Say("CardSuggestCompanion", nil)
+}
 
 // CardSuggestCompanion says "Wireless ADB is ready. Pair Enhanced mode to unlock 5G DeX and App windows."
 // in the language of msgs.
@@ -6030,7 +7932,9 @@ func (msgs Messages) CardSuggestCompanion() string {
 
 // CardOfflineSuggestCompanion says "Wireless ADB was used before. Connect once over USB or Wi-Fi to pair Enhanced mode."
 // in the language the app shows.
-func CardOfflineSuggestCompanion() string { return In(i18n.Locale()).CardOfflineSuggestCompanion() }
+func CardOfflineSuggestCompanion() string {
+	return Catalog.Say("CardOfflineSuggestCompanion", nil)
+}
 
 // CardOfflineSuggestCompanion says "Wireless ADB was used before. Connect once over USB or Wi-Fi to pair Enhanced mode."
 // in the language of msgs.
@@ -6040,7 +7944,9 @@ func (msgs Messages) CardOfflineSuggestCompanion() string {
 
 // ActionPairEnhancedShort says "Pair Enhanced"
 // in the language the app shows.
-func ActionPairEnhancedShort() string { return In(i18n.Locale()).ActionPairEnhancedShort() }
+func ActionPairEnhancedShort() string {
+	return Catalog.Say("ActionPairEnhancedShort", nil)
+}
 
 // ActionPairEnhancedShort says "Pair Enhanced"
 // in the language of msgs.
@@ -6050,7 +7956,9 @@ func (msgs Messages) ActionPairEnhancedShort() string {
 
 // ActionMenuPairEnhanced says "Pair Enhanced mode…"
 // in the language the app shows.
-func ActionMenuPairEnhanced() string { return In(i18n.Locale()).ActionMenuPairEnhanced() }
+func ActionMenuPairEnhanced() string {
+	return Catalog.Say("ActionMenuPairEnhanced", nil)
+}
 
 // ActionMenuPairEnhanced says "Pair Enhanced mode…"
 // in the language of msgs.
@@ -6060,7 +7968,9 @@ func (msgs Messages) ActionMenuPairEnhanced() string {
 
 // ActionMenuRepairEnhanced says "Re-pair Enhanced mode…"
 // in the language the app shows.
-func ActionMenuRepairEnhanced() string { return In(i18n.Locale()).ActionMenuRepairEnhanced() }
+func ActionMenuRepairEnhanced() string {
+	return Catalog.Say("ActionMenuRepairEnhanced", nil)
+}
 
 // ActionMenuRepairEnhanced says "Re-pair Enhanced mode…"
 // in the language of msgs.
@@ -6070,7 +7980,9 @@ func (msgs Messages) ActionMenuRepairEnhanced() string {
 
 // ActionMenuPairADB says "Pair Wireless debugging (ADB)…"
 // in the language the app shows.
-func ActionMenuPairADB() string { return In(i18n.Locale()).ActionMenuPairADB() }
+func ActionMenuPairADB() string {
+	return Catalog.Say("ActionMenuPairADB", nil)
+}
 
 // ActionMenuPairADB says "Pair Wireless debugging (ADB)…"
 // in the language of msgs.
@@ -6080,7 +7992,9 @@ func (msgs Messages) ActionMenuPairADB() string {
 
 // ActionMenuRepairADB says "Re-pair Wireless debugging (ADB)…"
 // in the language the app shows.
-func ActionMenuRepairADB() string { return In(i18n.Locale()).ActionMenuRepairADB() }
+func ActionMenuRepairADB() string {
+	return Catalog.Say("ActionMenuRepairADB", nil)
+}
 
 // ActionMenuRepairADB says "Re-pair Wireless debugging (ADB)…"
 // in the language of msgs.
@@ -6090,7 +8004,9 @@ func (msgs Messages) ActionMenuRepairADB() string {
 
 // PairADBModalTitle says "Pair Wireless debugging on {name}"
 // in the language the app shows.
-func PairADBModalTitle(name string) string { return In(i18n.Locale()).PairADBModalTitle(name) }
+func PairADBModalTitle(name string) string {
+	return Catalog.Say("PairADBModalTitle", map[string]any{"name": name})
+}
 
 // PairADBModalTitle says "Pair Wireless debugging on {name}"
 // in the language of msgs.
@@ -6100,7 +8016,9 @@ func (msgs Messages) PairADBModalTitle(name string) string {
 
 // PairADBModalSub says "Pairs this computer with Wireless debugging so Wi-Fi connections and streaming start automatically without a USB cable."
 // in the language the app shows.
-func PairADBModalSub() string { return In(i18n.Locale()).PairADBModalSub() }
+func PairADBModalSub() string {
+	return Catalog.Say("PairADBModalSub", nil)
+}
 
 // PairADBModalSub says "Pairs this computer with Wireless debugging so Wi-Fi connections and streaming start automatically without a USB cable."
 // in the language of msgs.
@@ -6110,7 +8028,9 @@ func (msgs Messages) PairADBModalSub() string {
 
 // PairADBModalBtn says "Pair Wireless ADB"
 // in the language the app shows.
-func PairADBModalBtn() string { return In(i18n.Locale()).PairADBModalBtn() }
+func PairADBModalBtn() string {
+	return Catalog.Say("PairADBModalBtn", nil)
+}
 
 // PairADBModalBtn says "Pair Wireless ADB"
 // in the language of msgs.
@@ -6120,7 +8040,9 @@ func (msgs Messages) PairADBModalBtn() string {
 
 // PairADBDoneTitle says "Wireless debugging is paired"
 // in the language the app shows.
-func PairADBDoneTitle() string { return In(i18n.Locale()).PairADBDoneTitle() }
+func PairADBDoneTitle() string {
+	return Catalog.Say("PairADBDoneTitle", nil)
+}
 
 // PairADBDoneTitle says "Wireless debugging is paired"
 // in the language of msgs.
@@ -6130,7 +8052,9 @@ func (msgs Messages) PairADBDoneTitle() string {
 
 // PairADBDoneSub says "This computer can now connect automatically over Wi-Fi."
 // in the language the app shows.
-func PairADBDoneSub() string { return In(i18n.Locale()).PairADBDoneSub() }
+func PairADBDoneSub() string {
+	return Catalog.Say("PairADBDoneSub", nil)
+}
 
 // PairADBDoneSub says "This computer can now connect automatically over Wi-Fi."
 // in the language of msgs.
@@ -6140,7 +8064,9 @@ func (msgs Messages) PairADBDoneSub() string {
 
 // ActionDone says "Done"
 // in the language the app shows.
-func ActionDone() string { return In(i18n.Locale()).ActionDone() }
+func ActionDone() string {
+	return Catalog.Say("ActionDone", nil)
+}
 
 // ActionDone says "Done"
 // in the language of msgs.
@@ -6150,7 +8076,9 @@ func (msgs Messages) ActionDone() string {
 
 // EnhancedNeedsUSB says "Plug {name} in with USB once to bring its Enhanced mode up to date."
 // in the language the app shows.
-func EnhancedNeedsUSB(name string) string { return In(i18n.Locale()).EnhancedNeedsUSB(name) }
+func EnhancedNeedsUSB(name string) string {
+	return Catalog.Say("EnhancedNeedsUSB", map[string]any{"name": name})
+}
 
 // EnhancedNeedsUSB says "Plug {name} in with USB once to bring its Enhanced mode up to date."
 // in the language of msgs.
@@ -6160,7 +8088,9 @@ func (msgs Messages) EnhancedNeedsUSB(name string) string {
 
 // EnhancedModeLabel says "Enhanced mode"
 // in the language the app shows.
-func EnhancedModeLabel() string { return In(i18n.Locale()).EnhancedModeLabel() }
+func EnhancedModeLabel() string {
+	return Catalog.Say("EnhancedModeLabel", nil)
+}
 
 // EnhancedModeLabel says "Enhanced mode"
 // in the language of msgs.
@@ -6171,7 +8101,7 @@ func (msgs Messages) EnhancedModeLabel() string {
 // WirelessDebugTurnedOff says "Enhanced mode runs on {name}, so AndroFuse turned Wireless debugging off again."
 // in the language the app shows.
 func WirelessDebugTurnedOff(name string) string {
-	return In(i18n.Locale()).WirelessDebugTurnedOff(name)
+	return Catalog.Say("WirelessDebugTurnedOff", map[string]any{"name": name})
 }
 
 // WirelessDebugTurnedOff says "Enhanced mode runs on {name}, so AndroFuse turned Wireless debugging off again."
@@ -6182,7 +8112,9 @@ func (msgs Messages) WirelessDebugTurnedOff(name string) string {
 
 // PhoneADBNotNeeded says "Enhanced mode runs, so this phone does not need Wireless debugging"
 // in the language the app shows.
-func PhoneADBNotNeeded() string { return In(i18n.Locale()).PhoneADBNotNeeded() }
+func PhoneADBNotNeeded() string {
+	return Catalog.Say("PhoneADBNotNeeded", nil)
+}
 
 // PhoneADBNotNeeded says "Enhanced mode runs, so this phone does not need Wireless debugging"
 // in the language of msgs.
@@ -6192,7 +8124,9 @@ func (msgs Messages) PhoneADBNotNeeded() string {
 
 // PhoneADBTurnOff says "Turn off"
 // in the language the app shows.
-func PhoneADBTurnOff() string { return In(i18n.Locale()).PhoneADBTurnOff() }
+func PhoneADBTurnOff() string {
+	return Catalog.Say("PhoneADBTurnOff", nil)
+}
 
 // PhoneADBTurnOff says "Turn off"
 // in the language of msgs.
@@ -6202,7 +8136,9 @@ func (msgs Messages) PhoneADBTurnOff() string {
 
 // RouteUSBWithEnhanced says "USB · continues through Enhanced mode when unplugged"
 // in the language the app shows.
-func RouteUSBWithEnhanced() string { return In(i18n.Locale()).RouteUSBWithEnhanced() }
+func RouteUSBWithEnhanced() string {
+	return Catalog.Say("RouteUSBWithEnhanced", nil)
+}
 
 // RouteUSBWithEnhanced says "USB · continues through Enhanced mode when unplugged"
 // in the language of msgs.

@@ -73,6 +73,7 @@ type AuthRequest struct {
 
 // AuthResponse summarizes device identity, certificate fingerprint, and active permissions.
 type AuthResponse struct {
+	FileChunks      bool        `json:"file_chunks,omitempty"`
 	OK              bool        `json:"ok"`
 	DeviceModel     string      `json:"device_model"`
 	DeviceName      string      `json:"device_name,omitempty"`
@@ -90,14 +91,15 @@ type AuthResponse struct {
 
 // DeviceStatus reports battery, thermal, foreground app, and live ADB/Enhanced-mode availability.
 type DeviceStatus struct {
-	BatteryPct        int     `json:"battery_pct"`
-	Charging          bool    `json:"charging"`
-	TempC             float64 `json:"temp_c"`
-	ThermalWarning    bool    `json:"thermal_warning"`
-	NetworkType       string  `json:"network_type"`
-	WifiIPv4          string  `json:"wifi_ipv4,omitempty"`
-	ForegroundPackage string  `json:"foreground_package,omitempty"`
-	WirelessADBPort   int     `json:"wireless_adb_port,omitempty"`
+	Permissions       *Permissions `json:"permissions,omitempty"`
+	BatteryPct        int          `json:"battery_pct"`
+	Charging          bool         `json:"charging"`
+	TempC             float64      `json:"temp_c"`
+	ThermalWarning    bool         `json:"thermal_warning"`
+	NetworkType       string       `json:"network_type"`
+	WifiIPv4          string       `json:"wifi_ipv4,omitempty"`
+	ForegroundPackage string       `json:"foreground_package,omitempty"`
+	WirelessADBPort   int          `json:"wireless_adb_port,omitempty"`
 	// WirelessADBPairPort is this phone's live `_adb-tls-pairing._tcp` port while Android's
 	// Wireless debugging pairing dialog is open, 0 otherwise.
 	WirelessADBPairPort int `json:"wireless_adb_pair_port,omitempty"`
@@ -149,6 +151,8 @@ type AppListResponse struct {
 // TunnelRequest asks Companion to bridge Wireless debugging; defined alongside DaemonStreamRequest (`PLAN` §9.2).
 // DaemonStreamRequest opens a full scrcpy-server video+control stream through the attached UID 2000 daemon (`PLAN` §9.2 Phase 2).
 type DaemonStreamRequest struct {
+	Generation            string `json:"generation,omitempty"`
+	AppDisplayPolicy      string `json:"app_display_policy,omitempty"`
 	MaxSize               int    `json:"max_size,omitempty"`
 	BitRate               int    `json:"bit_rate,omitempty"`
 	MaxFPS                int    `json:"max_fps,omitempty"`
@@ -176,10 +180,14 @@ type DaemonStreamRequest struct {
 // debugging off, copy restore and Companion updates.
 const DaemonProtoAV = 2
 
+// DaemonProtoApp requires app_display_v2 policy negotiation with a per-launch receipt.
+const DaemonProtoApp = 3
+
 // DaemonStreamResponse returns the session ID whose control and audio streams attach via
 // `daemon.ctrl`, the display shown and, for Native DeX, whether a desktop kept from an earlier
 // stream was resumed and the token that ends it (`daemon.dex.drop`).
 type DaemonStreamResponse struct {
+	AppReceipt string `json:"app_receipt,omitempty"`
 	SessionID  string `json:"session_id"`
 	DisplayID  int    `json:"display_id,omitempty"`
 	DexResumed bool   `json:"dex_resumed,omitempty"`
@@ -352,7 +360,8 @@ func SanitizeFileName(name string) (string, error) {
 	return base, nil
 }
 
-const tokenAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+// pairingAlphabet omits ambiguous glyphs from human-readable pairing codes.
+const pairingAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 // GeneratePairingToken generates a cryptographically random 32-character (160-bit) pairing token (`INV-07`).
 func GeneratePairingToken() (string, error) {
@@ -363,7 +372,7 @@ func GeneratePairingToken() (string, error) {
 	var b strings.Builder
 	b.Grow(len(raw))
 	for _, v := range raw {
-		b.WriteByte(tokenAlphabet[int(v)%len(tokenAlphabet)])
+		b.WriteByte(pairingAlphabet[int(v)%len(pairingAlphabet)])
 	}
 	return b.String(), nil
 }

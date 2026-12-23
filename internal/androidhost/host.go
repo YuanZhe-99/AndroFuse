@@ -22,6 +22,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
 )
 
 // legacyListenPort is the fixed TCP port builds before random ports used and saved.
@@ -239,6 +240,9 @@ func (h *Host) StartServer() error {
 			h.mu.Lock()
 			proto := h.daemonProto
 			h.mu.Unlock()
+			if req.StartApp != "" && (proto < companion.DaemonProtoApp || req.AppDisplayPolicy != "isolated" || req.Generation == "") {
+				return companion.DaemonStream{}, errors.New("app_display_v2 unavailable")
+			}
 			if proto < companion.DaemonProtoAV {
 				// An older daemon knows neither audio nor the camera; it would show the screen instead.
 				if req.VideoSource == "camera" {
@@ -247,6 +251,7 @@ func (h *Host) StartServer() error {
 				req.Audio = false
 			}
 			ds, err := androidbridge.OpenDaemonSession(androidbridge.DaemonSessionConfig{
+				Generation: req.Generation, AppDisplayPolicy: req.AppDisplayPolicy,
 				MaxSize:               req.MaxSize,
 				BitRate:               req.BitRate,
 				MaxFPS:                req.MaxFPS,
@@ -286,6 +291,7 @@ func (h *Host) StartServer() error {
 			h.mu.Unlock()
 			h.notify()
 			return companion.DaemonStream{
+				AppReceipt: ds.AppReceipt,
 				SessionID:  ds.SessionID,
 				Video:      ds.Video,
 				Ctrl:       ds.Ctrl,
@@ -355,7 +361,32 @@ func (h *Host) StartServer() error {
 			}
 			return c, err
 		},
+		ListFiles: h.listInbox,
+		ReadFile:  h.readInbox,
+		ListFolder: func(handle string) ([]companion.InboxEntry, error) {
+			var entries []companion.InboxEntry
+			err := androidbridge.SharedContent("folderList", map[string]string{"handle": handle}, &entries)
+			return entries, err
+		},
+		ReadDocument: func(handle string) ([]byte, error) {
+			var data []byte
+			err := androidbridge.SharedContent("folderRead", map[string]string{"handle": handle}, &data)
+			return data, err
+		},
+		ReadClipboard: func() (string, error) {
+			var text string
+			err := androidbridge.SharedContent("readClipboard", nil, &text)
+			return text, err
+		},
+		ListNotifications: func() ([]companion.NotificationEvent, error) {
+			var items []companion.NotificationEvent
+			err := androidbridge.SharedContent("activeNotices", nil, &items)
+			return items, err
+		},
 		OnClipboard: func(msg companion.ClipboardMessage) error {
+			if err := androidbridge.SharedContent("writeClipboard", msg, nil); err != nil {
+				return err
+			}
 			androidbridge.TouchActive()
 			h.mu.Lock()
 			h.appendAuditLocked(fmt.Sprintf("clipboard synced (%d chars)", len(msg.Text)))
@@ -364,8 +395,11 @@ func (h *Host) StartServer() error {
 			return nil
 		},
 		OnNotificationReply: func(rep companion.NotificationReply) error {
+			if err := androidbridge.SharedContent("replyNotice", rep, nil); err != nil {
+				return err
+			}
 			h.mu.Lock()
-			h.appendAuditLocked(fmt.Sprintf("notification reply submitted (id=%s)", rep.ID))
+			h.appendAuditLocked("notification reply submitted")
 			h.mu.Unlock()
 			h.notify()
 			return nil
@@ -385,20 +419,29 @@ func (h *Host) StartServer() error {
 		OnFilePush: func(name string, data []byte, shaHex string) (companion.FilePushResponse, error) {
 			androidbridge.TouchActive()
 			inbox := filepath.Join(h.stateDir, "inbox")
-			if err := os.MkdirAll(inbox, 0o755); err != nil {
+			if err := os.MkdirAll(inbox, 0o700); err != nil {
 				return companion.FilePushResponse{}, err
 			}
-			dst := filepath.Join(inbox, name)
-			if err := os.WriteFile(dst, data, 0o600); err != nil {
+			root, err := os.OpenRoot(inbox)
+			if err != nil {
 				return companion.FilePushResponse{}, err
 			}
+			defer root.Close()
 			h.mu.Lock()
+			if !h.cfg.Permissions.FileTransfer {
+				h.mu.Unlock()
+				return companion.FilePushResponse{}, errors.New("file transfer disabled")
+			}
+			if err := fsutil.WriteFileAtomicInRoot(root, name, data, 0o600); err != nil {
+				h.mu.Unlock()
+				return companion.FilePushResponse{}, err
+			}
 			h.receiveBytes += int64(len(data))
-			h.appendAuditLocked(fmt.Sprintf("received file %s (%d bytes)", name, len(data)))
+			h.appendAuditLocked(fmt.Sprintf("received file (%d bytes)", len(data)))
 			h.mu.Unlock()
 			h.notify()
 			return companion.FilePushResponse{
-				SavedPath:    dst,
+				SavedPath:    name,
 				SHA256:       shaHex,
 				BytesWritten: int64(len(data)),
 			}, nil
@@ -550,6 +593,7 @@ func (h *Host) StopServer() error {
 	if srv != nil {
 		_ = srv.Close()
 	}
+	go androidbridge.SharedContent("clearFolder", nil, nil)
 	androidbridge.SyncCompanionWidget(false, wPort, readDeviceTelemetry().BatteryPct)
 	h.notify()
 	return nil
@@ -807,8 +851,18 @@ func (h *Host) SetPermission(name string, enabled bool) {
 		h.cfg.Permissions.ScreenShare = enabled
 	}
 	h.appendAuditLocked(fmt.Sprintf("permission %s=%v", name, enabled))
+	srv := h.srv
 	h.saveConfigLocked()
 	h.mu.Unlock()
+	if srv != nil && name == "screen_share" && !enabled {
+		srv.StopStreams()
+	}
+	if srv != nil && name == "file_transfer" && !enabled {
+		srv.DiscardUploads()
+	}
+	if name == "file_transfer" && !enabled {
+		go androidbridge.SharedContent("clearFolder", nil, nil)
+	}
 	h.notify()
 }
 
@@ -966,6 +1020,7 @@ func (h *Host) identity() *tls.Certificate {
 // Wireless debugging port all run with the service, so without it a phone that restarted (an
 // update, a reboot) could not be reached until someone opened the app and tapped Start.
 func (h *Host) AutoStart() {
+	_ = androidbridge.SharedContent("resetFolder", nil, nil)
 	h.mu.Lock()
 	want := !h.cfg.Stopped && (len(h.cfg.Computers) > 0 || h.cfg.Mesh != nil)
 	h.mu.Unlock()

@@ -53,6 +53,22 @@ class AndroFusePowerPlugin : MyGoPlugin {
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         val ctx = PluginHost.context
         when (method) {
+            "chooseFolder" -> {
+                AndroFuseFolderPicker.choose(ctx)
+                reply.success(true)
+            }
+            "clearFolder", "resetFolder" -> {
+                AndroFuseFolderPicker.clear(ctx, method == "resetFolder")
+                reply.success(true)
+            }
+            "folderList", "folderRead" -> AndroFuseFolderPicker.handle(ctx, method, args, reply)
+            "readClipboard", "writeClipboard", "noticeSettings", "activeNotices", "replyNotice" -> {
+                try {
+                    reply.success(AndroFuseNotices.share(ctx, method, args))
+                } catch (_: Exception) {
+                    reply.failure(PluginFailure("unavailable", "Phone access required"))
+                }
+            }
             "startStandby" -> {
                 val intent = Intent(ctx, AndroFuseStandbyService::class.java)
                     .putExtra("title", args.optString("title", "AndroFuse"))
@@ -155,6 +171,8 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 args.optString("cameraSize", ""),
                 args.optInt("cameraFps", 0),
                 args.optString("audioSource", ""),
+                args.optString("appDisplayPolicy", ""),
+                args.optString("generation", ""),
             ))
             "daemonCloseSession" -> reply.success(AndroFuseDaemon.closeSession(args.optString("sessionId", "")))
             "daemonDropDeX" -> reply.success(AndroFuseDaemon.dropDeX(args.optString("token", "")))

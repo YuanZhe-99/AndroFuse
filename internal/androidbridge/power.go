@@ -19,6 +19,8 @@ type DaemonStatus struct {
 
 // DaemonSessionConfig configures a UID 2000 daemon scrcpy-server stream (`PLAN` §9.2 Phase 2).
 type DaemonSessionConfig struct {
+	Generation            string `json:"generation,omitempty"`
+	AppDisplayPolicy      string `json:"appDisplayPolicy,omitempty"`
 	MaxSize               int    `json:"maxSize"`
 	BitRate               int    `json:"bitRate"`
 	MaxFPS                int    `json:"maxFps"`
@@ -40,6 +42,7 @@ type DaemonSessionConfig struct {
 // daemonSessionHandles is the plugin's answer to daemonOpenSession: the session id and the
 // detached local socketpair descriptors (-1 when absent), which the caller owns.
 type daemonSessionHandles struct {
+	AppReceipt string `json:"app_receipt"`
 	OK         bool   `json:"ok"`
 	SessionID  string `json:"session_id"`
 	VideoFD    int    `json:"video_fd"`
@@ -55,6 +58,7 @@ type daemonSessionHandles struct {
 // when not asked for), the display it shows and, for Native DeX, whether it resumed a desktop
 // kept after an earlier stream ended and the token that ends it (DropDaemonDeX).
 type DaemonSession struct {
+	AppReceipt         string
 	SessionID          string
 	Video, Ctrl, Audio net.Conn
 	DisplayID          int

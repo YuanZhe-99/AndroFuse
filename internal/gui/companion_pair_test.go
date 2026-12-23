@@ -287,7 +287,7 @@ func TestAppPickerReloadAndFailure(t *testing.T) {
 		}
 		a.appsFetch[hash] = appsFetchState{Err: "Fetch failed here.", At: time.Now()}
 		a.picker = pickerState{Open: true, Kind: openAsApp, Device: hash}
-		tt := ui.NewTester(a.view, mainDefW, mainDefH)
+		tt := ui.NewTester(a.view, float32(mainDefW), float32(mainDefH))
 		tt.Frame()
 		tt.Frame()
 		if _, ok := tt.Find(L.ActionReloadApps()); !ok {

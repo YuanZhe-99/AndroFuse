@@ -64,7 +64,7 @@ fi
 # Ship the pinned, SHA-256-verified scrcpy-server next to androfuse.exe: every ADB mirror and the
 # Enhanced mode daemon push it to phones, so a package without it cannot show any phone screen.
 srv="scrcpy-server-v5.0.1"
-if [ ! -f ".dev/cache/$srv" ]; then
+if [ ! -f ".dev/cache/$srv" ] || [ ! -f ".dev/cache/scrcpy-source-v5.0.1.zip" ]; then
 	go run ./tools/fetchdeps
 fi
 mkdir -p resources/windows
@@ -75,6 +75,7 @@ if command -v javac >/dev/null 2>&1 && [ -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:
 	go run ./tools/builddex
 fi
 test -f build/androfuse-dex-helper.jar || { echo "missing build/androfuse-dex-helper.jar (go run ./tools/builddex)" >&2; exit 1; }
+test -f build/androfuse-app-server.jar && test -f resources/licenses/scrcpy-LICENSE.txt || { echo "rebuild the app server and notices with go run ./tools/builddex" >&2; exit 1; }
 
 for t in "${targets[@]}"; do
 	goos=${t%/*}
@@ -96,6 +97,7 @@ for t in "${targets[@]}"; do
 
 	CGO_ENABLED=0 GOOS=windows GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$bin/androfuse-svc.exe" ./cmd/androfuse-svc
 	cp build/androfuse-dex-helper.jar "$bin/androfuse-dex-helper.jar"
+	cp build/androfuse-app-server.jar "$bin/androfuse-app-server.jar"
 
 	# Enforce native PE machine verification (`INV-10`).
 	go run ./tools/checkpe -dir "$bin" -arch "$goarch"

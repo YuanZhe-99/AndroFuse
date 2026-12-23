@@ -219,7 +219,7 @@ func TestEncoderHeadroom(t *testing.T) {
 // rail) and a narrow window. With SCREENSHOT_DIR set it writes each frame there as a PNG.
 func TestViewsRender(t *testing.T) {
 	views := []string{
-		"home", "home-adb-dl", "search", "picker", "pane", "split",
+		"home", "home-adb-dl", "devices", "first", "files", "alerts", "clips", "search", "picker", "pane", "split",
 		"wizard-usb", "wizard-wifi", "wizard-mesh", "activate-wifi", "activate-cell", "pair-adb",
 	}
 	for _, p := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout} {
@@ -243,7 +243,17 @@ func TestViewsRender(t *testing.T) {
 					dockTestSessions(a)
 					a.split = nil
 					switch {
+					case v == "devices":
+						a.page = pagePhones
+					case v == "first":
+						a.devices = nil
+						a.remembered = nil
+						a.compConnected = false
+					case v == pageFiles || v == pageAlerts || v == pageClips:
+						a.page = v
+						a.sharing = map[string]sharingState{a.compHash: {SyncNotices: true, History: []string{"Sample"}, Notices: []companion.NotificationEvent{{ID: "fixture", Title: "Sample", CanReply: true}}, Files: []companion.InboxEntry{{Name: "example.txt", Size: 1600}}, Paths: []string{"example.txt"}}}
 					case v == "home-adb-dl":
+						a.page = pagePhones
 						a.adbInstalling = true
 						a.adbInstallPct = 42
 					case v == "wizard-usb":
@@ -284,10 +294,16 @@ func TestViewsRender(t *testing.T) {
 						a.renaming, a.renameText = "0123456789abcdef", "My Fold"
 						a.connect = connectFlow{Input: "100.64.0.12", Phase: connectNoAnswer, Host: "100.64.0.12"}
 					}
-					tt := ui.NewTester(a.view, sz.w, sz.h)
+					tt := ui.NewTester(a.view, float32(sz.w), float32(sz.h))
 					tt.SetDark(dark)
 					tt.Frame()
 					tt.Frame()
+					if reads := tt.Untracked(); len(reads) > 0 {
+						t.Errorf("%s/%s untracked %v", sz.name, v, reads)
+					}
+					if effects := tt.StaticEffects(); len(effects) > 0 {
+						t.Errorf("%s/%s static %v", sz.name, v, effects)
+					}
 					img := tt.Image()
 					if img.Bounds().Dx() != sz.w || img.Bounds().Dy() != sz.h {
 						t.Fatalf("unexpected frame bounds for %s/%s/%s: %v", lang, sz.name, v, img.Bounds())
@@ -304,6 +320,7 @@ func TestViewsRender(t *testing.T) {
 						_ = png.Encode(f, img)
 						f.Close()
 					}
+					tt.Close()
 				}
 			}
 		}
@@ -391,7 +408,7 @@ func TestSessionWindowRenderAndInputMapping(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
-			tt := ui.NewTester(sw.view, 960, 640)
+			tt := ui.NewTester(sw.view, float32(960), float32(640))
 			tt.SetDark(dark)
 			tt.Frame()
 			img := tt.Image()
@@ -456,7 +473,7 @@ func TestSessionWindowRenderAndInputMapping(t *testing.T) {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			for _, sz := range [][2]int{{appWinPortraitW, appWinPortraitH}, {960, 640}} {
-				tt := ui.NewTester(appWin.view, sz[0], sz[1])
+				tt := ui.NewTester(appWin.view, float32(sz[0]), float32(sz[1]))
 				tt.SetDark(dark)
 				tt.Frame()
 				if tt.Image().Bounds().Dx() != sz[0] {
@@ -492,7 +509,7 @@ func TestSingleSidebarPlusAndAppMonogramAvatar(t *testing.T) {
 	a.sessions["app1"].scrcpySess = &scrcpy.Session{}
 	a.page = panePrefix + "app1"
 
-	tt := ui.NewTester(a.view, mainDefW, mainDefH)
+	tt := ui.NewTester(a.view, float32(mainDefW), float32(mainDefH))
 	tt.Frame()
 	if _, dupAdd := tt.Find(L.NavAddPhone()); dupAdd {
 		t.Fatal("sidebar must not render a duplicate NavAddPhone row")
@@ -670,13 +687,13 @@ func TestOfflineAppsPickerAndStatusStripRender(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
-			ttHome := ui.NewTester(a.view, mainDefW, mainDefH)
+			ttHome := ui.NewTester(a.view, float32(mainDefW), float32(mainDefH))
 			ttHome.SetDark(dark)
 			ttHome.Frame()
 			if ttHome.Image().Bounds().Dx() != mainDefW {
 				t.Fatalf("unexpected offline apps view bounds: %v", ttHome.Image().Bounds())
 			}
-			ttSess := ui.NewTester(sw.view, appWinPortraitW, appWinPortraitH)
+			ttSess := ui.NewTester(sw.view, float32(appWinPortraitW), float32(appWinPortraitH))
 			ttSess.SetDark(dark)
 			ttSess.Frame()
 			if ttSess.Image().Bounds().Dx() != appWinPortraitW {
@@ -738,7 +755,7 @@ func TestPhoneNeedsActionAndOfflineAppsLoadingRender(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
-			tt := ui.NewTester(a.view, mainDefW, mainDefH)
+			tt := ui.NewTester(a.view, float32(mainDefW), float32(mainDefH))
 			tt.SetDark(dark)
 			tt.Frame()
 			if tt.Image().Bounds().Dx() != mainDefW {

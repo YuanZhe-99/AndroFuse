@@ -205,6 +205,7 @@ func (t *InputTracker) Translate(ev ui.InputEvent, box ui.Rect, videoW, videoH i
 	if t.heldKeys == nil {
 		t.heldKeys = make(map[ui.Key]uint32)
 	}
+
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		vx, vy, inside := MapPointerToVideo(ev.X, ev.Y, box, videoW, videoH)
@@ -235,41 +236,6 @@ func (t *InputTracker) Translate(ev ui.InputEvent, box ui.Rect, videoW, videoH i
 			ButtonsHeld: t.buttonsHeld,
 			VideoX:      vx,
 			VideoY:      vy,
-		}
-	case ui.InputPointerMove:
-		vx, vy, inside := MapPointerToVideo(ev.X, ev.Y, box, videoW, videoH)
-		if !inside && t.buttonsHeld == 0 {
-			return TranslatedInput{}
-		}
-		act := scrcpy.ActionHoverMove
-		if t.buttonsHeld != 0 {
-			act = scrcpy.ActionMove
-		}
-		return TranslatedInput{
-			Kind:        ActionTouch,
-			TouchAction: act,
-			ButtonsHeld: t.buttonsHeld,
-			VideoX:      vx,
-			VideoY:      vy,
-		}
-	case ui.InputScroll:
-		vx, vy, inside := MapPointerToVideo(ev.X, ev.Y, box, videoW, videoH)
-		if !inside {
-			return TranslatedInput{}
-		}
-		// One Windows mouse notch is ~99 DIPs; positive DY scrolls down content (negative Android vScroll).
-		h := float64(-ev.DX) / 99.0
-		v := float64(-ev.DY) / 99.0
-		if h == 0 && v == 0 {
-			return TranslatedInput{}
-		}
-		return TranslatedInput{
-			Kind:        ActionScroll,
-			VideoX:      vx,
-			VideoY:      vy,
-			HScroll:     clampFloat(h, -1, 1),
-			VScroll:     clampFloat(v, -1, 1),
-			ButtonsHeld: t.buttonsHeld,
 		}
 	case ui.InputKeyDown:
 		if ev.Key == ui.KeyF11 && ev.Mods == 0 {
@@ -338,4 +304,43 @@ func clampFloat(v, lo, hi float64) float64 {
 		return hi
 	}
 	return v
+}
+
+// motion translates movement and wheel input from the local coordinates of a video stage.
+func (t *InputTracker) motion(x, y, dx, dy float32, scroll bool, box ui.Rect, videoW, videoH int) TranslatedInput {
+	if !scroll {
+		vx, vy, inside := MapPointerToVideo(x, y, box, videoW, videoH)
+		if !inside && t.buttonsHeld == 0 {
+			return TranslatedInput{}
+		}
+		act := scrcpy.ActionHoverMove
+		if t.buttonsHeld != 0 {
+			act = scrcpy.ActionMove
+		}
+		return TranslatedInput{
+			Kind:        ActionTouch,
+			TouchAction: act,
+			ButtonsHeld: t.buttonsHeld,
+			VideoX:      vx,
+			VideoY:      vy,
+		}
+	}
+	vx, vy, inside := MapPointerToVideo(x, y, box, videoW, videoH)
+	if !inside {
+		return TranslatedInput{}
+	}
+	// One Windows mouse notch is ~99 DIPs; positive DY scrolls down content (negative Android vScroll).
+	h := float64(-dx) / 99.0
+	v := float64(-dy) / 99.0
+	if h == 0 && v == 0 {
+		return TranslatedInput{}
+	}
+	return TranslatedInput{
+		Kind:        ActionScroll,
+		VideoX:      vx,
+		VideoY:      vy,
+		HScroll:     clampFloat(h, -1, 1),
+		VScroll:     clampFloat(v, -1, 1),
+		ButtonsHeld: t.buttonsHeld,
+	}
 }

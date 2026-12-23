@@ -5,6 +5,30 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 ## Active Dependencies (M0–M1a)
 
 ### Go Modules
+- **MyGo-UI v0.1.1 and MyGo-Helper v0.1.0** (github.com/YuanZhe-99) use the following MIT License.
+
+```text
+Copyright (c) 2026 YuanZhe-99
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 - **MyGo** (`github.com/egoist/mygo`) — MIT License. Native GPU UI toolkit, `ui.Bitmap.UpdateYUV` NV12 shader, windowing, tray, and Android/Windows build pipeline.
 - **purego** (`github.com/ebitengine/purego`) — Apache-2.0 License. Zero-cgo C ABI loader on Unix/Android.
 - **golang.org/x/sys** — BSD-3-Clause License. Low-level OS system calls.
@@ -18,6 +42,7 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 ## Integrated Protocols & Upstream References (M1a–M4)
 
 Every reused or adapted component retains its upstream license text and attribution:
+- **AndroFuse app server** incorporates the Apache-2.0 sources of Genymobile/scrcpy v5.0.1. AndroFuse modifies `NewDisplayCapture.java` and `Controller.java` at build time to create a verified per-application display and restrict its controls. The bundled distribution includes the upstream Apache License in `licenses/scrcpy-LICENSE.txt`.
 - **Genymobile/scrcpy** (`scrcpy-server` v5.0.1 / wire protocol) — Apache-2.0. Downloaded dynamically into `.dev/cache/` by `tools/fetchdeps` with pinned SHA-256 verification.
 - **Android Platform Tools (`adb`)** — Apache-2.0. Minimal official runtime binaries (`adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `libwinpthread-1.dll`, `NOTICE.txt`) are bundled under `platform-tools/` in Windows release packages and downloaded on demand from `dl.google.com` when absent.
 - **EasyTier** (optional user-supplied external binary driven in `--no-tun` userspace mode via `internal/mesh`) — LGPL-3.0. Never statically linked or bundled directly inside the AndroFuse Go/Rust binaries.

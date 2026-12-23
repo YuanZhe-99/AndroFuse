@@ -190,7 +190,13 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 	mirrorSess.Close()
 
 	// Phase 2B: Chromeless independent app window (`544x960/200`) via `daemon.open`.
-	appVid, appCtrl, err := dialDaemonTest(ctx, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+	generation := scrcpy.NewGeneration()
+	appConn, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStreams, err := companion.OpenDaemonStream(ctx, appConn, addr, pairRes.Token, pairRes.CertFingerprint, companion.DaemonStreamRequest{
+		AppDisplayPolicy: "isolated", Generation: generation, StartApp: "com.android.settings",
 		BitRate:               4_000_000,
 		MaxFPS:                30,
 		Codec:                 "h264",
@@ -203,7 +209,8 @@ func TestLiveEmulatorDaemon(t *testing.T) {
 		t.Fatalf("DialDaemonStream app window: %v", err)
 	}
 	var appFrames atomic.Int64
-	appSess, err := scrcpy.StartFromConns(lib, nil, nil, 0, 0, nil, appVid, appCtrl, true, scrcpy.LaunchConfig{
+	appSess, err := scrcpy.StartFromConns(lib, nil, nil, 0, 0, nil, appStreams.Video, appStreams.Ctrl, true, scrcpy.LaunchConfig{
+		Generation: generation, AppReceipt: appStreams.AppReceipt, DisplayID: appStreams.DisplayID,
 		SessionID:             "daemon-app",
 		NewDisplay:            "544x960/200",
 		HideSystemDecorations: true,
@@ -533,25 +540,39 @@ func TestLiveAppWindowScreenOffAndBoundedBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ensure Display 0 starts dark without permanently altering user state if already sleeping.
-	pwrBefore, _ := client.Shell(ctx, serial, "dumpsys power | grep -E 'mWakefulness=' || true")
-	wasAwake := strings.Contains(pwrBefore, "mWakefulness=Awake")
-	if wasAwake {
-		_, _ = client.Shell(ctx, serial, "input keyevent 223") // KEYCODE_SLEEP
-		time.Sleep(800 * time.Millisecond)
-		defer func() {
-			_, _ = client.Shell(ctx, serial, "input keyevent 224") // KEYCODE_WAKEUP
-		}()
+	// Never change the user's power state to set up a test. Inspect every internal panel.
+	panels := func() int {
+		out, err := client.Shell(ctx, serial, "dumpsys display")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for line := range strings.SplitSeq(out, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "DisplayDeviceInfo{") || !strings.Contains(line, "type INTERNAL") {
+				continue
+			}
+			n++
+			if !strings.Contains(line, "state OFF, committedState OFF") {
+				t.Fatalf("internal panel %d is not fully off", n)
+			}
+		}
+		if n == 0 {
+			t.Fatal("no physical panel state")
+		}
+		return n
 	}
-
-	const targetPkg = "com.android.settings"
+	before := panels()
+	targetPkg := os.Getenv("ANDROFUSE_TEST_APP")
+	if targetPkg == "" {
+		targetPkg = "com.sec.android.app.popupcalculator"
+	}
 	sess, err := scrcpy.StartADB(ctx, client, lib, nil, scrcpy.LaunchConfig{
 		SessionID:             "live-appguard-test",
 		Serial:                serial,
 		NewDisplay:            "640x1120/220",
 		FlexDisplay:           true,
 		HideSystemDecorations: true,
-		StartAppPackage:       "+" + targetPkg,
+		StartAppPackage:       targetPkg,
 		MaxFPS:                60,
 		VideoBitRate:          6_000_000,
 		EnableControl:         true,
@@ -567,7 +588,7 @@ func TestLiveAppWindowScreenOffAndBoundedBack(t *testing.T) {
 	if !ok || vdID <= 0 {
 		t.Fatalf("WaitVirtualDisplayID = (%d, %v), want >0", vdID, ok)
 	}
-	t.Logf("Virtual display id=%d opened on %s while physical Display 0 was off (wasAwake=%v)", vdID, serial, wasAwake)
+	t.Logf("Verified virtual display %d with %d physical panels off", vdID, before)
 
 	var rootBlocked atomic.Int32
 	guard, err := StartAppGuard(ctx, client, serial, vdID, targetPkg, func() {
@@ -583,18 +604,10 @@ func TestLiveAppWindowScreenOffAndBoundedBack(t *testing.T) {
 		t.Fatalf("WaitDecoded with physical screen off: %v (stats=%+v)", err, st)
 	}
 
-	// Inspect physical Display 0 state, virtual display state, and Display Groups.
-	disp0Out, _ := client.Shell(ctx, serial, `dumpsys display | grep -A 1 'DisplayDeviceInfo{"Built-in Screen"' | head -n 4 || true`)
-	dispVDOut, _ := client.Shell(ctx, serial, `dumpsys display | grep -A 1 'DisplayDeviceInfo{"scrcpy"' | head -n 4 || true`)
-	dispGroupsOut, _ := client.Shell(ctx, serial, `dumpsys display | grep -A 6 'Display Groups:' | head -n 8 || true`)
-	t.Logf("Decoded %d frames (%dx%d hw=%v) | Display0=%q | VD=%q | Groups=%q",
-		st.FramesDecoded, st.NegotiatedWidth, st.NegotiatedHeight, st.HardwareAccelerated,
-		strings.TrimSpace(disp0Out), strings.TrimSpace(dispVDOut), strings.TrimSpace(dispGroupsOut))
-
-	if !strings.Contains(dispGroupsOut, "size=1") && (strings.Contains(disp0Out, "state ON") || strings.Contains(disp0Out, "mState=ON")) {
-		t.Fatalf("expected physical Display 0 to remain OFF in multi-DisplayGroup mode while AppGuard woke VD %d:\n%s", vdID, disp0Out)
+	if panels() != before {
+		t.Fatal("physical topology changed")
 	}
-
+	t.Logf("Decoded %d frames (%dx%d hw=%v)", st.FramesDecoded, st.NegotiatedWidth, st.NegotiatedHeight, st.HardwareAccelerated)
 	// Exercise Bounded Back twice on root screen and confirm activity on vdID does not vanish.
 	acted1, bErr1 := guard.Back(3 * time.Second)
 	if bErr1 != nil {
@@ -606,8 +619,7 @@ func TestLiveAppWindowScreenOffAndBoundedBack(t *testing.T) {
 		t.Fatalf("guard.Back #2: %v", bErr2)
 	}
 	actOut, _ := client.Shell(ctx, serial, fmt.Sprintf(`dumpsys activity activities | awk '/Display #%d/{flag=1; next} /Display #/{flag=0} flag' | grep -E 'Hist #|Task\{|mResumedActivity|%s' | head -n 12 || true`, vdID, targetPkg))
-	t.Logf("Bounded Back results: acted1=%v acted2=%v rootBlocked=%d vdActivities=%q",
-		acted1, acted2, rootBlocked.Load(), strings.TrimSpace(actOut))
+	t.Logf("Bounded Back acted=%v/%v rootBlocked=%d", acted1, acted2, rootBlocked.Load())
 	if acted1 || acted2 {
 		t.Fatalf("expected root-screen Bounded Back to block exit (acted1=%v acted2=%v), rootBlocked=%d", acted1, acted2, rootBlocked.Load())
 	}
@@ -621,8 +633,11 @@ func TestLiveAppWindowScreenOffAndBoundedBack(t *testing.T) {
 	guard.Stop()
 	sess.Close()
 	time.Sleep(1500 * time.Millisecond)
-	if disp, _ := client.Shell(ctx, serial, "dumpsys display | grep -i scrcpy || true"); strings.TrimSpace(disp) != "" {
-		t.Fatalf("residual scrcpy display after close:\n%s", disp)
+	if panels() != before {
+		t.Fatal("physical topology changed after close")
+	}
+	if disp, err := client.Shell(ctx, serial, "dumpsys display"); err != nil || strings.Contains(disp, fmt.Sprintf("displayId %d, displayGroupId", vdID)) {
+		t.Fatal("virtual display not released")
 	}
 	if wl, _ := client.Shell(ctx, serial, `dumpsys power | awk '/^Wake Locks:/{flag=1; next} flag && /^[[:space:]]*$/{flag=0} flag' | grep -i 'androfuse:app-' || true`); strings.TrimSpace(wl) != "" {
 		t.Fatalf("residual active AppGuard wakelock after close:\n%s", wl)
@@ -1003,7 +1018,16 @@ func TestLiveFold8EnhancedOverMesh(t *testing.T) {
 		if _, err := c.GetStatus(ctx); err != nil {
 			t.Fatalf("%s: status: %v", label, err)
 		}
+		if req.StartApp != "" {
+			req.Generation = scrcpy.NewGeneration()
+			req.AppDisplayPolicy = "isolated"
+		}
 		ds, err := companion.OpenDaemonStream(ctx, c, addr, pairRes.Token, pairRes.CertFingerprint, req)
+		if req.StartApp != "" {
+			cfg.AppReceipt = ds.AppReceipt
+			cfg.Generation = req.Generation
+			cfg.DisplayID = ds.DisplayID
+		}
 		if err != nil {
 			t.Fatalf("%s: open: %v", label, err)
 		}
@@ -1055,8 +1079,8 @@ func TestLiveFold8EnhancedOverMesh(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = dc.Close()
-	run("mesh-app", companion.DaemonStreamRequest{BitRate: 6_000_000, MaxFPS: 60, Codec: "h264", NewDisplay: "640x1120/220", HideSystemDecorations: true, FlexDisplay: true, StartApp: "+com.android.settings", Control: true, Audio: true},
-		scrcpy.LaunchConfig{NewDisplay: "640x1120/220", FlexDisplay: true, HideSystemDecorations: true, StartAppPackage: "+com.android.settings", EnableControl: true, InitialWidth: 640, InitialHeight: 1120}, 3*time.Second)
+	run("mesh-app", companion.DaemonStreamRequest{BitRate: 6_000_000, MaxFPS: 60, Codec: "h264", NewDisplay: "640x1120/220", HideSystemDecorations: true, FlexDisplay: true, StartApp: "com.android.settings", Control: true, Audio: true},
+		scrcpy.LaunchConfig{NewDisplay: "640x1120/220", FlexDisplay: true, HideSystemDecorations: true, StartAppPackage: "com.android.settings", EnableControl: true, InitialWidth: 640, InitialHeight: 1120}, 3*time.Second)
 
 	// Last: Wireless debugging off (this test's adb connection goes with it), Enhanced mode stays.
 	oc, err := companion.Dial(ctx, addr, pairRes.Token, pairRes.CertFingerprint)

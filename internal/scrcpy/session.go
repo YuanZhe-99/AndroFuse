@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
@@ -27,6 +28,11 @@ import (
 // Notes: DisplayID and NewDisplay are mutually exclusive on scrcpy-server CLI;
 // StartAppPackage is sent over the control socket via TYPE_START_APP after attach.
 type LaunchConfig struct {
+	// Generation binds one app-only server receipt to this connection, including on reconnect.
+	Generation, AppReceipt string
+	receipt                chan string
+	OnDecoded              func(*Session, core.NV12Frame, SessionStats)
+
 	SessionID             string
 	Serial                string
 	DisplayID             int
@@ -92,14 +98,13 @@ type Session struct {
 	recMu    sync.Mutex
 	recorder *MP4Recorder
 
+	resetOnce        atomic.Bool
 	ctrlMu           sync.Mutex
 	mu               sync.Mutex
 	stats            SessionStats
 	lastFrame        time.Time // when the last frame was decoded; Stats reports 0 fps once it is stale
-	lastInput        time.Time // when the last touch, scroll or key went to the phone (stallGuard)
 	lastErr          error
 	doneCh           chan struct{}
-	errCh            chan error
 	closed           bool
 	virtualDisplayID int
 	vdReadyCh        chan struct{}
@@ -151,8 +156,8 @@ func BuildServerArgs(scid uint32, cfg LaunchConfig) []string {
 			args = append(args, fmt.Sprintf("camera_fps=%d", cfg.CameraFPS))
 		}
 	} else {
-		// Independent app windows wake only their own virtual display via AppGuard so Display 0 stays dark.
-		powerOn := cfg.NewDisplay == "" || cfg.StartAppPackage == ""
+		// App sessions never change the physical display power.
+		powerOn := cfg.StartAppPackage == ""
 		args = append(args, "power_on="+strconv.FormatBool(powerOn))
 	}
 	if cfg.Audio {
@@ -192,7 +197,17 @@ func StartADB(ctx context.Context, client *adb.Client, lib *core.Lib, store *lea
 	if client == nil || lib == nil {
 		return nil, errors.New("adb client and core library are required")
 	}
+	remote := RemoteSessionServerPath
 	serverPath, err := FindCachedServer()
+	if cfg.StartAppPackage != "" {
+		if cfg.NewDisplay == "" || !packageName.MatchString(cfg.StartAppPackage) || len(cfg.StartAppPackage) > 128 || cfg.EnableUHID {
+			return nil, ErrIsolation
+		}
+		cfg.Generation = NewGeneration()
+		cfg.receipt = make(chan string, 1)
+		remote = "/data/local/tmp/androfuse-app-" + cfg.Generation + ".jar"
+		serverPath, err = FindAppServer()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -206,8 +221,11 @@ func StartADB(ctx context.Context, client *adb.Client, lib *core.Lib, store *lea
 	if cfg.SessionID == "" {
 		cfg.SessionID = fmt.Sprintf("scrcpy-%08x", scid)
 	}
-	if err := client.PushFile(ctx, cfg.Serial, serverPath, RemoteSessionServerPath); err != nil {
+	if err := client.PushFile(ctx, cfg.Serial, serverPath, remote); err != nil {
 		return nil, fmt.Errorf("push scrcpy-server: %w", err)
+	}
+	if cfg.StartAppPackage != "" {
+		defer removeAppJar(client, cfg.Serial, remote)
 	}
 
 	port, err := client.ForwardTCP(ctx, cfg.Serial, 0, SocketName(scid))
@@ -233,11 +251,16 @@ func StartADB(ctx context.Context, client *adb.Client, lib *core.Lib, store *lea
 	}
 
 	serverArgs := BuildServerArgs(scid, cfg)
-	shellCmd := fmt.Sprintf("CLASSPATH=%s app_process / com.genymobile.scrcpy.Server %s",
-		RemoteSessionServerPath, strings.Join(serverArgs, " "))
+	prefix := ""
+	if cfg.StartAppPackage != "" {
+		prefix = "AF_GENERATION=" + cfg.Generation + " AF_PACKAGE=" + cfg.StartAppPackage + " "
+	}
+
+	shellCmd := prefix + fmt.Sprintf("CLASSPATH=%s app_process / com.genymobile.scrcpy.Server %s",
+		remote, strings.Join(serverArgs, " "))
 	cmd := exec.Command(client.Path, "-s", cfg.Serial, "shell", shellCmd)
 	sysproc.HideConsole(cmd)
-	var outBuf serverLogWriter
+	outBuf := serverLogWriter{receipt: cfg.receipt}
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 	if err := cmd.Start(); err != nil {
@@ -299,9 +322,22 @@ func StartADB(ctx context.Context, client *adb.Client, lib *core.Lib, store *lea
 		if audioConn != nil {
 			_ = audioConn.Close()
 		}
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			_ = client.RemoveForward(context.Background(), cfg.Serial, port)
+			if store != nil {
+				_ = store.Release(cfg.SessionID)
+			}
+		}
+		if cfg.StartAppPackage != "" {
+			return nil, fmt.Errorf("%w: %w", ErrIsolation, err)
+		}
 		return nil, err
 	}
-	outBuf.attachSession(s)
+	if cfg.StartAppPackage == "" {
+		outBuf.attachSession(s)
+	}
 	if audioConn != nil {
 		s.mu.Lock()
 		s.audioConn = audioConn
@@ -325,7 +361,11 @@ func StartFromConns(
 	hasDummyByte bool,
 	cfg LaunchConfig,
 ) (*Session, error) {
+	if cfg.StartAppPackage != "" {
+		_ = videoConn.SetReadDeadline(time.Now().Add(8 * time.Second))
+	}
 	hs, err := ReadVideoHandshake(videoConn, hasDummyByte)
+	_ = videoConn.SetReadDeadline(time.Time{})
 	if err != nil {
 		if ctrlConn != nil {
 			_ = ctrlConn.Close()
@@ -362,10 +402,17 @@ func StartFromConns(
 			CodecID:    hs.CodecID,
 		},
 		doneCh:    make(chan struct{}),
-		errCh:     make(chan error, 1),
 		vdReadyCh: make(chan struct{}),
 	}
 
+	// Close joins the reader even when the first control write fails.
+	go s.videoLoop()
+	if cfg.StartAppPackage != "" {
+		if err := s.launchApp(); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	if ctrlConn != nil {
 		if cfg.EnableUHID {
 			if err := s.SendControl(EncodeUhidCreate(1, 0x18d1, 0xaf01, "AndroFuse Mouse", UHIDMouseReportDesc)); err != nil {
@@ -377,70 +424,54 @@ func StartFromConns(
 				return nil, err
 			}
 		}
-		if cfg.StartAppPackage != "" {
-			if err := s.SendControl(EncodeStartApp(cfg.StartAppPackage)); err != nil {
-				s.Close()
-				return nil, err
-			}
-		}
 		go s.controlReadLoop()
 		if cfg.StartAppPackage != "" {
 			go s.stallGuard()
 		}
 	}
 
-	go s.videoLoop()
 	return s, nil
 }
 
-// stallGuard revives an app window whose picture stopped: when nothing has decoded 3 s after the
-// stream started, or input went to the phone and no frame followed within 1.5 s, it asks for a
-// fresh encoder session (TYPE_RESET_VIDEO), at most once every 5 s.
-// Notes: on Samsung One UI an app window opened while the phone slept could stop drawing until the
-// phone was locked and unlocked; a capture reset makes the daemon (or, over adb,
-// repowerVirtualDisplay) power-cycle the virtual display, which brings the picture back.
+// stallGuard permits one capture reset only while awaiting the first decoded frame.
 func (s *Session) stallGuard() {
-	started := time.Now()
-	var lastReset time.Time
-	t := time.NewTicker(500 * time.Millisecond)
-	defer t.Stop()
-	for {
+	for range 2 {
 		select {
 		case <-s.doneCh:
 			return
-		case now := <-t.C:
-			s.mu.Lock()
-			frame, input := s.lastFrame, s.lastInput
-			s.mu.Unlock()
-			if stalled(now, started, frame, input) && now.Sub(lastReset) >= 5*time.Second {
-				lastReset = now
-				_ = s.SendControl(EncodeResetVideo())
-			}
+		case <-time.After(3 * time.Second):
 		}
+		if s.Stats().FramesDecoded > 0 {
+			return
+		}
+		if !s.resetOnce.Swap(true) {
+			_ = s.SendControl(EncodeResetVideo())
+			continue
+		}
+		s.Close()
+		return
 	}
-}
-
-// stalled reports whether an app window's picture looks stuck at now: no frame 3 s after the start,
-// or input 1.5 s ago that no frame has followed.
-func stalled(now, started, lastFrame, lastInput time.Time) bool {
-	if lastFrame.IsZero() {
-		return now.Sub(started) >= 3*time.Second
-	}
-	return lastInput.After(lastFrame) && now.Sub(lastInput) >= 1500*time.Millisecond
 }
 
 // SendControl writes one encoded control packet on the scrcpy control socket.
 func (s *Session) SendControl(pkt []byte) error {
+	if s.cfg.StartAppPackage != "" && (s.VirtualDisplayID() <= 0 || !appInputAllowed(pkt)) {
+		return ErrIsolation
+	}
+	return s.writeControl(pkt)
+}
+
+// writeControl serializes startup and normal controls with a bounded write deadline.
+func (s *Session) writeControl(pkt []byte) error {
 	s.mu.Lock()
 	c := s.ctrlConn
+	closed := s.closed
 	s.mu.Unlock()
+	if closed {
+		return net.ErrClosed
+	}
 	if c == nil {
 		return errors.New("control socket unavailable")
-	}
-	if len(pkt) > 0 && (pkt[0] == MsgInjectKeycode || pkt[0] == MsgInjectTouch || pkt[0] == MsgInjectScroll) {
-		s.mu.Lock()
-		s.lastInput = time.Now()
-		s.mu.Unlock()
 	}
 	s.ctrlMu.Lock()
 	defer s.ctrlMu.Unlock()
@@ -455,34 +486,7 @@ func (s *Session) Resize(width, height uint16) error {
 	if err := s.SendControl(EncodeResizeDisplay(width, height)); err != nil {
 		return err
 	}
-	// A flex resize restarts capture without logging it.
-	s.repowerVirtualDisplay(500 * time.Millisecond)
 	return nil
-}
-
-// repowerVirtualDisplay power-cycles this direct ADB session's app-window virtual display through the
-// display service (`cmd display power-off`, then `power-reset`) after delay; a no-op for other
-// sessions (the Enhanced mode daemon does the same itself, Daemon.java).
-// Notes: on Samsung One UI (Galaxy Z Fold8, Android 17), when an app window opened while the phone
-// slept, every capture reset (a flex resize, or RESET_VIDEO) left SurfaceFlinger's copy of the
-// display powered off while the display service still counted it on, so the window drew nothing
-// until the phone was locked and unlocked.
-// Side effects: one `adb shell` on the session's device.
-func (s *Session) repowerVirtualDisplay(delay time.Duration) {
-	id := s.VirtualDisplayID()
-	if s.adb == nil || id <= 0 || s.cfg.StartAppPackage == "" {
-		return
-	}
-	go func() {
-		select {
-		case <-s.doneCh:
-			return
-		case <-time.After(delay):
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, _ = s.adb.Shell(ctx, s.cfg.Serial, fmt.Sprintf("cmd display power-off %d; cmd display power-reset %d", id, id))
-	}()
 }
 
 // InjectTouch sends an absolute touch or mouse MotionEvent onto the session display (INV-12).
@@ -588,6 +592,9 @@ func (s *Session) Done() <-chan struct{} {
 	return s.doneCh
 }
 
+// SizeLimit returns this transport's negotiated request cap, or zero for unlimited.
+func (s *Session) SizeLimit() int { return s.cfg.MaxSize }
+
 // Err returns the terminal error of the video loop once Done() closes (nil on clean EOF/close).
 func (s *Session) Err() error {
 	s.mu.Lock()
@@ -611,7 +618,7 @@ func (s *Session) Stats() SessionStats {
 	return st
 }
 
-// WaitDecoded blocks until at least minFrames are decoded or timeout expires.
+// WaitDecoded requires minFrames even if the video stream ends cleanly after a partial burst.
 func (s *Session) WaitDecoded(minFrames int, timeout time.Duration) (SessionStats, error) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -620,11 +627,15 @@ func (s *Session) WaitDecoded(minFrames int, timeout time.Duration) (SessionStat
 			return st, nil
 		}
 		select {
-		case err := <-s.errCh:
-			if err != nil && !errors.Is(err, io.EOF) {
+		case <-s.doneCh:
+			st = s.Stats()
+			if st.FramesDecoded >= minFrames {
+				return st, nil
+			}
+			if err := s.Err(); err != nil {
 				return st, err
 			}
-			return s.Stats(), nil
+			return st, fmt.Errorf("decoded %d of %d frames: %w", st.FramesDecoded, minFrames, io.ErrUnexpectedEOF)
 		default:
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -777,7 +788,11 @@ func (s *Session) videoLoop() {
 		} else if tot := now.Sub(started).Seconds(); tot > 0 && s.stats.MeasuredFPS == 0 {
 			s.stats.MeasuredFPS = float64(s.stats.FramesDecoded) / tot
 		}
+		stats := s.stats
 		s.mu.Unlock()
+		if s.cfg.OnDecoded != nil {
+			s.cfg.OnDecoded(s, frame, stats)
+		}
 		if s.cfg.OnFrame != nil {
 			s.cfg.OnFrame(frame)
 		}
@@ -787,10 +802,6 @@ func (s *Session) videoLoop() {
 		s.mu.Lock()
 		s.lastErr = err
 		s.mu.Unlock()
-		select {
-		case s.errCh <- err:
-		default:
-		}
 	}
 
 	for {
@@ -973,6 +984,7 @@ func (s *Session) WaitVirtualDisplayID(timeout time.Duration) (int, bool) {
 }
 
 type serverLogWriter struct {
+	receipt chan string
 	mu      sync.Mutex
 	buf     bytes.Buffer
 	lineBuf bytes.Buffer
@@ -992,7 +1004,7 @@ func (w *serverLogWriter) Write(p []byte) (int, error) {
 	}
 	var target *Session
 	var foundID int
-	var reset *Session
+
 	for _, b := range p {
 		if b == '\n' {
 			if id, ok := parseNewDisplayID(w.lineBuf.String()); ok && w.dispID == 0 {
@@ -1000,20 +1012,21 @@ func (w *serverLogWriter) Write(p []byte) (int, error) {
 				foundID = id
 				target = w.sess
 			}
-			if strings.Contains(w.lineBuf.String(), "Video capture reset") {
-				reset = w.sess
+			if w.receipt != nil && bytes.HasPrefix(w.lineBuf.Bytes(), []byte("AFAPP2|")) {
+				select {
+				case w.receipt <- w.lineBuf.String():
+				default:
+				}
+				w.receipt = nil
 			}
 			w.lineBuf.Reset()
-		} else if b != '\r' {
+		} else if b != '\r' && w.lineBuf.Len() < 4096 {
 			w.lineBuf.WriteByte(b)
 		}
 	}
 	w.mu.Unlock()
 	if target != nil && foundID > 0 {
 		target.setVirtualDisplayID(foundID)
-	}
-	if reset != nil {
-		reset.repowerVirtualDisplay(150 * time.Millisecond)
 	}
 	return len(p), nil
 }

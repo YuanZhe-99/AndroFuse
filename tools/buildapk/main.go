@@ -2,7 +2,7 @@
 // that it carries the Go native library, and checks 16 KB page alignment
 // (`zipalign -c -P 16 4`).
 //
-// On Windows it supplies the `gradlew.bat` that upstream mygo v0.10.0 does not ship, so MyGo's own
+// On Windows it supplies a missing `gradlew.bat` when required, so MyGo's own
 // Gradle call runs with every project property it sets (manifest, native libraries, assets).
 package main
 
@@ -169,12 +169,13 @@ func requireNativeLibs(apk string) error {
 		return err
 	}
 	defer r.Close()
-	for _, f := range r.File {
-		if strings.HasPrefix(f.Name, "lib/arm64-v8a/") && strings.HasSuffix(f.Name, ".so") {
-			return nil
+	for _, name := range []string{"libmygoapp.so", "libandrofuse_core.so"} {
+		info, err := fs.Stat(&r.Reader, "lib/arm64-v8a/"+name)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("%s is missing arm64-v8a/%s", apk, name)
 		}
 	}
-	return fmt.Errorf("%s has no lib/arm64-v8a/*.so: the Go app was not packaged", apk)
+	return nil
 }
 
 func locateBuiltAPK() (string, error) {

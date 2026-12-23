@@ -9,6 +9,9 @@ import (
 
 // Outside Android there are no wake locks, standby services or network callbacks.
 
+// SharedContent reports that this process has no Android content provider.
+func SharedContent(string, any, any) error { return errors.New("Android sharing unavailable") }
+
 func acquireActive(time.Duration) {}
 
 func releaseActive() {}

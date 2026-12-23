@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
@@ -38,7 +39,9 @@ func (a *App) openSettings(page string) {
 		}
 		a.searchOpen, a.picker.Open = false, false
 	})
-	a.Focus()
+	if a.mainWindow() != nil {
+		a.Focus()
+	}
 }
 
 // settingsPageName names a Settings page.
@@ -94,102 +97,131 @@ func settingsIndex() []settingEntry {
 
 // settingsSheet is Settings: a sheet over the whole window (Kyokai's), its sections on the left
 // under a search, the page on the right; Escape, × or a click outside closes it.
-func (a *App) settingsSheet(c *ui.Context, k tokens) {
+func (a *App) settingsSheet(k tokens) {
+	c := ui.Current()
 	a.mu.Lock()
-	open, page, query := a.settingsOpen, a.settingsPage, strings.TrimSpace(a.settingsQuery)
+	open, page := a.settingsOpen, a.settingsPage
 	a.mu.Unlock()
 	if !open {
 		return
 	}
-	t := c.Theme()
-	w, h := c.Size()
+
+	bounds := c.Size().Peek()
+	w, h := bounds.Width, bounds.Height
 	mx := min(sheetMarginX, max(16, (w-760)/2))
-	ui.DialogBase(c.Key("settings"), &a.settingsOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.28))
-		panel.Width(w-2*mx).Height(h-sheetMarginT-sheetMarginB).Radius(cardRadius).Background(t.Background).
-			Border(1, t.Border).Shadow(0, 16, 40, 0, paneShadow).Clip()
-		ui.Row(c.Key("set-head")).FillWidth().Height(52).Shrink(0).Padding(0, 8, 0, 20).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, L.NavSettings()).Bold().FontSize(sizeHeading).Grow(1)
-			if iconBtn(c, "set-close", winClose, L.PaneClose(), false).Clicked() {
-				a.update(func() { a.settingsOpen = false })
+	compact := w < railBreak
+	pad := float32(28)
+	if compact {
+		pad = gap
+	}
+
+	ui.DialogBase(a.overlay(&a.settingsOpen), func(backdrop, panel ui.Element) {
+
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.28)))
+
+		panel.Style(style.Width(w-2*mx), style.Height(h-sheetMarginT-sheetMarginB), style.Radius(cardRadius), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 16, Blur: 40, Color: paneShadow}), style.Overflow(style.Clip))
+		ui.Row().Key("set-head").Style(style.Width(style.Fill), style.Height(52), style.NoShrink(true), style.Padding(0, 8, 0, 20), style.Align(style.Center)).Children(func() {
+			if compact {
+				ui.PopoverMenuButton(settingsPageName(page), func(m *ui.Menu) {
+					for _, id := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout} {
+						m.Item(settingsPageName(id)).Checked(id == page).OnClick(func() { a.update(func() { a.settingsPage = id }) })
+					}
+				}).Key("category")
+				ui.Box().Style(style.Grow(1))
+			} else {
+				ui.Text(L.NavSettings()).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.Grow(1))
 			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
-		ui.Row(c.Key("set-body")).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			ui.Scroll(c.Key("set-nav")).Width(sheetNavW).Shrink(0).FillHeight().Padding(12, 10).Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.TextInput(c.Key("set-search"), &a.settingsQuery).Placeholder(L.SetSearch()).FillWidth()
-					if query != "" {
-						a.settingsHits(c, k, query)
-						return
-					}
-					group := func(key, label string) {
-						ui.Text(c.Key(key), label).FontSize(sizeSmall).TextColor(k.text3).Padding(12, 10, 4, 10)
-					}
-					item := func(id string, icon *ui.SVG) {
-						on := page == id
-						b := ui.ButtonBase(c.Key("set-nav-"+id)).FillWidth().Height(36).Padding(0, 10).Radius(radiusMD).Label(settingsPageName(id))
-						fg := t.Text
-						switch {
-						case on:
-							b.Background(k.brandSoft)
-							fg = k.brandSoftText
-						case b.Hovered():
-							b.Background(t.SurfaceHover)
-						}
-						b.Children(func() {
-							ui.Row(c).FillHeight().FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, icon).Size(18, 18).TextColor(fg)
-								ui.Text(c, settingsPageName(id)).FontSize(sizeBody).TextColor(fg).SingleLine()
-							})
-						})
-						if b.Clicked() {
-							a.update(func() { a.settingsPage = id })
-						}
-					}
-					group("sg-pref", L.SetGroupPrefs())
-					item(setGeneral, iconSettings)
-					group("sg-phones", L.HomePhones())
-					item(setPhones, iconDevices)
-					item(setCamera, iconCamera)
-					group("sg-pc", L.HomeThisComputer())
-					item(setNetwork, iconMesh)
-					item(setVM, iconVM)
-					item(setSecurity, iconShield)
-					group("sg-app", L.AppName())
-					item(setAbout, iconInfo)
-				})
+			iconBtn("set-close", winClose, L.PaneClose(), false).OnClick(func() {
+				a.update(func() { a.settingsOpen = false })
 			})
-			ui.Box(c).Width(1).FillHeight().Background(t.Border)
-			ui.Scroll(c.Key("set-page")).Grow(1).MinWidth(0).FillHeight().Padding(24, 32, 40, 32).Children(func() {
-				ui.Column(c.Key("set-page-" + page)).FillWidth().MaxWidth(pageMaxW).Gap(0).Children(func() {
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+		ui.Row().Key("set-body").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
+			if !compact {
+				ui.ScrollView().Key("set-nav").Style(style.Width(sheetNavW), style.NoShrink(true), style.Height(style.Fill), style.Padding(12, 10)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+
+						search := a.draft(&a.settingsQuery)
+						ui.TextInput(search).Placeholder(L.SetSearch()).Key("set-search").Style(style.Width(style.Fill))
+						ui.Dynamic(func() {
+							query := strings.TrimSpace(search.Get())
+							if query != "" {
+								a.settingsHits(k, query)
+								return
+							}
+							group := func(key, label string) {
+
+								ui.Text(label).Key(key).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Padding(12, 10, 4, 10))
+							}
+							item := func(id string, icon *ui.SVG) {
+								on := page == id
+								b := ui.ButtonBase().Key("set-nav-"+id).Style(style.Width(style.Fill), style.Height(36), style.Padding(0, 10), style.Radius(radiusMD)).Label(settingsPageName(id))
+								fg := style.Palette.Text
+
+								switch {
+								case on:
+
+									b.Style(style.Background(k.brandSoft))
+									fg = k.brandSoftText
+								default:
+									b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+								}
+								b.Children(func() {
+									ui.Row().Style(style.Height(style.Fill), style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+										ui.Icon(icon).Style(style.Width(18), style.Height(18), style.TextColor(fg))
+										ui.Text(settingsPageName(id)).Style(style.FontSize(sizeBody), style.TextColor(fg), style.SingleLine(true))
+									})
+								})
+								b.OnClick(func() {
+									a.update(func() { a.settingsPage = id })
+								})
+							}
+							group("sg-pref", L.SetGroupPrefs())
+							item(setGeneral, iconSettings)
+							group("sg-phones", L.HomePhones())
+							item(setPhones, iconDevices)
+							item(setCamera, iconCamera)
+							group("sg-pc", L.HomeThisComputer())
+							item(setNetwork, iconMesh)
+							item(setVM, iconVM)
+							item(setSecurity, iconShield)
+							group("sg-app", L.AppName())
+							item(setAbout, iconInfo)
+						})
+					})
+				})
+				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(style.Palette.Border))
+			}
+			ui.ScrollView().Key("set-page").Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Padding(pad, pad, 40, pad)).Children(func() {
+				ui.Column().Key("set-page-"+page).Style(style.Width(style.Fill), style.MaxWidth(pageMaxW), style.Gap(0)).Children(func() {
 					switch page {
 					case setPhones:
-						a.phonesSettings(c, k)
+						a.phonesSettings(k)
 					case setCamera:
-						a.cameraSettings(c, k)
+						a.cameraSettings(k)
 					case setNetwork:
-						a.networkSettings(c, k)
+						a.networkSettings(k)
 					case setVM:
-						a.vmSettings(c, k)
+						a.vmSettings(k)
 					case setSecurity:
-						a.securitySettings(c, k)
+						a.securitySettings(k)
 					case setAbout:
-						a.aboutSettings(c, k)
+						a.aboutSettings(k)
 					default:
-						a.generalSettings(c, k)
+						a.generalSettings(k)
 					}
 				})
 			})
 		})
 	})
+
 }
 
 // settingsHits replaces the sections while the search holds words: each matching setting with its
 // page; choosing one opens that page.
-func (a *App) settingsHits(c *ui.Context, k tokens, query string) {
+func (a *App) settingsHits(k tokens, query string) {
 	words := strings.Fields(strings.ToLower(query))
-	t := c.Theme()
+
 	for _, e := range settingsIndex() {
 		all := strings.ToLower(e.title + " " + e.words)
 		ok := true
@@ -200,137 +232,196 @@ func (a *App) settingsHits(c *ui.Context, k tokens, query string) {
 			continue
 		}
 		e := e
-		b := ui.ButtonBase(c.Key("hit-"+e.key)).FillWidth().Padding(8, 10).Radius(radiusMD).Label(e.title)
-		if b.Hovered() {
-			b.Background(t.SurfaceHover)
-		}
+		b := ui.ButtonBase().Key("hit-"+e.key).Style(style.Width(style.Fill), style.Padding(8, 10), style.Radius(radiusMD)).Label(e.title)
+
+		b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 		b.Children(func() {
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, e.title).FontSize(sizeBody).SingleLine()
-				ui.Text(c, settingsPageName(e.page)).FontSize(sizeSmall).TextColor(k.text3).SingleLine()
+			ui.Column().Style(style.Gap(1)).Children(func() {
+				ui.Text(e.title).Style(style.FontSize(sizeBody), style.SingleLine(true))
+
+				ui.Text(settingsPageName(e.page)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
 			})
 		})
-		if b.Clicked() {
+		b.OnClick(func() {
 			a.update(func() { a.settingsPage, a.settingsQuery = e.page, "" })
-		}
+		})
 	}
 }
 
 // pageHead is a Settings page's title and one sentence on what it is for.
-func pageHead(c *ui.Context, k tokens, title, lead string) {
-	ui.Text(c.Key("page-title"), title).Bold().FontSize(sizeTitle)
-	ui.Text(c.Key("page-lead"), lead).FontSize(sizeBody).TextColor(k.text2).Padding(4, 0, 12, 0)
+func pageHead(k tokens, title, lead string) {
+	ui.Text(title).Key("page-title").Style(style.FontWeight(style.Bold), style.FontSize(sizeTitle))
+
+	ui.Text(lead).Key("page-lead").Style(style.FontSize(sizeBody), style.TextColor(k.text2), style.Padding(4, 0, 12, 0))
 }
 
 // section is a muted title (extra on its right) over a rounded list of rows.
-func section(c *ui.Context, k tokens, key, title string, extra func(), rows func()) {
-	t := c.Theme()
-	ui.Row(c.Key(key+"-t")).FillWidth().MinHeight(28).Padding(20, 0, 8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).Bold().FontSize(sizeSmall).TextColor(k.text2).Grow(1)
+func section(k tokens, key, title string, extra func(), rows func()) {
+	ui.Row().Key(key+"-t").Style(style.Width(style.Fill), style.MinHeight(28), style.Padding(20, 0, 8, 0), style.Gap(8), style.Align(style.Center)).Children(func() {
+
+		ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeSmall), style.TextColor(k.text2), style.Grow(1))
 		if extra != nil {
 			extra()
 		}
 	})
-	ui.Column(c.Key(key)).FillWidth().Radius(radiusLG).Background(t.Surface).Border(1, t.Border).Clip().Children(rows)
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip)).Children(rows)
 }
 
 // srow is a settings row: an icon tile, a title and one sentence, the control at its end; a line
 // above every row but the first of its list.
-func srow(c *ui.Context, k tokens, key string, first bool, icon *ui.SVG, title, sub string, control func()) {
-	t := c.Theme()
+func srow(k tokens, key string, first bool, icon *ui.SVG, title, sub string, control func()) {
 	if !first {
-		ui.Box(c.Key(key + "-line")).FillWidth().Height(1).Background(t.Border)
+		ui.Box().Key(key+"-line").Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 	}
-	ui.Row(c.Key(key)).FillWidth().MinHeight(rowMinH).Padding(12, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(tileSize, tileSize).Radius(radiusMD).Background(k.sunk).Border(1, t.Border).Center().Shrink(0).Children(func() {
-			ui.Icon(c, icon).Size(16, 16).TextColor(k.text2)
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, title).Bold().FontSize(sizeBody)
-			if sub != "" {
-				ui.Text(c, sub).FontSize(sizeSmall).TextColor(k.text2)
-			}
+	stack := ui.Current().Size().Peek().Width < 1100
+	dir := ui.Row
+	alignment := style.Center
+	if stack {
+		dir = ui.Column
+		alignment = style.Start
+	}
+	dir().Key(key).Style(style.Width(style.Fill), style.MinHeight(rowMinH), style.Padding(12, 14), style.Gap(12), style.Align(alignment)).Children(func() {
+		text := ui.Row().Style(style.MinWidth(0), style.Gap(gap), style.Align(style.Center))
+		if stack {
+			text.Style(style.Width(style.Fill))
+		} else {
+			text.Style(style.Grow(1))
+		}
+		text.Children(func() {
+
+			ui.Box().Style(style.Width(tileSize), style.Height(tileSize), style.Radius(radiusMD), style.Background(k.sunk), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+
+				ui.Icon(icon).Style(style.Width(16), style.Height(16), style.TextColor(k.text2))
+			})
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+				ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+				if sub != "" {
+
+					ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+				}
+			})
+
 		})
 		if control != nil {
-			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(control)
+			ui.Row().Style(style.NoShrink(true), style.Gap(8), style.Wrap(true), style.MaxWidth(style.Fill), style.Align(style.Center)).Children(control)
 		}
 	})
 }
 
 // subRow is a full-width block under the row it belongs to (a form, a list).
-func subRow(c *ui.Context, k tokens, key string, fn func()) {
-	t := c.Theme()
-	ui.Box(c.Key(key + "-line")).FillWidth().Height(1).Background(t.Border)
-	ui.Column(c.Key(key)).FillWidth().Padding(14, 14, 16, subRowIndent).Gap(10).Background(k.sunk).Children(fn)
+func subRow(k tokens, key string, fn func()) {
+	ui.Box().Key(key+"-line").Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(14, 14, 16, subRowIndent), style.Gap(10), style.Background(k.sunk)).Children(fn)
 }
 
 // prefSwitch is a switch bound to a preference; set saves it.
-func (a *App) prefSwitch(c *ui.Context, key string, on bool, label string, set func(p *Prefs, on bool)) {
+func (a *App) prefSwitch(key string, on bool, label string, set func(p *Prefs, on bool)) {
 	v := on
-	if ui.Switch(c.Key(key), &v).Label(label).Changed() {
-		a.mu.Lock()
-		set(&a.prefs, v)
-		a.savePrefs()
-		a.mu.Unlock()
+
+	{
+		choice := ui.NewSignal(v)
+		ui.Switch(choice, "").Key(key).Label(label).OnChange(func() {
+			v = choice.Peek()
+
+			a.mu.Lock()
+			set(&a.prefs, v)
+			a.savePrefs()
+			a.mu.Unlock()
+
+			a.refreshViews()
+		})
 	}
 }
 
 // prefChoice is a segmented choice bound to a preference.
-func (a *App) prefChoice(c *ui.Context, key string, idx int, set func(p *Prefs, i int), labels ...string) {
+func (a *App) prefChoice(key string, idx int, set func(p *Prefs, i int), labels ...string) {
 	v := idx
-	if ui.Segmented(c.Key(key), &v, labels...).Changed() {
-		a.mu.Lock()
-		set(&a.prefs, v)
-		a.savePrefs()
-		a.mu.Unlock()
+
+	{
+		choice := ui.NewSignal(v)
+		ui.Segmented(choice, labels...).Key(key).OnChange(func() {
+			v = choice.Peek()
+
+			a.mu.Lock()
+			set(&a.prefs, v)
+			a.savePrefs()
+			a.mu.Unlock()
+
+			a.refreshViews()
+		})
 	}
 }
 
-func (a *App) generalSettings(c *ui.Context, k tokens) {
+func (a *App) generalSettings(k tokens) {
 	a.mu.Lock()
 	p := a.prefs
 	a.mu.Unlock()
-	pageHead(c, k, L.SettingsGeneral(), L.SetGeneralLead())
-	section(c, k, "gen-look", L.SetLookTitle(), nil, func() {
-		srow(c, k, "gen-lang", true, iconGlobe, L.SettingsLanguage(), L.SettingsLanguageSub(), func() {
-			if ui.Segmented(c.Key("lang-seg"), &a.langIndex, L.LangSystem(), L.LangZhHans(), L.LangEnglish()).Changed() {
-				langs := []string{"", "zh-Hans", "en"}
-				a.mu.Lock()
-				a.prefs.Language = langs[a.langIndex]
-				a.savePrefs()
-				a.mu.Unlock()
-				mygo.App.SetLocale(a.prefs.Language)
+	pageHead(k, L.SettingsGeneral(), L.SetGeneralLead())
+	section(k, "gen-look", L.SetLookTitle(), nil, func() {
+		srow(k, "gen-lang", true, iconGlobe, L.SettingsLanguage(), L.SettingsLanguageSub(), func() {
+
+			{
+				choice := ui.NewSignal(a.langIndex)
+				ui.Segmented(choice, L.LangSystem(), L.LangZhHans(), L.LangEnglish()).Key("lang-seg").OnChange(func() {
+					a.langIndex = choice.Peek()
+
+					langs := []string{"", "zh-Hans", "en"}
+					a.mu.Lock()
+					a.prefs.Language = langs[a.langIndex]
+					a.savePrefs()
+					a.mu.Unlock()
+					mygo.App.SetLocale(a.prefs.Language)
+
+					a.refreshViews()
+				})
 			}
 		})
-		srow(c, k, "gen-theme", false, iconAuto, L.SettingsAppearance(), L.SettingsAppearanceSub(), func() {
-			if ui.Segmented(c.Key("theme-seg"), &a.themeIndex, L.ThemeSystem(), L.ThemeLight(), L.ThemeDark()).Changed() {
-				a.setTheme([]string{"system", "light", "dark"}[a.themeIndex])
+		srow(k, "gen-theme", false, iconAuto, L.SettingsAppearance(), L.SettingsAppearanceSub(), func() {
+
+			{
+				choice := ui.NewSignal(a.themeIndex)
+				ui.Segmented(choice, L.ThemeSystem(), L.ThemeLight(), L.ThemeDark()).Key("theme-seg").OnChange(func() {
+					a.themeIndex = choice.Peek()
+
+					a.setTheme([]string{"system", "light", "dark"}[a.themeIndex])
+
+					a.refreshViews()
+				})
 			}
 		})
 	})
-	section(c, k, "gen-start", L.SetStartTitle(), nil, func() {
-		srow(c, k, "gen-login", true, iconPower, L.SetStartAtLogin(), L.SetStartAtLoginSub(), func() {
+	section(k, "gen-start", L.SetStartTitle(), nil, func() {
+		srow(k, "gen-login", true, iconPower, L.SetStartAtLogin(), L.SetStartAtLoginSub(), func() {
 			on := a.openAtLogin
-			if ui.Switch(c.Key("login-sw"), &on).Label(L.SetStartAtLogin()).Changed() {
-				a.mu.Lock()
-				a.openAtLogin = on
-				a.mu.Unlock()
-				go func() { _ = mygo.App.SetOpenAtLogin(on) }()
+
+			{
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("login-sw").Label(L.SetStartAtLogin()).OnChange(func() {
+					on = choice.Peek()
+
+					a.mu.Lock()
+					a.openAtLogin = on
+					a.mu.Unlock()
+					go func() { _ = mygo.App.SetOpenAtLogin(on) }()
+
+					a.refreshViews()
+				})
 			}
 		})
 		tray := p.TrayOnLogin == nil || *p.TrayOnLogin
-		srow(c, k, "gen-tray", false, iconTray, L.SetTrayOnLogin(), L.SetTrayOnLoginSub(), func() {
-			a.prefSwitch(c, "tray-sw", tray, L.SetTrayOnLogin(), func(p *Prefs, on bool) { p.TrayOnLogin = &on })
+		srow(k, "gen-tray", false, iconTray, L.SetTrayOnLogin(), L.SetTrayOnLoginSub(), func() {
+			a.prefSwitch("tray-sw", tray, L.SetTrayOnLogin(), func(p *Prefs, on bool) { p.TrayOnLogin = &on })
 		})
 		close := 0
 		if p.CloseQuits {
 			close = 1
 		}
-		srow(c, k, "gen-close", false, winClose, L.SetOnClose(), L.SetOnCloseSub(), func() {
-			a.prefChoice(c, "close-seg", close, func(p *Prefs, i int) { p.CloseQuits = i == 1 }, L.SetCloseTray(), L.SetCloseQuit())
+		srow(k, "gen-close", false, winClose, L.SetOnClose(), L.SetOnCloseSub(), func() {
+			a.prefChoice("close-seg", close, func(p *Prefs, i int) { p.CloseQuits = i == 1 }, L.SetCloseTray(), L.SetCloseQuit())
 		})
 	})
-	section(c, k, "gen-open", L.SetOpenTitle(), nil, func() {
+	section(k, "gen-open", L.SetOpenTitle(), nil, func() {
 		s, ap := 0, 1
 		if p.StreamsInWindow {
 			s = 1
@@ -338,45 +429,57 @@ func (a *App) generalSettings(c *ui.Context, k tokens) {
 		if !p.AppsInWindow {
 			ap = 0
 		}
-		srow(c, k, "gen-streams", true, iconDex, L.SetStreamsOpen(), L.SetStreamsOpenSub(), func() {
-			a.prefChoice(c, "streams-seg", s, func(p *Prefs, i int) { p.StreamsInWindow = i == 1 }, L.OpenPaneShort(), L.OpenWindowShort())
+		srow(k, "gen-streams", true, iconDex, L.SetStreamsOpen(), L.SetStreamsOpenSub(), func() {
+			a.prefChoice("streams-seg", s, func(p *Prefs, i int) { p.StreamsInWindow = i == 1 }, L.OpenPaneShort(), L.OpenWindowShort())
 		})
-		srow(c, k, "gen-apps", false, iconAppWin, L.SettingsAppsOpen(), L.SettingsAppsOpenSub(), func() {
-			a.prefChoice(c, "apps-seg", ap, func(p *Prefs, i int) { p.AppsInWindow = i == 1 }, L.OpenPaneShort(), L.OpenWindowShort())
+		srow(k, "gen-apps", false, iconAppWin, L.SettingsAppsOpen(), L.SettingsAppsOpenSub(), func() {
+			a.prefChoice("apps-seg", ap, func(p *Prefs, i int) { p.AppsInWindow = i == 1 }, L.OpenPaneShort(), L.OpenWindowShort())
 		})
 	})
 }
 
-func (a *App) phonesSettings(c *ui.Context, k tokens) {
+func (a *App) phonesSettings(k tokens) {
+	c := ui.Current()
 	a.mu.Lock()
 	p := a.prefs
 	a.mu.Unlock()
-	pageHead(c, k, L.SetPhones(), L.SetPhonesLead())
+	pageHead(k, L.SetPhones(), L.SetPhonesLead())
 	list := a.rememberedList()
-	section(c, k, "ph-rem", L.SetRemembered(), func() {
-		ui.Text(c, fmt.Sprint(len(list))).FontSize(sizeSmall).TextColor(k.text3)
+	section(k, "ph-rem", L.SetRemembered(), func() {
+
+		ui.Text(fmt.Sprint(len(list))).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 	}, func() {
 		if len(list) == 0 {
-			srow(c, k, "ph-none", true, iconDevices, L.SetRememberedNone(), "", nil)
+			srow(k, "ph-none", true, iconDevices, L.SetRememberedNone(), "", nil)
 		}
+
 		for i, r := range list {
 			r := r
-			srow(c, k, "ph-"+r.HardwareHash, i == 0, iconDevices, r.displayName(), phoneDetail(r.displayName(), r.Name, r.Android), func() {
+			srow(k, "ph-"+r.HardwareHash, i == 0, iconDevices, r.displayName(), phoneDetail(r.displayName(), r.Name, r.Android), func() {
 				auto := r.AutoReconnect
-				ui.Text(c, L.RememberedAuto()).FontSize(sizeSmall).TextColor(k.text2)
-				if ui.Switch(c.Key("ph-auto-"+r.HardwareHash), &auto).Label(L.RememberedAuto()).Changed() {
-					a.SetAutoReconnect(r.HardwareHash, auto)
+
+				ui.Text(L.RememberedAuto()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+
+				{
+					choice := ui.NewSignal(auto)
+					ui.Switch(choice, "").Key("ph-auto-" + r.HardwareHash).Label(L.RememberedAuto()).OnChange(func() {
+						auto = choice.Peek()
+
+						a.SetAutoReconnect(r.HardwareHash, auto)
+
+						a.refreshViews()
+					})
 				}
-				iconBtn(c, "ph-more-"+r.HardwareHash, iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
-					if m.Item(L.ActionRename()).Chosen() {
-						a.update(func() { a.settingsOpen, a.page = false, pageHome })
+				iconBtn("ph-more-"+r.HardwareHash, iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
+					m.Item(L.ActionRename()).OnClick(func() {
+						a.update(func() { a.settingsOpen, a.page = false, pagePhones })
 						a.startRename(r.HardwareHash)
-					}
-					if m.Item(L.RememberedForgetPhone()).Danger().Chosen() {
+					})
+					m.Item(L.RememberedForgetPhone()).Danger().OnClick(func() {
 						if gone, ok := a.ForgetDevice(r.HardwareHash); ok {
 							c.ToastAction(L.RememberedForgotten(gone.displayName()), L.ActionUndo(), func() { a.RestoreDevice(gone) })
 						}
-					}
+					})
 				})
 			})
 		}
@@ -387,166 +490,228 @@ func (a *App) phonesSettings(c *ui.Context, k tokens) {
 		fps = 1
 	}
 	codec := map[string]int{"": 0, "h264": 1, "h265": 2}[p.Codec]
-	section(c, k, "ph-pic", L.SetPicture(), nil, func() {
-		srow(c, k, "ph-size", true, iconDex, L.SetMaxSize(), L.SetMaxSizeSub(), func() {
-			a.prefChoice(c, "size-seg", size, func(p *Prefs, i int) { p.MaxSize = []int{0, 1920, 1280}[i] }, L.SetFollowPhone(), "1080p", "720p")
+	section(k, "ph-pic", L.SetPicture(), nil, func() {
+		srow(k, "ph-preset", true, iconModes, L.PicturePreset(), "", func() {
+			choice := L.PictureCustom()
+			switch {
+			case p.MaxSize == 0 && p.MaxFPS == 0 && p.Codec == "":
+				choice = L.SetAuto()
+			case p.MaxSize == 1280 && p.MaxFPS == 30 && p.Codec == "":
+				choice = L.PictureSmooth()
+			case p.MaxSize == 1920 && p.MaxFPS == 0 && p.Codec == "":
+				choice = L.PictureSharp()
+			}
+			ui.PopoverMenuButton(choice, func(m *ui.Menu) {
+				for i, label := range []string{L.SetAuto(), L.PictureSmooth(), L.PictureSharp()} {
+					m.Item(label).Checked(label == choice).OnClick(func() {
+						a.update(func() {
+							a.prefs.MaxSize = []int{0, 1280, 1920}[i]
+							a.prefs.MaxFPS = []int{0, 30, 0}[i]
+							a.prefs.Codec = ""
+							a.savePrefs()
+						})
+					})
+				}
+			}).Key("quality-preset")
 		})
-		srow(c, k, "ph-fps", false, iconPulse, L.SetMaxFPS(), L.SetMaxFPSSub(), func() {
-			a.prefChoice(c, "fps-seg", fps, func(p *Prefs, i int) { p.MaxFPS = []int{0, 30}[i] }, "60", "30")
+		srow(k, "ph-size", false, iconDex, L.SetMaxSize(), L.SetMaxSizeSub(), func() {
+			a.prefChoice("size-seg", size, func(p *Prefs, i int) { p.MaxSize = []int{0, 1920, 1280}[i] }, L.SetFollowPhone(), "1080p", "720p")
 		})
-		srow(c, k, "ph-codec", false, iconCPU, L.SetCodec(), L.SetCodecSub(), func() {
-			a.prefChoice(c, "codec-seg", codec, func(p *Prefs, i int) { p.Codec = []string{"", "h264", "h265"}[i] }, L.SetAuto(), "H.264", "H.265")
+		srow(k, "ph-fps", false, iconPulse, L.SetMaxFPS(), L.SetMaxFPSSub(), func() {
+			a.prefChoice("fps-seg", fps, func(p *Prefs, i int) { p.MaxFPS = []int{0, 30}[i] }, "60", "30")
 		})
-		srow(c, k, "ph-sound", false, iconVolumeOn, L.SetPlaySound(), L.SetPlaySoundSub(), func() {
-			a.prefSwitch(c, "sound-sw", !p.MuteSound, L.SetPlaySound(), func(p *Prefs, on bool) { p.MuteSound = !on })
+		srow(k, "ph-codec", false, iconCPU, L.SetCodec(), L.SetCodecSub(), func() {
+			a.prefChoice("codec-seg", codec, func(p *Prefs, i int) { p.Codec = []string{"", "h264", "h265"}[i] }, L.SetAuto(), "H.264", "H.265")
+		})
+		srow(k, "ph-sound", false, iconVolumeOn, L.SetPlaySound(), L.SetPlaySoundSub(), func() {
+			a.prefSwitch("sound-sw", !p.MuteSound, L.SetPlaySound(), func(p *Prefs, on bool) { p.MuteSound = !on })
 		})
 	})
-	section(c, k, "ph-conn", L.SetConnection(), nil, func() {
-		srow(c, k, "ph-handoff", false, iconUsb, L.SetHandoff(), L.SetHandoffSub(), func() {
-			a.prefSwitch(c, "handoff-sw", !p.NoUSBHandoff, L.SetHandoff(), func(p *Prefs, on bool) { p.NoUSBHandoff = !on })
+	section(k, "ph-conn", L.SetConnection(), nil, func() {
+		srow(k, "ph-handoff", false, iconUsb, L.SetHandoff(), L.SetHandoffSub(), func() {
+			a.prefSwitch("handoff-sw", !p.NoUSBHandoff, L.SetHandoff(), func(p *Prefs, on bool) { p.NoUSBHandoff = !on })
 		})
-		srow(c, k, "ph-offer", false, iconDevices, L.SetOfferCompanion(), L.SetOfferCompanionSub(), func() {
-			a.prefSwitch(c, "offer-sw", !p.NoCompanionOffer, L.SetOfferCompanion(), func(p *Prefs, on bool) { p.NoCompanionOffer = !on })
+		srow(k, "ph-offer", false, iconDevices, L.SetOfferCompanion(), L.SetOfferCompanionSub(), func() {
+			a.prefSwitch("offer-sw", !p.NoCompanionOffer, L.SetOfferCompanion(), func(p *Prefs, on bool) { p.NoCompanionOffer = !on })
 		})
 	})
 }
 
-func (a *App) cameraSettings(c *ui.Context, k tokens) {
+func (a *App) cameraSettings(k tokens) {
 	a.mu.Lock()
 	p, vcam, mic := a.prefs, a.vcamCap, a.micUplinkActive
 	connected := a.compConnected
 	a.mu.Unlock()
-	pageHead(c, k, L.SetCamera(), L.SetCameraLead())
-	section(c, k, "cam-phone", L.SetPhoneCamera(), nil, func() {
+	pageHead(k, L.SetCamera(), L.SetCameraLead())
+	section(k, "cam-phone", L.SetPhoneCamera(), nil, func() {
 		facing := 0
 		if p.FrontCamera {
 			facing = 1
 		}
-		srow(c, k, "cam-facing", true, iconCamera, L.SetDefaultCamera(), L.SetDefaultCameraSub(), func() {
-			a.prefChoice(c, "facing-seg", facing, func(p *Prefs, i int) { p.FrontCamera = i == 1 }, L.AVCameraBack(), L.AVCameraFront())
+		srow(k, "cam-facing", true, iconCamera, L.SetDefaultCamera(), L.SetDefaultCameraSub(), func() {
+			a.prefChoice("facing-seg", facing, func(p *Prefs, i int) { p.FrontCamera = i == 1 }, L.AVCameraBack(), L.AVCameraFront())
 		})
 		sub := L.SetCameraForAppsSub()
 		if !vcam.MFVirtualCameraAPI {
 			sub = L.SetCameraForAppsNoWin11()
 		}
-		srow(c, k, "cam-apps", false, iconDownload, L.SetCameraForApps(), sub, func() {
-			pill(c, "cam-apps-state", L.SetNotInstalled(), k.sunk, k.text2)
+		srow(k, "cam-apps", false, iconDownload, L.SetCameraForApps(), sub, func() {
+			pill("cam-apps-state", L.SetNotInstalled(), k.sunk, k.text2)
 		})
 	})
-	section(c, k, "cam-mic", L.SetComputerMic(), nil, func() {
-		srow(c, k, "cam-mic-row", true, iconMic, L.SetMicToPhone(), L.SetMicToPhoneSub(), func() {
+	section(k, "cam-mic", L.SetComputerMic(), nil, func() {
+		srow(k, "cam-mic-row", true, iconMic, L.SetMicToPhone(), L.SetMicToPhoneSub(), func() {
 			on := mic
-			sw := ui.Switch(c.Key("mic-sw"), &on).Label(L.SetMicToPhone()).Disabled(!connected)
-			if sw.Changed() {
-				if on {
-					a.StartCompanionMicUplink()
-				} else {
-					a.StopCompanionMicUplink()
-				}
+
+			{
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("mic-sw").Label(L.SetMicToPhone()).Disabled(!connected).OnChange(func() {
+					on = choice.Peek()
+
+					if on {
+						a.StartCompanionMicUplink()
+					} else {
+						a.StopCompanionMicUplink()
+					}
+
+					a.refreshViews()
+				})
 			}
 		})
 	})
 }
 
-func (a *App) vmSettings(c *ui.Context, k tokens) {
+func (a *App) vmSettings(k tokens) {
 	a.mu.Lock()
 	st := a.vmStatus
 	a.mu.Unlock()
 	if st.NativeABI == "" {
 		st.NativeABI, st.SystemImagePkg, _ = vm.NativeABIForArch(runtime.GOARCH)
 	}
-	pageHead(c, k, L.VMTitle(), L.VMLead())
-	section(c, k, "vm-main", L.VMSection(), nil, func() {
+	pageHead(k, L.VMTitle(), L.VMLead())
+	section(k, "vm-main", L.VMSection(), nil, func() {
 		sub := vmStateWords(st)
 		if st.StorageBytes > 0 {
 			sub += " · " + L.VMSize(fmt.Sprintf("%.1f", float64(st.StorageBytes)/(1<<30)))
 		}
-		srow(c, k, "vm-state", true, iconVM, L.VMAndroid(), sub+" · "+L.VMNative(), func() { a.vmAction(c, "vm-act", st) })
+		srow(k, "vm-state", true, iconVM, L.VMAndroid(), sub+" · "+L.VMNative(), func() { a.vmAction("vm-act", st) })
+
 		if st.State == vm.StateDownloading {
-			subRow(c, k, "vm-progress", func() {
-				ui.Progress(c.Key("vm-prog"), float64(st.ProgressPct)/100).FillWidth()
+			subRow(k, "vm-progress", func() {
+				ui.ProgressBar(float64(st.ProgressPct) / 100).Key("vm-prog").Style(style.Width(style.Fill))
 			})
 		}
+
 		if st.LastError != "" {
-			subRow(c, k, "vm-err", func() {
-				ui.Text(c, st.LastError).FontSize(sizeSmall).TextColor(k.warnText)
+			subRow(k, "vm-err", func() {
+
+				ui.Text(st.LastError).Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 			})
 		}
+
 		if st.StorageBytes > 0 && st.State != vm.StateDownloading && st.State != vm.StateStarting {
-			srow(c, k, "vm-del", false, iconTrash, L.VMDelete(), L.VMDeleteSub(), func() {
-				if ui.Button(c.Key("vm-del-btn"), L.VMDeleteBtn()).Clicked() {
+			srow(k, "vm-del", false, iconTrash, L.VMDelete(), L.VMDeleteSub(), func() {
+				ui.Button(L.VMDeleteBtn()).Key("vm-del-btn").OnClick(func() {
 					a.DeleteManagedVM()
-				}
+				})
 			})
 		}
 	})
 }
 
-func (a *App) securitySettings(c *ui.Context, k tokens) {
+func (a *App) securitySettings(k tokens) {
 	a.mu.Lock()
 	st, notice, allow := a.mcpStatus, a.mcpNotice, slices.Clone(a.prefs.AssistantAllow)
 	a.mu.Unlock()
-	pageHead(c, k, L.SetSecurity(), L.SetSecurityLead())
-	section(c, k, "sec-ai", L.SetAssistant(), nil, func() {
-		srow(c, k, "sec-ai-on", true, iconSpark, L.SetAssistantOn(), L.SetAssistantOnSub(), func() {
+	pageHead(k, L.SetSecurity(), L.SetSecurityLead())
+	section(k, "sec-ai", L.SetAssistant(), nil, func() {
+		srow(k, "sec-ai-on", true, iconSpark, L.SetAssistantOn(), L.SetAssistantOnSub(), func() {
 			on := st.Enabled
-			if ui.Switch(c.Key("ai-sw"), &on).Label(L.SetAssistantOn()).Changed() {
-				if on {
-					go a.EnableMCP()
-				} else {
-					go a.EmergencyStopMCP()
-				}
+
+			{
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("ai-sw").Label(L.SetAssistantOn()).OnChange(func() {
+					on = choice.Peek()
+
+					if on {
+						go a.EnableMCP()
+					} else {
+						go a.EmergencyStopMCP()
+					}
+
+					a.refreshViews()
+				})
 			}
 		})
-		subRow(c, k, "sec-ai-tools", func() {
-			ui.Text(c, L.SetAssistantTools()).FontSize(sizeSmall).TextColor(k.text2)
-			ui.Row(c.Key("ai-tiles")).FillWidth().Gap(8).Children(func() {
+		subRow(k, "sec-ai-tools", func() {
+
+			ui.Text(L.SetAssistantTools()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+			ui.Row().Key("ai-tiles").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+
 				for _, tool := range []string{toolStatus, toolChecks, toolLaunch} {
 					tool := tool
 					on := slices.Contains(allow, tool)
-					if ui.Checkbox(c.Key("ai-"+tool), &on, assistantToolWords(tool)).Changed() {
-						a.mu.Lock()
-						if on {
-							a.prefs.AssistantAllow = append(a.prefs.AssistantAllow, tool)
-						} else {
-							a.prefs.AssistantAllow = slices.DeleteFunc(a.prefs.AssistantAllow, func(s string) bool { return s == tool })
-						}
-						a.savePrefs()
-						running := a.mcpStatus.Enabled
-						a.mu.Unlock()
-						if running {
-							go a.EnableMCP()
-						}
+
+					{
+						choice := ui.NewSignal(on)
+						ui.Checkbox(choice, assistantToolWords(tool)).Key("ai-" + tool).OnChange(func() {
+							on = choice.Peek()
+
+							a.mu.Lock()
+							if on {
+								a.prefs.AssistantAllow = append(a.prefs.AssistantAllow, tool)
+							} else {
+								a.prefs.AssistantAllow = slices.DeleteFunc(a.prefs.AssistantAllow, func(s string) bool { return s == tool })
+							}
+							a.savePrefs()
+							running := a.mcpStatus.Enabled
+							a.mu.Unlock()
+							if running {
+								go a.EnableMCP()
+							}
+
+							a.refreshViews()
+						})
 					}
 				}
 			})
-			ui.Text(c, L.SetAssistantAskHint()).FontSize(sizeSmall).TextColor(k.text3)
+
+			ui.Text(L.SetAssistantAskHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
+
 			if st.Enabled && st.Addr != "" {
-				ui.Text(c, L.SetAssistantAddress(st.Addr)).FontSize(sizeSmall).TextColor(k.text3).FontFeatures("tnum")
+
+				ui.Text(L.SetAssistantAddress(st.Addr)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"))
 			}
+
 			if notice != "" {
-				ui.Text(c, notice).FontSize(sizeSmall).TextColor(k.warnText)
+
+				ui.Text(notice).Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 			}
 		})
-		srow(c, k, "sec-ai-log", false, iconLog, L.SetAssistantRecent(), "", func() {
-			if st.Enabled && ui.Button(c.Key("ai-stop"), L.SetStopNow()).Clicked() {
-				go a.EmergencyStopMCP()
+		srow(k, "sec-ai-log", false, iconLog, L.SetAssistantRecent(), "", func() {
+
+			if st.Enabled {
+				ui.Button(L.SetStopNow()).Key("ai-stop").OnClick(func() {
+					go a.EmergencyStopMCP()
+				})
 			}
 		})
+
 		if len(st.Audit) > 0 {
-			subRow(c, k, "sec-ai-audit", func() {
+			subRow(k, "sec-ai-audit", func() {
 				start := max(0, len(st.Audit)-5)
 				for i, e := range st.Audit[start:] {
-					ui.Row(c.Key(fmt.Sprintf("audit-%d", i))).Gap(10).Children(func() {
-						ui.Text(c, e.Timestamp.Local().Format("15:04")).FontSize(sizeSmall).TextColor(k.text3).FontFeatures("tnum")
-						ui.Text(c, auditWords(e.Tool, e.Outcome)).FontSize(sizeSmall)
+					ui.Row().Key(fmt.Sprintf("audit-%d", i)).Style(style.Gap(10)).Children(func() {
+
+						ui.Text(e.Timestamp.Local().Format("15:04")).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"))
+						ui.Text(auditWords(e.Tool, e.Outcome)).Style(style.FontSize(sizeSmall))
 					})
 				}
 			})
 		}
 	})
-	section(c, k, "sec-logs", L.SetLogs(), nil, func() {
-		srow(c, k, "sec-scrub", true, iconShield, L.SetScrub(), L.SetAlwaysOn(), nil)
+	section(k, "sec-logs", L.SetLogs(), nil, func() {
+		srow(k, "sec-scrub", true, iconShield, L.SetScrub(), L.SetAlwaysOn(), nil)
 	})
 }
 
@@ -565,21 +730,21 @@ func auditWords(tool, outcome string) string {
 	return what + " · " + outcome
 }
 
-func (a *App) aboutSettings(c *ui.Context, k tokens) {
+func (a *App) aboutSettings(k tokens) {
 	a.mu.Lock()
 	up, d, ready := a.update_, a.diag, a.diagReady
 	p := a.prefs
 	probing := a.probing
 	a.mu.Unlock()
-	pageHead(c, k, L.SetAbout(), L.SetAboutLead())
-	section(c, k, "ab-app", L.AppName(), nil, func() {
-		srow(c, k, "ab-ver", true, iconInfo, "AndroFuse "+version.Version, L.SetLicense(), func() {
-			if ui.Button(c.Key("ab-src"), L.SetSourceCode()).Clicked() {
+	pageHead(k, L.SetAbout(), L.SetAboutLead())
+	section(k, "ab-app", L.AppName(), nil, func() {
+		srow(k, "ab-ver", true, iconInfo, "AndroFuse "+version.Version, L.SetLicense(), func() {
+			ui.Button(L.SetSourceCode()).Key("ab-src").OnClick(func() {
 				_ = mygo.Shell.OpenExternal("https://github.com/YuanZhe-99/AndroFuse")
-			}
+			})
 		})
 	})
-	section(c, k, "ab-up", L.SetUpdates(), nil, func() {
+	section(k, "ab-up", L.SetUpdates(), nil, func() {
 		title, sub := L.UpdateUpToDate(), ""
 		if !up.LastCheck.IsZero() {
 			sub = L.UpdateLastCheck(up.LastCheck.Local().Format("01-02 15:04"))
@@ -594,48 +759,54 @@ func (a *App) aboutSettings(c *ui.Context, k tokens) {
 		case up.Checking:
 			title = L.UpdateChecking()
 		}
-		srow(c, k, "ab-up-state", true, iconUpdate, title, sub, func() {
+		srow(k, "ab-up-state", true, iconUpdate, title, sub, func() {
+
 			switch {
 			case !updatesEnabled():
 			case up.Found != nil && !up.Installing:
-				if ui.PrimaryButton(c.Key("up-install"), L.UpdateInstall()).Clicked() {
+				ui.PrimaryButton(L.UpdateInstall()).Key("up-install").OnClick(func() {
 					a.InstallUpdate()
-				}
+				})
 			default:
-				if ui.Button(c.Key("up-check"), L.UpdateCheck()).Disabled(up.Checking || up.Installing).Clicked() {
+				ui.Button(L.UpdateCheck()).Key("up-check").Disabled(up.Checking || up.Installing).OnClick(func() {
 					a.CheckForUpdates()
-				}
+				})
 			}
 		})
+
 		if up.Installing {
-			subRow(c, k, "ab-up-prog", func() { ui.Progress(c.Key("up-prog"), up.Progress).FillWidth() })
+			subRow(k, "ab-up-prog", func() { ui.ProgressBar(up.Progress).Key("up-prog").Style(style.Width(style.Fill)) })
 		}
+
 		if up.Err != "" {
-			subRow(c, k, "ab-up-err", func() { ui.Text(c, up.Err).FontSize(sizeSmall).TextColor(k.warnText) })
+			subRow(k, "ab-up-err", func() {
+
+				ui.Text(up.Err).Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
+			})
 		}
 		if updatesEnabled() {
-			srow(c, k, "ab-daily", false, iconRefresh, L.UpdateDaily(), "", func() {
-				a.prefSwitch(c, "daily-sw", !p.NoDailyCheck, L.UpdateDaily(), func(p *Prefs, on bool) { p.NoDailyCheck = !on })
+			srow(k, "ab-daily", false, iconRefresh, L.UpdateDaily(), "", func() {
+				a.prefSwitch("daily-sw", !p.NoDailyCheck, L.UpdateDaily(), func(p *Prefs, on bool) { p.NoDailyCheck = !on })
 			})
 			mode := map[string]int{"": 0, autoIdle: 1, autoNight: 2}[p.AutoInstall]
-			srow(c, k, "ab-auto", false, iconDownload, L.UpdateAuto(), L.UpdateAutoSub(), func() {
-				a.prefChoice(c, "auto-seg", mode, func(p *Prefs, i int) { p.AutoInstall = []string{"", autoIdle, autoNight}[i] }, L.UpdateNever(), L.UpdateIdle(), L.UpdateNight())
+			srow(k, "ab-auto", false, iconDownload, L.UpdateAuto(), L.UpdateAutoSub(), func() {
+				a.prefChoice("auto-seg", mode, func(p *Prefs, i int) { p.AutoInstall = []string{"", autoIdle, autoNight}[i] }, L.UpdateNever(), L.UpdateIdle(), L.UpdateNight())
 			})
 		}
 	})
-	section(c, k, "ab-pc", L.HomeThisComputer(), func() {
-		if ui.Button(c.Key("ab-recheck"), L.DiagRefresh()).Disabled(probing).Clicked() {
+	section(k, "ab-pc", L.HomeThisComputer(), func() {
+		ui.Button(L.DiagRefresh()).Key("ab-recheck").Disabled(probing).OnClick(func() {
 			a.RefreshDiagnostics()
-		}
+		})
 	}, func() {
 		check := func(key string, first bool, icon *ui.SVG, title, sub string, ok bool) {
-			srow(c, k, key, first, icon, title, sub, func() {
+			srow(k, key, first, icon, title, sub, func() {
 				if !ready {
-					pill(c, key+"-p", L.ReadyChecking(), k.sunk, k.text2)
+					pill(key+"-p", L.ReadyChecking(), k.sunk, k.text2)
 				} else if ok {
-					pill(c, key+"-p", L.CheckOK(), k.good.Alpha(0.14), k.goodText)
+					pill(key+"-p", L.CheckOK(), k.good.Alpha(0.14), k.goodText)
 				} else {
-					pill(c, key+"-p", L.CheckAttention(), k.warn.Alpha(0.16), k.warnText)
+					pill(key+"-p", L.CheckAttention(), k.warn.Alpha(0.16), k.warnText)
 				}
 			})
 		}
@@ -663,35 +834,37 @@ func (a *App) aboutSettings(c *ui.Context, k tokens) {
 		case adbErr != "":
 			tools = adbErr
 		}
-		srow(c, k, "ab-tools", false, iconUsb, L.CheckTools(), tools, func() {
+		srow(k, "ab-tools", false, iconUsb, L.CheckTools(), tools, func() {
+
 			switch {
 			case adbInstalling:
-				ui.Spinner(c).Size(16, 16)
+				ui.Spinner().Style(style.Width(16), style.Height(16))
 			case d.ADBFound && d.CoreLoaded && !adbMissing:
-				pill(c, "ab-tools-p", L.CheckOK(), k.good.Alpha(0.14), k.goodText)
+				pill("ab-tools-p", L.CheckOK(), k.good.Alpha(0.14), k.goodText)
 			case adbErr != "":
-				if ui.Button(c.Key("ab-tools-retry"), L.ADBActionRetry()).Clicked() {
+				ui.Button(L.ADBActionRetry()).Key("ab-tools-retry").OnClick(func() {
 					a.InstallADB()
-				}
+				})
 			default:
-				if ui.Button(c.Key("ab-tools-dl"), L.ADBActionDownload()).Clicked() {
+				ui.Button(L.ADBActionDownload()).Key("ab-tools-dl").OnClick(func() {
 					a.InstallADB()
-				}
+				})
 			}
 		})
-		srow(c, k, "ab-miracast", false, iconWifi, L.CheckMiracast(), L.CheckMiracastSub(), func() {
-			pill(c, "ab-miracast-p", L.CheckOff(), k.sunk, k.text2)
+		srow(k, "ab-miracast", false, iconWifi, L.CheckMiracast(), L.CheckMiracastSub(), func() {
+			pill("ab-miracast-p", L.CheckOff(), k.sunk, k.text2)
 		})
 	})
-	ui.Row(c.Key("ab-buttons")).Gap(8).Padding(12, 0, 0, 0).Children(func() {
-		if ui.Button(c.Key("ab-folder"), L.SetOpenDataFolder()).Clicked() {
+	ui.Row().Key("ab-buttons").Style(style.Gap(8), style.Padding(12, 0, 0, 0)).Children(func() {
+		ui.Button(L.SetOpenDataFolder()).Key("ab-folder").OnClick(func() {
 			_ = mygo.Shell.OpenPath(a.stateDir)
-		}
-		if ui.Button(c.Key("ab-logs"), L.SetSaveLogs()).Clicked() {
+		})
+		ui.Button(L.SetSaveLogs()).Key("ab-logs").OnClick(func() {
 			a.SaveLogs()
-		}
+		})
 	})
-	ui.Collapsible(c.Key("ab-tech"), L.SetTechDetails(), &a.techOpen, func() {
+
+	ui.Collapsible(L.SetTechDetails(), a.toggleValue(&a.techOpen), func() {
 		lines := []string{
 			fmt.Sprintf("core ABI v%d", d.CoreABI),
 			"adb " + d.ADBVersion,
@@ -699,19 +872,24 @@ func (a *App) aboutSettings(c *ui.Context, k tokens) {
 			"EasyTier 2.7.1 (embedded, no TUN)",
 			fmt.Sprintf("%s %s build %d", d.SelfCheck.OS, d.SelfCheck.NativeArch, d.SelfCheck.OSBuild),
 		}
+
 		for i, l := range lines {
-			ui.Text(c.Key(fmt.Sprintf("tech-%d", i)), l).FontSize(sizeSmall).TextColor(k.text2).Font("monospace")
+
+			ui.Text(l).Key(fmt.Sprintf("tech-%d", i)).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.Font("monospace"))
 		}
+
 		for i, n := range d.SelfCheck.Notes {
-			ui.Text(c.Key(fmt.Sprintf("note-%d", i)), "• "+n).FontSize(sizeSmall).TextColor(k.text3)
+
+			ui.Text("• "+n).Key(fmt.Sprintf("note-%d", i)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		}
-	})
+	}).Key("ab-tech")
+
 }
 
 // networkSettings is Kyokai's Network page: how the networks are doing, the networks with their
 // Join switches, peers and the Add / Edit form, the network new phones join, direct connections and
 // the advanced choices.
-func (a *App) networkSettings(c *ui.Context, k tokens) {
+func (a *App) networkSettings(k tokens) {
 	nets := a.networks()
 	a.mu.Lock()
 	views := make(map[string]netView, len(a.netViews))
@@ -724,7 +902,7 @@ func (a *App) networkSettings(c *ui.Context, k tokens) {
 		mp = *a.prefs.Mesh
 	}
 	a.mu.Unlock()
-	pageHead(c, k, L.SettingsNetwork(), L.NetLead())
+	pageHead(k, L.SettingsNetwork(), L.NetLead())
 	dot, words := a.networkSummary(k)
 	up := 0
 	for _, n := range nets {
@@ -732,79 +910,104 @@ func (a *App) networkSettings(c *ui.Context, k tokens) {
 			up++
 		}
 	}
-	ui.Column(c.Key("net-sum")).FillWidth().Radius(radiusLG).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
-		srow(c, k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(len(nets), up), func() { statusDot(c, dot) })
+	ui.Column().Key("net-sum").Style(style.Width(style.Fill), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+		srow(k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(len(nets), up), func() { statusDot(dot) })
 	})
 
-	section(c, k, "net-list", L.SetNetworks(), func() {
-		if ui.Button(c.Key("net-add"), L.NetAdd()).Disabled(len(nets) >= maxNetworks).Clicked() {
+	section(k, "net-list", L.SetNetworks(), func() {
+		ui.Button(L.NetAdd()).Key("net-add").Disabled(len(nets) >= maxNetworks).OnClick(func() {
 			a.update(func() { a.netForm, a.netFormErr = &netForm{}, "" })
-		}
+		})
 	}, func() {
 		if form != nil && form.ID == "" {
-			a.networkForm(c, k, formErr, true)
+			a.networkForm(k, formErr, true)
 		}
 		if len(nets) == 0 && form == nil {
-			srow(c, k, "net-none", true, iconGlobe, L.NetNone(), L.NetNoneSub(), nil)
+			srow(k, "net-none", true, iconGlobe, L.NetNone(), L.NetNoneSub(), nil)
 		}
 		for i, n := range nets {
-			a.networkRow(c, k, n, views[n.ID], i == 0 && (form == nil || form.ID != ""))
+			a.networkRow(k, n, views[n.ID], i == 0 && (form == nil || form.ID != ""))
 			if form != nil && form.ID == n.ID {
-				a.networkForm(c, k, formErr, false)
+				a.networkForm(k, formErr, false)
 			}
 		}
 	})
 
-	section(c, k, "net-new", L.NetNewPhones(), nil, func() {
+	section(k, "net-new", L.NetNewPhones(), nil, func() {
 		pairName := L.NetNoNetwork()
 		for _, n := range nets {
 			if n.ID == mp.PairNetwork {
 				pairName = n.shownName()
 			}
 		}
-		srow(c, k, "net-pair", true, iconLink, L.NetPairJoins(), L.NetPairJoinsSub(), func() {
-			ui.PopoverMenuButton(c.Key("net-pair-menu"), pairName, func(m *ui.Menu) {
-				if m.Item(L.NetNoNetwork()).Radio(mp.PairNetwork == "").Chosen() {
+		srow(k, "net-pair", true, iconLink, L.NetPairJoins(), L.NetPairJoinsSub(), func() {
+			ui.PopoverMenuButton(pairName, func(m *ui.Menu) {
+				m.Item(L.NetNoNetwork()).Radio(mp.PairNetwork == "").OnClick(func() {
 					a.SetNetworkOptions(func(p *MeshPrefs) { p.PairNetwork = "" })
-				}
+				})
 				for _, n := range nets {
-					if m.Item(n.shownName()).Radio(mp.PairNetwork == n.ID).Chosen() {
+					m.Item(n.shownName()).Radio(mp.PairNetwork == n.ID).OnClick(func() {
 						a.SetNetworkOptions(func(p *MeshPrefs) { p.PairNetwork = n.ID })
-					}
+					})
 				}
-			})
+			}).Key("net-pair-menu")
+
 		})
 	})
-	section(c, k, "net-in", L.NetOtherWays(), nil, func() {
-		srow(c, k, "net-accept", true, iconDex, L.SetAcceptDirect(), L.SetAcceptDirectSub(), func() {
+	section(k, "net-in", L.NetOtherWays(), nil, func() {
+		srow(k, "net-accept", true, iconDex, L.SetAcceptDirect(), L.SetAcceptDirectSub(), func() {
 			on := mp.Accept
-			if ui.Switch(c.Key("accept-sw"), &on).Label(L.SetAcceptDirect()).Changed() {
-				a.SetNetworkOptions(func(p *MeshPrefs) { p.Accept = on })
+
+			{
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("accept-sw").Label(L.SetAcceptDirect()).OnChange(func() {
+					on = choice.Peek()
+
+					a.SetNetworkOptions(func(p *MeshPrefs) { p.Accept = on })
+
+					a.refreshViews()
+				})
 			}
 		})
 	})
-	section(c, k, "net-adv", L.NetAdvanced(), nil, func() {
-		srow(c, k, "net-p2p", true, iconPulse, L.SetTryDirect(), L.SetTryDirectSub(), func() {
+	section(k, "net-adv", L.NetAdvanced(), nil, func() {
+		srow(k, "net-p2p", true, iconPulse, L.SetTryDirect(), L.SetTryDirectSub(), func() {
 			on := !mp.NoDirect
-			if ui.Switch(c.Key("p2p-sw"), &on).Label(L.SetTryDirect()).Changed() {
-				a.SetNetworkOptions(func(p *MeshPrefs) { p.NoDirect = !on })
+
+			{
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("p2p-sw").Label(L.SetTryDirect()).OnChange(func() {
+					on = choice.Peek()
+
+					a.SetNetworkOptions(func(p *MeshPrefs) { p.NoDirect = !on })
+
+					a.refreshViews()
+				})
 			}
 		})
-		srow(c, k, "net-lat", false, iconGlobe, L.SetLatencyFirst(), L.SetLatencyFirstSub(), func() {
+		srow(k, "net-lat", false, iconGlobe, L.SetLatencyFirst(), L.SetLatencyFirstSub(), func() {
 			on := mp.LatencyFirst
-			if ui.Switch(c.Key("lat-sw"), &on).Label(L.SetLatencyFirst()).Changed() {
-				a.SetNetworkOptions(func(p *MeshPrefs) { p.LatencyFirst = on })
+
+			{
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("lat-sw").Label(L.SetLatencyFirst()).OnChange(func() {
+					on = choice.Peek()
+
+					a.SetNetworkOptions(func(p *MeshPrefs) { p.LatencyFirst = on })
+
+					a.refreshViews()
+				})
 			}
 		})
-		srow(c, k, "net-engine", false, iconCPU, L.NetEngine(), L.NetEngineSub(), func() {
-			pill(c, "net-engine-p", L.NetBuiltIn(), k.sunk, k.text2)
+		srow(k, "net-engine", false, iconCPU, L.NetEngine(), L.NetEngineSub(), func() {
+			pill("net-engine-p", L.NetBuiltIn(), k.sunk, k.text2)
 		})
 	})
 }
 
 // networkRow is one network: its name, network name and live state, a state pill, the Join switch
 // and ⋯ (Edit, Remove); under a connected one, the phones it reaches.
-func (a *App) networkRow(c *ui.Context, k tokens, n MeshNetwork, v netView, first bool) {
+func (a *App) networkRow(k tokens, n MeshNetwork, v netView, first bool) {
 	key := "net-" + n.ID
 	sub := L.NetName(n.NetworkName)
 	errText := v.Err
@@ -836,31 +1039,39 @@ func (a *App) networkRow(c *ui.Context, k tokens, n MeshNetwork, v netView, firs
 	default:
 		sub += " · " + L.NetNotJoined()
 	}
-	srow(c, k, key, first, iconGlobe, n.shownName(), sub, func() {
+	srow(k, key, first, iconGlobe, n.shownName(), sub, func() {
 		switch {
 		case n.Join && v.Status.Running:
-			pill(c, key+"-p", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
+			pill(key+"-p", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
 		case n.Join && errText != "":
-			pill(c, key+"-p", L.NetSummaryFailed(), k.bad.Alpha(0.14), k.badText)
+			pill(key+"-p", L.NetSummaryFailed(), k.bad.Alpha(0.14), k.badText)
 		}
 		join := n.Join
-		if ui.Switch(c.Key(key+"-join"), &join).Label(L.NetJoin()).Changed() {
-			if join {
-				go a.JoinNetwork(n.ID)
-			} else {
-				go a.LeaveNetwork(n.ID)
-			}
+
+		{
+			choice := ui.NewSignal(join)
+			ui.Switch(choice, "").Key(key + "-join").Label(L.NetJoin()).OnChange(func() {
+				join = choice.Peek()
+
+				if join {
+					go a.JoinNetwork(n.ID)
+				} else {
+					go a.LeaveNetwork(n.ID)
+				}
+
+				a.refreshViews()
+			})
 		}
-		iconBtn(c, key+"-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(L.ActionEdit()).Chosen() {
+		iconBtn(key+"-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
+			m.Item(L.ActionEdit()).OnClick(func() {
 				a.update(func() {
 					a.netForm = &netForm{ID: n.ID, Label: n.Label, NetworkName: n.NetworkName, Servers: strings.Join(n.Servers, "\n")}
 					a.netFormErr = ""
 				})
-			}
-			if m.Item(L.NetRemove()).Danger().Chosen() {
+			})
+			m.Item(L.NetRemove()).Danger().OnClick(func() {
 				a.confirmRemoveNetwork(n)
-			}
+			})
 		})
 	})
 	var devices []mesh.Peer // AndroFuse devices only, not relay servers (mesh.HostPrefix)
@@ -870,22 +1081,23 @@ func (a *App) networkRow(c *ui.Context, k tokens, n MeshNetwork, v netView, firs
 		}
 	}
 	if n.Join && v.Status.Running && len(devices) > 0 {
-		subRow(c, k, key+"-peers", func() {
+		subRow(k, key+"-peers", func() {
 			for _, p := range devices {
 				p := p
 				kind, _, _, _ := mesh.ParseHostname(p.Hostname)
 				name := a.meshPeerName(p.Hostname)
-				ui.Row(c.Key(key + "-peer-" + p.Hostname)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					phoneAvatar(c, avatarSmall, phoneLogo(name, p.Hostname), nil, name)
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, name).FontSize(sizeBody).SingleLine()
-						ui.Text(c, routeWords(p.IPv4, p.Direct, p.Latency)).FontSize(sizeSmall).TextColor(k.text3).FontFeatures("tnum").SingleLine()
+				ui.Row().Key(key+"-peer-"+p.Hostname).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+					phoneAvatar(avatarSmall, phoneLogo(name, p.Hostname), nil, name)
+					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+						ui.Text(name).Style(style.FontSize(sizeBody), style.SingleLine(true))
+
+						ui.Text(routeWords(p.IPv4, p.Direct, p.Latency)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"), style.SingleLine(true))
 					})
 					if kind == mesh.KindPhone && p.IPv4 != "" {
-						if ui.Button(c.Key(key+"-peer-go-"+p.Hostname), L.ConnectGo()).Clicked() {
+						ui.Button(L.ConnectGo()).Key(key + "-peer-go-" + p.Hostname).OnClick(func() {
 							a.update(func() { a.settingsOpen, a.page, a.connect.Input = false, pageHome, p.IPv4 })
 							a.ConnectByAddress()
-						}
+						})
 					}
 				})
 			}
@@ -925,53 +1137,74 @@ func natWords(nat string) string {
 
 // networkForm is the Add network / Edit form: the name shown here, the network name, servers one
 // per line, and a write-only secret (empty keeps the stored one; a weak one is flagged).
-func (a *App) networkForm(c *ui.Context, k tokens, errText string, adding bool) {
+func (a *App) networkForm(k tokens, errText string, adding bool) {
 	if a.netForm == nil {
 		return
 	}
-	subRow(c, k, "net-form", func() {
+	subRow(k, "net-form", func() {
+		name, secret := a.draft(&a.netForm.NetworkName), a.draft(&a.netForm.Secret)
 		field := func(key, label string, value *string, hint string, password bool) {
-			ui.Column(c.Key(key)).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, label).FontSize(sizeSmall).TextColor(k.text2)
-				in := ui.TextInput(c.Key(key+"-in"), value).FillWidth()
+			ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+
+				ui.Text(label).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+				var sig *ui.Signal[string]
+				switch value {
+				case &a.netForm.NetworkName:
+					sig = name
+				case &a.netForm.Secret:
+					sig = secret
+				default:
+					sig = a.draft(value)
+				}
+				in := ui.TextInput(sig)
+				in.Key(key + "-in").Style(style.Width(style.Fill))
 				if password {
-					in.Password()
+					in.Password(true)
 				}
 				if hint != "" {
-					ui.Text(c, hint).FontSize(sizeSmall).TextColor(k.text3)
+
+					ui.Text(hint).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 				}
 			})
 		}
-		ui.Row(c.Key("nf-top")).FillWidth().Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+		ui.Row().Key("nf-top").Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
 				field("nf-label", L.NetFormLabel(), &a.netForm.Label, "", false)
 			})
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
 				field("nf-name", L.NetFormName(), &a.netForm.NetworkName, "", false)
 			})
 		})
-		ui.Column(c.Key("nf-servers")).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, L.NetFormServers()).FontSize(sizeSmall).TextColor(k.text2)
-			ui.TextArea(c.Key("nf-servers-in"), &a.netForm.Servers).FillWidth().Lines(2, 6).Font("monospace")
-			ui.Text(c, L.NetFormServersHint()).FontSize(sizeSmall).TextColor(k.text3)
+		ui.Column().Key("nf-servers").Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+
+			ui.Text(L.NetFormServers()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+
+			ui.TextArea(a.draft(&a.netForm.Servers)).Lines(2, 6).Key("nf-servers-in").Style(style.Width(style.Fill), style.Font("monospace"))
+
+			ui.Text(L.NetFormServersHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		})
 		hint := L.NetFormSecretHint()
 		if adding {
 			hint = ""
 		}
 		field("nf-secret", L.NetFormSecret(), &a.netForm.Secret, hint, true)
-		if weakSecret(a.netForm.Secret) {
-			ui.Text(c, L.NetFormWeak()).FontSize(sizeSmall).TextColor(k.warnText)
-		}
-		if errText != "" {
-			ui.Text(c, errText).FontSize(sizeSmall).TextColor(k.badText)
-		}
-		ui.Row(c.Key("nf-btns")).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c.Key("nf-cancel"), L.ActionCancel()).Clicked() {
-				a.update(func() { a.netForm, a.netFormErr = nil, "" })
+
+		ui.Dynamic(func() {
+			if weakSecret(secret.Get()) {
+
+				ui.Text(L.NetFormWeak()).Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 			}
-			ok := strings.TrimSpace(a.netForm.NetworkName) != "" && (!adding || a.netForm.Secret != "")
-			if ui.PrimaryButton(c.Key("nf-save"), L.ActionSave()).Disabled(!ok).Clicked() {
+		})
+		if errText != "" {
+
+			ui.Text(errText).Style(style.FontSize(sizeSmall), style.TextColor(k.badText))
+		}
+		ui.Row().Key("nf-btns").Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+			ui.Button(L.ActionCancel()).Key("nf-cancel").OnClick(func() {
+				a.update(func() { a.netForm, a.netFormErr = nil, "" })
+			})
+			invalid := func() bool { return strings.TrimSpace(name.Get()) == "" || adding && secret.Get() == "" }
+			ui.PrimaryButton(L.ActionSave()).Key("nf-save").Disabled(invalid).OnClick(func() {
 				f := *a.netForm
 				go func() {
 					if err := a.SaveNetwork(f); err != nil {
@@ -980,7 +1213,7 @@ func (a *App) networkForm(c *ui.Context, k tokens, errText string, adding bool) 
 					}
 					a.update(func() { a.netForm, a.netFormErr = nil, "" })
 				}()
-			}
+			})
 		})
 	})
 }

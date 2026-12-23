@@ -3,6 +3,7 @@ package gui
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
@@ -70,21 +71,23 @@ func kindOffered(d DiscoveredDevice, kind int) (bool, string) {
 }
 
 // pickerPopover draws the + picker under anchor while it is open.
-func (a *App) pickerPopover(c *ui.Context, anchor ui.Element) {
-	k := tok(c)
-	t := c.Theme()
-	ui.PopoverBase(c.Key("picker"), anchor, &a.picker.Open, func(panel ui.Element) {
-		panel.Width(pickerW).Padding(8).Gap(6).Radius(radiusLG).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, paneShadow)
+func (a *App) pickerPopover(anchor ui.Element) {
+	k := tok()
+
+	ui.PopoverBase(anchor, a.overlay(&a.picker.Open), func(panel ui.Element) {
+
+		panel.Style(dialogSize(pickerW), style.Padding(8), style.Gap(6), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 12, Blur: 32, Color: paneShadow}))
 		a.mu.Lock()
 		p := a.picker
 		devs := append([]DiscoveredDevice(nil), a.devices...)
 		a.mu.Unlock()
-		ui.Segmented(c.Key("picker-kind"), &a.picker.Kind, L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera()).FillWidth()
+
+		ui.Segmented(a.selection(&a.picker.Kind), L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera()).Key("picker-kind").Style(style.Width(style.Fill))
 
 		if p.Kind == openAsApp && p.Device != "" {
 			for _, d := range devs {
 				if d.HardwareHash == p.Device {
-					a.appPickerFor(c, k, d.HardwareHash, a.phoneName(d), d.Apps, func(ap adb.AppEntry) {
+					a.appPickerFor(k, d.HardwareHash, a.phoneName(d), d.Apps, func(ap adb.AppEntry) {
 						a.LaunchAppWindow(d, ap, a.pickerOpenIn())
 					})
 					return
@@ -96,174 +99,196 @@ func (a *App) pickerPopover(c *ui.Context, anchor ui.Element) {
 					if a.needsCompanionAppFetch(r.HardwareHash) {
 						go a.fetchApps(r.HardwareHash, false)
 					}
-					a.appPickerFor(c, k, r.HardwareHash, r.displayName(), apps, func(ap adb.AppEntry) {
+					a.appPickerFor(k, r.HardwareHash, r.displayName(), apps, func(ap adb.AppEntry) {
 						a.LaunchDaemonAppWindow(r.HardwareHash, ap, a.pickerOpenIn())
 					})
 					return
 				}
 				go a.fetchApps(r.HardwareHash, false)
-				a.appPickerLoading(c, k, r.HardwareHash, r.displayName())
+				a.appPickerLoading(k, r.HardwareHash, r.displayName())
 				return
 			}
 		}
 
-		q := ui.TextInput(c.Key("picker-q"), &a.picker.Query).Placeholder(L.PickerSearch()).FillWidth().AutoFocus()
-		query := strings.TrimSpace(p.Query)
+		filter := a.draft(&a.picker.Query)
+		q := ui.TextInput(filter)
+		q.Placeholder(L.PickerSearch()).Key("picker-q").Style(style.Width(style.Fill)).AutoFocus()
 		var first func()
-		row := func(key string, icon func(), title, sub string, enabled bool, onPick func()) {
-			if enabled && first == nil {
-				first = onPick
-			}
-			b := ui.ButtonBase(c.Key(key)).FillWidth().Padding(8).Radius(radiusMD).Label(title).Disabled(!enabled)
-			if b.Hovered() && enabled {
-				b.Background(k.brandSoft)
-			}
-			b.Children(func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Opacity(map[bool]float32{true: 1, false: 0.55}[enabled]).Children(func() {
-					icon()
-					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, title).FontSize(sizeBody).SingleLine()
-						if sub != "" {
-							ui.Text(c, sub).FontSize(sizeSmall).TextColor(k.text3).SingleLine()
-						}
+		ui.Dynamic(func() {
+			query := strings.TrimSpace(filter.Get())
+			first = nil
+			row := func(key string, icon func(), title, sub string, enabled bool, onPick func()) {
+				if enabled && first == nil {
+					first = onPick
+				}
+				b := ui.ButtonBase().Key(key).Style(style.Width(style.Fill), style.Padding(8), style.Radius(radiusMD)).Label(title).Disabled(!enabled)
+
+				b.Style(style.Hover(style.Background(k.brandSoft)))
+				b.Children(func() {
+
+					ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center), style.Opacity(map[bool]float32{true: 1, false: 0.55}[enabled])).Children(func() {
+						icon()
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+							ui.Text(title).Style(style.FontSize(sizeBody), style.SingleLine(true))
+							if sub != "" {
+
+								ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
+							}
+						})
 					})
 				})
-			})
-			if b.Clicked() && enabled {
-				onPick()
+
+				if enabled {
+					b.OnClick(func() {
+						onPick()
+					})
+				}
 			}
-		}
-		label := func(key, s string) {
-			ui.Text(c.Key(key), s).FontSize(sizeSmall).TextColor(k.text3).Padding(6, 8, 2, 8)
-		}
-		match := func(s ...string) bool {
-			if query == "" {
-				return true
+			label := func(key, s string) {
+
+				ui.Text(s).Key(key).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Padding(6, 8, 2, 8))
 			}
-			for _, x := range s {
-				if strings.Contains(strings.ToLower(x), strings.ToLower(query)) {
+			match := func(s ...string) bool {
+				if query == "" {
 					return true
 				}
+				for _, x := range s {
+					if strings.Contains(strings.ToLower(x), strings.ToLower(query)) {
+						return true
+					}
+				}
+				return false
 			}
-			return false
-		}
 
-		ui.Scroll(c.Key("picker-list")).FillWidth().MaxHeight(380).Children(func() {
-			ui.Column(c).FillWidth().Gap(1).Children(func() {
-				label("picker-phones", L.HomePhones())
-				offline := a.offlineRemembered(devs)
-				if len(devs) == 0 && len(offline) == 0 && query == "" {
-					row("pk-add-empty", func() { iconTile(c, k, iconPlus) }, L.NavAddPhone(), L.HomeMyPhonesSub(), true, func() {
-						a.closePicker()
-						a.OpenAddWizard(0)
-					})
-				}
-				for _, d := range devs {
-					name := a.phoneName(d)
-					if d.Target.State != "device" || !match(name, deviceModel(d), d.Target.Serial) {
-						continue
+			ui.ScrollView().Key("picker-list").Style(style.Width(style.Fill), style.MaxHeight(380)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
+					label("picker-phones", L.HomePhones())
+					offline := a.offlineRemembered(devs)
+					if len(devs) == 0 && len(offline) == 0 && query == "" {
+						row("pk-add-empty", func() { iconTile(k, iconPlus) }, L.NavAddPhone(), L.HomeMyPhonesSub(), true, func() {
+							a.closePicker()
+							a.OpenAddWizard(0)
+						})
 					}
-					ok, why := kindOffered(d, p.Kind)
-					route, _ := a.routeLine(d)
-					sub := route
-					if !ok {
-						sub = why
-					}
-					row("pk-"+d.HardwareHash, func() {
-						glyph := (*ui.SVG)(nil)
-						if isEmulator(d) {
-							glyph = iconVM
-						}
-						phoneAvatar(c, 32, deviceLogo(d), glyph, name)
-					}, name, sub, ok, func() {
-						if p.Kind == openAsApp {
-							a.update(func() { a.picker.Device = d.HardwareHash; a.picker.Query = "" })
-							return
-						}
-						a.closePicker()
-						a.openKind(d, p.Kind, a.pickerOpenIn())
-					})
-				}
-				for _, r := range a.offlineRemembered(devs) {
-					if !match(r.displayName(), r.Name) {
-						continue
-					}
-					r := r
-					if p.Kind == openAsApp && r.Companion != nil {
-						apps := a.appsForDevice(r.HardwareHash)
-						st, hasSt := a.peerStatusFor(r.HardwareHash)
-						if len(apps) > 0 || (hasSt && st.DaemonReady && st.DaemonTrustedDisplay) {
-							row("pk-off-"+r.HardwareHash, func() {
-								phoneAvatar(c, 32, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
-							}, r.displayName(), L.KindApp(), true, func() {
-								if len(apps) == 0 || a.needsCompanionAppFetch(r.HardwareHash) {
-									go a.fetchApps(r.HardwareHash, false)
-								}
-								a.update(func() { a.picker.Device = r.HardwareHash; a.picker.Query = "" })
-							})
+					for _, d := range devs {
+						name := a.phoneName(d)
+						if d.Target.State != "device" || !match(name, deviceModel(d), d.Target.Serial) {
 							continue
 						}
+						ok, why := kindOffered(d, p.Kind)
+						route, _ := a.routeLine(d)
+						sub := route
+						if !ok {
+							sub = why
+						}
+						row("pk-"+d.HardwareHash, func() {
+							glyph := (*ui.SVG)(nil)
+							if isEmulator(d) {
+								glyph = iconVM
+							}
+							phoneAvatar(32, deviceLogo(d), glyph, name)
+						}, name, sub, ok, func() {
+							if p.Kind == openAsApp {
+								a.update(func() { a.picker.Device = d.HardwareHash; a.picker.Query = "" })
+								return
+							}
+							a.closePicker()
+							a.openKind(d, p.Kind, a.pickerOpenIn())
+						})
 					}
-					row("pk-off-"+r.HardwareHash, func() {
-						phoneAvatar(c, 32, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
-					}, r.displayName(), L.LastConnected(lastSeenWords(r.LastSeen)), true, func() {
-						a.closePicker()
-						a.connectRemembered(r, p.Kind)
-					})
-				}
-				if query != "" && looksLikeAddress(query) {
-					row("pk-addr", func() { iconTile(c, k, iconGlobe) }, L.PickerConnectAddress(query), L.PickerAddressHint(), true, func() {
-						a.closePicker()
-						a.update(func() { a.connect.Input, a.connect.OpenAs = query, p.Kind })
-						a.ConnectByAddress()
-					})
-				}
-				others := a.othersInNetworks()
-				if len(others) > 0 && p.Kind != openAsApp {
-					label("picker-net", L.PickerInNetworks())
-					for _, o := range others {
-						if !match(o.Name, o.IPv4) {
+					for _, r := range a.offlineRemembered(devs) {
+						if !match(r.displayName(), r.Name) {
 							continue
 						}
-						o := o
-						row("pk-net-"+o.Peer, func() { phoneAvatar(c, 32, phoneLogo(o.Name), nil, o.Name) },
-							o.Name, o.Network+" · "+routeWords(o.IPv4, o.Direct, o.Latency), true, func() {
-								a.closePicker()
-								a.update(func() { a.connect.Input, a.connect.OpenAs = o.IPv4, p.Kind })
-								a.ConnectByAddress()
-							})
+						r := r
+						if p.Kind == openAsApp && r.Companion != nil {
+							apps := a.appsForDevice(r.HardwareHash)
+							st, hasSt := a.peerStatusFor(r.HardwareHash)
+							if len(apps) > 0 || (hasSt && st.DaemonReady && st.DaemonTrustedDisplay) {
+								row("pk-off-"+r.HardwareHash, func() {
+									phoneAvatar(32, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
+								}, r.displayName(), L.KindApp(), true, func() {
+									if len(apps) == 0 || a.needsCompanionAppFetch(r.HardwareHash) {
+										go a.fetchApps(r.HardwareHash, false)
+									}
+									a.update(func() { a.picker.Device = r.HardwareHash; a.picker.Query = "" })
+								})
+								continue
+							}
+						}
+						row("pk-off-"+r.HardwareHash, func() {
+							phoneAvatar(32, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
+						}, r.displayName(), L.LastConnected(lastSeenWords(r.LastSeen)), true, func() {
+							a.closePicker()
+							a.connectRemembered(r, p.Kind)
+						})
 					}
-				}
+					if query != "" && looksLikeAddress(query) {
+						row("pk-addr", func() { iconTile(k, iconGlobe) }, L.PickerConnectAddress(query), L.PickerAddressHint(), true, func() {
+							a.closePicker()
+							a.update(func() { a.connect.Input, a.connect.OpenAs = query, p.Kind })
+							a.ConnectByAddress()
+						})
+					}
+					others := a.othersInNetworks()
+					if len(others) > 0 && p.Kind != openAsApp {
+						label("picker-net", L.PickerInNetworks())
+						for _, o := range others {
+							if !match(o.Name, o.IPv4) {
+								continue
+							}
+							o := o
+							row("pk-net-"+o.Peer, func() { phoneAvatar(32, phoneLogo(o.Name), nil, o.Name) },
+								o.Name, o.Network+" · "+routeWords(o.IPv4, o.Direct, o.Latency), true, func() {
+									a.closePicker()
+									a.update(func() { a.connect.Input, a.connect.OpenAs = o.IPv4, p.Kind })
+									a.ConnectByAddress()
+								})
+						}
+					}
+				})
 			})
+
 		})
-		if q.Submitted() && first != nil {
-			first()
-		}
-		a.pickerFoot(c, k)
+		q.OnSubmit(func() {
+			if first != nil {
+				first()
+			}
+		})
+		a.pickerFoot(k)
 	})
+
 }
 
 // pickerFoot chooses where the choice opens: on its own, or beside the pane in focus, and offers
 // a 1-click "+ Add a phone" button.
-func (a *App) pickerFoot(c *ui.Context, k tokens) {
-	t := c.Theme()
-	ui.Box(c).FillWidth().Height(1).Background(t.Border)
-	ui.Row(c.Key("picker-foot")).FillWidth().Gap(8).Padding(6, 4, 2, 4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, L.PickerOpensIn()).FontSize(sizeSmall).TextColor(k.text3)
+func (a *App) pickerFoot(k tokens) {
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+	ui.Row().Key("picker-foot").Style(style.Width(style.Fill), style.Gap(8), style.Padding(6, 4, 2, 4), style.Align(style.Center)).Children(func() {
+
+		ui.Text(L.PickerOpensIn()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		idx := 0
 		if a.picker.Beside {
 			idx = 1
 		}
-		if ui.Segmented(c.Key("picker-where"), &idx, L.PickerOwn(), L.PickerBeside()).Changed() {
-			a.mu.Lock()
-			a.picker.Beside = idx == 1
-			a.mu.Unlock()
+
+		{
+			choice := ui.NewSignal(idx)
+			ui.Segmented(choice, L.PickerOwn(), L.PickerBeside()).Key("picker-where").OnChange(func() {
+				idx = choice.Peek()
+
+				a.mu.Lock()
+				a.picker.Beside = idx == 1
+				a.mu.Unlock()
+
+				a.refreshViews()
+			})
 		}
-		ui.Box(c).Grow(1)
-		if ui.Button(c.Key("picker-add-phone"), "+ "+L.NavAddPhone()).Clicked() {
+		ui.Box().Style(style.Grow(1))
+		ui.Button("+ " + L.NavAddPhone()).Key("picker-add-phone").OnClick(func() {
 			a.closePicker()
 			a.OpenAddWizard(0)
-		}
+		})
 	})
 }
 
@@ -282,89 +307,105 @@ func (a *App) openKind(d DiscoveredDevice, kind int, open OpenIn) {
 }
 
 // appPickerFor is the picker's app grid for one phone: a search, user apps first, a tile per app.
-func (a *App) appPickerFor(c *ui.Context, k tokens, hash, phoneTitle string, apps []adb.AppEntry, onLaunch func(adb.AppEntry)) {
-	t := c.Theme()
-	a.appPickerHead(c, k, hash, phoneTitle)
-	ui.TextInput(c.Key("apps-q"), &a.picker.Query).Placeholder(L.AppFilterHint()).FillWidth().AutoFocus()
-	a.mu.Lock()
-	query := strings.ToLower(strings.TrimSpace(a.picker.Query))
-	a.mu.Unlock()
-	var shown []adb.AppEntry
-	for _, ap := range apps {
-		if query == "" && ap.System {
-			continue
+func (a *App) appPickerFor(k tokens, hash, phoneTitle string, apps []adb.AppEntry, onLaunch func(adb.AppEntry)) {
+	a.appPickerHead(k, hash, phoneTitle)
+
+	filter := a.draft(&a.picker.Query)
+	input := ui.TextInput(filter).Placeholder(L.AppFilterHint())
+	input.Key("apps-q").Style(style.Width(style.Fill)).AutoFocus()
+	input.OnSubmit(func() {
+		if matches := matchingApps(apps, filter.Peek()); len(matches) > 0 {
+			a.closePicker()
+			onLaunch(matches[0])
 		}
-		if query != "" && !strings.Contains(strings.ToLower(ap.Label), query) && !strings.Contains(strings.ToLower(ap.Package), query) {
-			continue
-		}
-		shown = append(shown, ap)
-	}
-	if len(shown) == 0 && query == "" {
-		shown = apps
-	}
-	ui.Scroll(c.Key("apps-grid")).FillWidth().MaxHeight(360).Children(func() {
-		ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-			for _, ap := range shown {
-				ap := ap
-				tile := ui.ButtonBase(c.Key("app-"+ap.Package)).Width(appTileW).Padding(appTilePadV, appTilePadH).Radius(radiusMD).Center().Label(ap.Label).Tooltip(ap.Label)
-				if tile.Hovered() {
-					tile.Background(t.SurfaceHover)
-				}
-				tile.Children(func() {
-					ui.Column(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
-						if bmp := a.appIconFor(ap.IconPath); bmp != nil {
-							ui.Image(c, bmp).Size(appTileIconSz, appTileIconSz).Radius(10)
-						} else {
-							ui.Box(c).Size(appTileIconSz, appTileIconSz).Radius(10).Background(k.brandSoft).Center().Children(func() {
-								ui.Text(c, appInitial(ap.Label)).Bold().FontSize(sizeHeading).TextColor(k.brandSoftText)
-							})
-						}
-						ui.Text(c, ap.Label).FontSize(sizeSmall).SingleLine()
-					})
-				})
-				if tile.Clicked() {
-					a.closePicker()
-					onLaunch(ap)
-				}
+	})
+	ui.Dynamic(func() {
+		query := strings.ToLower(strings.TrimSpace(filter.Get()))
+		var shown []adb.AppEntry
+		for _, ap := range apps {
+			if query == "" && ap.System {
+				continue
 			}
+			if query != "" && !strings.Contains(strings.ToLower(ap.Label), query) && !strings.Contains(strings.ToLower(ap.Package), query) {
+				continue
+			}
+			shown = append(shown, ap)
+		}
+		if len(shown) == 0 && query == "" {
+			shown = apps
+		}
+		ui.ScrollView().Key("apps-grid").Style(style.Width(style.Fill), style.MaxHeight(360)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(4), style.Wrap(true)).Children(func() {
+				for _, ap := range shown {
+					ap := ap
+					tile := ui.ButtonBase().Key("app-"+ap.Package).Style(style.Width(appTileW), style.Padding(appTilePadV, appTilePadH), style.Radius(radiusMD), style.Align(style.Center), style.Justify(style.Center)).Label(ap.Label).Tooltip(ap.Label)
+
+					tile.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+					tile.Children(func() {
+						ui.Column().Style(style.Gap(6), style.Align(style.Center), style.Width(style.Fill)).Children(func() {
+
+							if bmp := a.appIconFor(ap.IconPath); bmp != nil {
+								ui.Image(bmp).Style(style.Width(appTileIconSz), style.Height(appTileIconSz), style.Radius(10))
+							} else {
+
+								ui.Box().Style(style.Width(appTileIconSz), style.Height(appTileIconSz), style.Radius(10), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+
+									ui.Text(appInitial(ap.Label)).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.TextColor(k.brandSoftText))
+								})
+							}
+							ui.Text(ap.Label).Style(style.FontSize(sizeSmall), style.SingleLine(true))
+						})
+					})
+					tile.OnClick(func() {
+						a.closePicker()
+						onLaunch(ap)
+					})
+				}
+			})
 		})
 	})
-	a.pickerFoot(c, k)
+	a.pickerFoot(k)
 }
 
 // appPickerHead is the top of the picker's app grid: Back, the phone's name, and Reload apps,
 // which fetches the list, names and icons again (fetchApps); under it, why the last fetch failed.
-func (a *App) appPickerHead(c *ui.Context, k tokens, hash, phoneTitle string) {
+func (a *App) appPickerHead(k tokens, hash, phoneTitle string) {
 	st := a.appsFetchFor(hash)
-	ui.Row(c.Key("apps-head")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		if iconBtn(c, "apps-back", iconBack, L.ActionBack(), false).Clicked() {
+	ui.Row().Key("apps-head").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+		iconBtn("apps-back", iconBack, L.ActionBack(), false).OnClick(func() {
 			a.update(func() { a.picker.Device = "" })
-		}
-		ui.Text(c, phoneTitle).Bold().FontSize(sizeBody).Grow(1).SingleLine()
+		})
+		ui.Text(phoneTitle).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.Grow(1), style.SingleLine(true))
+
 		if st.Busy {
-			ui.Box(c.Key("apps-reloading")).Size(iconButton, iconButton).Center().Children(func() {
-				ui.Spinner(c).Size(16, 16)
+			ui.Box().Key("apps-reloading").Style(style.Width(iconButton), style.Height(iconButton), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				ui.Spinner().Style(style.Width(16), style.Height(16))
 			})
-		} else if iconBtn(c, "apps-reload", iconRefresh, L.ActionReloadApps(), false).Clicked() {
-			go a.fetchApps(hash, true)
+		} else {
+			iconBtn("apps-reload", iconRefresh, L.ActionReloadApps(), false).OnClick(func() {
+				go a.fetchApps(hash, true)
+			})
 		}
 	})
+
 	if !st.Busy && st.Err != "" {
-		ui.Text(c.Key("apps-err"), st.Err).FontSize(sizeSmall).TextColor(k.badText).FillWidth()
+
+		ui.Text(st.Err).Key("apps-err").Style(style.FontSize(sizeSmall), style.TextColor(k.badText), style.Width(style.Fill))
 	}
 }
 
-func (a *App) appPickerLoading(c *ui.Context, k tokens, hash, phoneTitle string) {
-	a.appPickerHead(c, k, hash, phoneTitle)
+func (a *App) appPickerLoading(k tokens, hash, phoneTitle string) {
+	a.appPickerHead(k, hash, phoneTitle)
 	if st := a.appsFetchFor(hash); !st.Busy && st.Err != "" {
-		a.pickerFoot(c, k)
+		a.pickerFoot(k)
 		return
 	}
-	ui.Row(c.Key("apps-loading")).FillWidth().Padding(24, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Spinner(c).Size(16, 16)
-		ui.Text(c, L.PickerLoadingApps()).FontSize(sizeSmall).TextColor(k.text2)
+	ui.Row().Key("apps-loading").Style(style.Width(style.Fill), style.Padding(24, 12), style.Gap(10), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		ui.Spinner().Style(style.Width(16), style.Height(16))
+
+		ui.Text(L.PickerLoadingApps()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 	})
-	a.pickerFoot(c, k)
+	a.pickerFoot(k)
 }
 
 // toggleSearch opens or closes search (Ctrl K, or the magnifier).
@@ -379,13 +420,14 @@ func (a *App) toggleSearch() {
 // searchResult is one row of search.
 type searchResult struct {
 	key, group, title, sub string
-	icon                   func(c *ui.Context)
+	icon                   func()
 	run                    func()
 }
 
 // searchResults gathers what matches query, by group, at most six each: open pictures, phones,
 // apps (only once something is typed), actions and settings (only once something is typed).
-func (a *App) searchResults(c *ui.Context, query string) []searchResult {
+func (a *App) searchResults(query string) []searchResult {
+	c := ui.Current()
 	words := strings.Fields(strings.ToLower(query))
 	matches := func(s ...string) bool {
 		all := strings.ToLower(strings.Join(s, " "))
@@ -408,7 +450,7 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 		s := s
 		title := a.paneLabel(s)
 		if matches(title) {
-			add(searchResult{key: "s-" + s.spec.ID, group: L.NavOpen(), title: title, icon: func(c *ui.Context) { a.sessionIcon(c, s, 18) }, run: s.FocusWindow}, n)
+			add(searchResult{key: "s-" + s.spec.ID, group: L.NavOpen(), title: title, icon: func() { a.sessionIcon(s, 18) }, run: s.FocusWindow}, n)
 		}
 	}
 	a.mu.Lock()
@@ -425,10 +467,11 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 			kind, label = openAsDeX, L.KindDeX()
 		}
 		add(searchResult{key: "d-" + d.HardwareHash, group: L.HomePhones(), title: name, sub: label,
-			icon: func(c *ui.Context) { phoneAvatar(c, 18, deviceLogo(d), nil, name) },
+			icon: func() { phoneAvatar(18, deviceLogo(d), nil, name) },
 			run:  func() { a.openKind(d, kind, OpenDefault) }}, n)
 	}
 	if len(words) > 0 {
+
 		for _, d := range devs {
 			d := d
 			for _, ap := range d.Apps {
@@ -437,16 +480,18 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 					continue
 				}
 				add(searchResult{key: "a-" + d.HardwareHash + ap.Package, group: L.SearchApps(), title: ap.Label, sub: L.SearchOpenOn(a.phoneName(d)),
-					icon: func(c *ui.Context) {
+					icon: func() {
+
 						if bmp := a.appIconFor(ap.IconPath); bmp != nil {
-							ui.Image(c, bmp).Size(18, 18).Radius(4)
+							ui.Image(bmp).Style(style.Width(18), style.Height(18), style.Radius(4))
 						} else {
-							ui.Icon(c, iconAppWin).Size(18, 18)
+							ui.Icon(iconAppWin).Style(style.Width(18), style.Height(18))
 						}
 					},
 					run: func() { a.LaunchAppWindow(d, ap, OpenDefault) }}, n)
 			}
 		}
+
 		for _, r := range a.offlineRemembered(devs) {
 			r := r
 			if r.Companion == nil {
@@ -458,11 +503,12 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 					continue
 				}
 				add(searchResult{key: "a-off-" + r.HardwareHash + ap.Package, group: L.SearchApps(), title: ap.Label, sub: L.SearchOpenOn(r.displayName()),
-					icon: func(c *ui.Context) {
+					icon: func() {
+
 						if bmp := a.appIconFor(ap.IconPath); bmp != nil {
-							ui.Image(c, bmp).Size(18, 18).Radius(4)
+							ui.Image(bmp).Style(style.Width(18), style.Height(18), style.Radius(4))
 						} else {
-							ui.Icon(c, iconAppWin).Size(18, 18)
+							ui.Icon(iconAppWin).Style(style.Width(18), style.Height(18))
 						}
 					},
 					run: func() { a.LaunchDaemonAppWindow(r.HardwareHash, ap, OpenDefault) }}, n)
@@ -470,22 +516,26 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 		}
 	}
 	actions := []searchResult{
-		{key: "x-add", title: L.NavAddPhone(), icon: func(c *ui.Context) { ui.Icon(c, iconPlus).Size(18, 18) }, run: func() { a.OpenAddWizard(0) }},
-		{key: "x-connect", title: L.ConnectPhone(), icon: func(c *ui.Context) { ui.Icon(c, iconLink).Size(18, 18) }, run: func() { a.openPicker(openAsScreen, "") }},
-		{key: "x-settings", title: L.NavSettings(), icon: func(c *ui.Context) { ui.Icon(c, iconSettings).Size(18, 18) }, run: func() { a.openSettings("") }},
-		{key: "x-sidebar", title: L.SidebarToggle(), icon: func(c *ui.Context) { ui.Icon(c, iconSidebar).Size(18, 18) }, run: func() {
+		{key: "x-add", title: L.NavAddPhone(), icon: func() { ui.Icon(iconPlus).Style(style.Width(18), style.Height(18)) }, run: func() { a.OpenAddWizard(0) }},
+		{key: "x-connect", title: L.ConnectPhone(), icon: func() { ui.Icon(iconLink).Style(style.Width(18), style.Height(18)) }, run: func() { a.openPicker(openAsScreen, "") }},
+		{key: "x-settings", title: L.NavSettings(), icon: func() { ui.Icon(iconSettings).Style(style.Width(18), style.Height(18)) }, run: func() { a.openSettings("") }},
+		{key: "x-sidebar", title: L.SidebarToggle(), icon: func() { ui.Icon(iconSidebar).Style(style.Width(18), style.Height(18)) }, run: func() {
 			a.mu.Lock()
 			a.prefs.SidebarRail = !a.prefs.SidebarRail
 			a.savePrefs()
 			a.mu.Unlock()
 		}},
-		{key: "x-light", title: L.ThemeLight(), icon: func(c *ui.Context) { ui.Icon(c, iconSun).Size(18, 18) }, run: func() { a.setTheme("light") }},
-		{key: "x-dark", title: L.ThemeDark(), icon: func(c *ui.Context) { ui.Icon(c, iconMoon).Size(18, 18) }, run: func() { a.setTheme("dark") }},
-		{key: "x-system", title: L.ThemeSystem(), icon: func(c *ui.Context) { ui.Icon(c, iconAuto).Size(18, 18) }, run: func() { a.setTheme("system") }},
+		{key: "x-light", title: L.ThemeLight(), icon: func() { ui.Icon(iconSun).Style(style.Width(18), style.Height(18)) }, run: func() { a.setTheme("light") }},
+		{key: "x-dark", title: L.ThemeDark(), icon: func() { ui.Icon(iconMoon).Style(style.Width(18), style.Height(18)) }, run: func() { a.setTheme("dark") }},
+		{key: "x-system", title: L.ThemeSystem(), icon: func() { ui.Icon(iconAuto).Style(style.Width(18), style.Height(18)) }, run: func() { a.setTheme("system") }},
 	}
-	if a.compConnected {
-		actions = append(actions, searchResult{key: "x-clip", title: L.ActionSendClipboard(), icon: func(c *ui.Context) { ui.Icon(c, iconClipboard).Size(18, 18) },
-			run: func() { a.SendClipboardToPhone(c.ReadClipboard()) }})
+
+	if phone, ok := a.currentPhone(); ok && a.compHashConnected(phone.hash) {
+		actions = append(actions, searchResult{key: "x-clip", title: L.ActionSendClipboard(), icon: func() { ui.Icon(iconClipboard).Style(style.Width(18), style.Height(18)) },
+			run: func() {
+
+				a.sendTextTo(phone.hash, c.Clipboard().Text())
+			}})
 	}
 	for _, r := range actions {
 		r.group = L.SearchActions()
@@ -494,11 +544,12 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 		}
 	}
 	if len(words) > 0 {
+
 		for _, e := range settingsIndex() {
 			e := e
 			if matches(e.title, e.words) {
 				add(searchResult{key: "set-" + e.key, group: L.NavSettings(), title: e.title, sub: settingsPageName(e.page),
-					icon: func(c *ui.Context) { ui.Icon(c, iconSettings).Size(18, 18) },
+					icon: func() { ui.Icon(iconSettings).Style(style.Width(18), style.Height(18)) },
 					run:  func() { a.openSettings(e.page) }}, n)
 			}
 		}
@@ -508,65 +559,84 @@ func (a *App) searchResults(c *ui.Context, query string) []searchResult {
 
 // searchPalette is Kyokai's search: a field 72 DIPs from the window's top over the window lightly
 // dimmed, then the results by group; Enter opens the first, Escape or a click outside closes it.
-func (a *App) searchPalette(c *ui.Context, k tokens) {
+func (a *App) searchPalette(k tokens) {
 	a.mu.Lock()
-	open, query := a.searchOpen, a.searchQuery
+	open := a.searchOpen
 	a.mu.Unlock()
 	if !open {
 		return
 	}
-	t := c.Theme()
-	ui.DialogBase(c.Key("search"), &a.searchOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.12)).AlignItems(ui.Center).Justify(ui.Start).Padding(paletteTop, 0, 0, 0)
-		panel.Width(paletteW).Radius(cardRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 16, 40, 0, paneShadow).Clip()
-		results := a.searchResults(c, query)
-		ui.Row(c.Key("search-head")).FillWidth().Height(52).Padding(0, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconSearch).Size(18, 18).TextColor(k.text2)
-			in := ui.TextInput(c.Key("search-q"), &a.searchQuery).Placeholder(L.SearchPlaceholder()).Grow(1).AutoFocus()
-			if in.Submitted() && len(results) > 0 {
-				a.toggleSearch()
-				results[0].run()
-			}
-		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
-		ui.Scroll(c.Key("search-list")).FillWidth().MaxHeight(480).Padding(6).Children(func() {
-			ui.Column(c).FillWidth().Gap(1).Children(func() {
-				group := ""
-				for _, r := range results {
-					if r.group != group {
-						group = r.group
-						ui.Text(c.Key("sg-"+group), group).FontSize(sizeSmall).TextColor(k.text3).Padding(8, 10, 2, 10)
-					}
-					r := r
-					b := ui.ButtonBase(c.Key(r.key)).FillWidth().Height(40).Padding(0, 10).Radius(radiusSM).Label(r.title)
-					if b.Hovered() {
-						b.Background(k.brandSoft)
-					}
-					b.Children(func() {
-						ui.Row(c).FillHeight().FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-							r.icon(c)
-							ui.Text(c, r.title).FontSize(sizeBody).SingleLine().MinWidth(0)
-							if r.sub != "" {
-								ui.Text(c, r.sub).FontSize(sizeSmall).TextColor(k.text3).SingleLine().MinWidth(0)
-							}
-						})
-					})
-					if b.Clicked() {
-						a.toggleSearch()
-						r.run()
-					}
-				}
-				if len(results) == 0 {
-					ui.Text(c.Key("search-none"), L.SearchNothing()).FontSize(sizeBody).TextColor(k.text3).Padding(16)
+
+	ui.DialogBase(a.overlay(&a.searchOpen), func(backdrop, panel ui.Element) {
+
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.12)), style.Align(style.Center), style.Justify(style.Start), style.Padding(paletteTop, 0, 0, 0))
+
+		panel.Style(dialogSize(paletteW), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 16, Blur: 40, Color: paneShadow}), style.Overflow(style.Clip))
+		query := a.draft(&a.searchQuery)
+		ui.Row().Key("search-head").Style(style.Width(style.Fill), style.Height(52), style.Padding(0, 16), style.Gap(10), style.Align(style.Center)).Children(func() {
+
+			ui.Icon(iconSearch).Style(style.Width(18), style.Height(18), style.TextColor(k.text2))
+
+			in := ui.TextInput(query)
+			in.Placeholder(L.SearchPlaceholder()).Key("search-q").Style(style.Grow(1)).AutoFocus()
+
+			in.OnSubmit(func() {
+				results := a.searchResults(query.Peek())
+				if len(results) > 0 {
+					a.toggleSearch()
+					results[0].run()
 				}
 			})
 		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+		ui.ScrollView().Key("search-list").Style(style.Width(style.Fill), style.MaxHeight(480), style.Padding(6)).Children(func() {
+			ui.Dynamic(func() {
+				results := a.searchResults(query.Get())
+				ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
+					group := ""
+
+					for _, r := range results {
+						if r.group != group {
+							group = r.group
+
+							ui.Text(group).Key("sg-"+group).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Padding(8, 10, 2, 10))
+						}
+						r := r
+						b := ui.ButtonBase().Key(r.key).Style(style.Width(style.Fill), style.Height(40), style.Padding(0, 10), style.Radius(radiusSM)).Label(r.title)
+
+						b.Style(style.Hover(style.Background(k.brandSoft)))
+						b.Children(func() {
+							ui.Row().Style(style.Height(style.Fill), style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+								r.icon()
+								ui.Text(r.title).Style(style.FontSize(sizeBody), style.SingleLine(true), style.MinWidth(0))
+								if r.sub != "" {
+
+									ui.Text(r.sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true), style.MinWidth(0))
+								}
+							})
+						})
+						b.OnClick(func() {
+							a.toggleSearch()
+							r.run()
+						})
+					}
+
+					if len(results) == 0 {
+
+						ui.Text(L.SearchNothing()).Key("search-none").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.Padding(16))
+					}
+				})
+			})
+		})
 	})
+
 }
 
 // iconTile is a row's fixed-size icon container.
-func iconTile(c *ui.Context, k tokens, icon *ui.SVG) {
-	ui.Box(c).Size(tileSize, tileSize).Shrink(0).Radius(radiusMD).Background(k.brandSoft).Center().Children(func() {
-		ui.Icon(c, icon).Size(navIconSize, navIconSize).TextColor(k.brandSoftText)
+func iconTile(k tokens, icon *ui.SVG) {
+
+	ui.Box().Style(style.Width(tileSize), style.Height(tileSize), style.NoShrink(true), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+
+		ui.Icon(icon).Style(style.Width(navIconSize), style.Height(navIconSize), style.TextColor(k.brandSoftText))
 	})
 }

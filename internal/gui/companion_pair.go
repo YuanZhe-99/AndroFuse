@@ -1222,6 +1222,27 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 	}
 	sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
 	st, err := c.GetStatus(sctx)
+	permissions := c.PeerInfo().Permissions
+	if st.Permissions != nil {
+		permissions = *st.Permissions
+	}
+	// Refresh only for a user who requested notification sync for this phone.
+	a.mu.Lock()
+	sharing := a.sharing[r.HardwareHash]
+	a.mu.Unlock()
+	a.applySharingPermissions(r.HardwareHash, permissions)
+	if permissions.Notifications && sharing.SyncNotices && !sharing.Busy {
+		if items, readErr := c.Notifications(sctx); readErr == nil {
+			a.update(func() {
+				v := a.sharing[r.HardwareHash]
+				if v.SyncNotices && v.Generation == sharing.Generation && !v.Busy && !slices.Equal(items, v.Notices) {
+					v.setNotices(items)
+					v.Revision++
+					a.sharing[r.HardwareHash] = v
+				}
+			})
+		}
+	}
 	_ = c.Close()
 	scancel()
 	if err != nil {

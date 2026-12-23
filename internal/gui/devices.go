@@ -39,6 +39,7 @@ type RememberedDevice struct {
 	AutoReconnect bool              `json:"auto_reconnect"`
 	Companion     *CompanionBinding `json:"companion,omitempty"`
 	LastSeen      time.Time         `json:"last_seen"`
+	undoLibrary   *appLibrary       // Only the transient Undo action retains these preferences.
 }
 
 // CompanionBinding is how the desktop reaches a paired phone's Companion again without adb: its
@@ -197,6 +198,22 @@ func (a *App) ForgetDevice(hash string) (RememberedDevice, bool) {
 			return
 		}
 		gone, found = a.remembered[i], true
+		if st, ok := a.sharing[hash]; ok {
+			st.stopRequest()
+		}
+		delete(a.sharing, hash)
+		delete(a.grantUnsupported, hash)
+		delete(a.cardWork, hash)
+		delete(a.peerStatus, hash)
+		if lib, ok := a.prefs.Libraries[hash]; ok {
+			gone.undoLibrary = &lib
+		}
+		delete(a.prefs.Libraries, hash)
+		if a.prefs.SelectedPhone == hash {
+			a.prefs.SelectedPhone = ""
+			a.launcherQuery = ""
+		}
+		a.savePrefs()
 		a.remembered = slices.Delete(a.remembered, i, i+1)
 		a.saveDevicesLocked()
 		for _, d := range a.devices {
@@ -220,6 +237,10 @@ func (a *App) ForgetDevice(hash string) (RememberedDevice, bool) {
 func (a *App) RestoreDevice(r RememberedDevice) {
 	a.update(func() {
 		if a.rememberedIndexLocked(r.HardwareHash) < 0 {
+			if r.undoLibrary != nil {
+				a.storeLibraryLocked(r.HardwareHash, *r.undoLibrary)
+				r.undoLibrary = nil
+			}
 			a.remembered = append(a.remembered, r)
 			a.saveDevicesLocked()
 		}
@@ -350,6 +371,24 @@ func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, meshHost string) 
 	}
 	prov := a.remembered[meshIdx]
 	oldHash := prov.HardwareHash
+	if st, ok := a.sharing[oldHash]; ok {
+		st.stopRequest()
+		delete(a.sharing, oldHash)
+	}
+	if lib, ok := a.prefs.Libraries[oldHash]; ok {
+		if dst, exists := a.prefs.Libraries[realHash]; exists {
+			dst.Favorites = mergeAppIDs(dst.Favorites, lib.Favorites)
+			dst.Recent = mergeAppIDs(dst.Recent, lib.Recent)
+			dst.Recent = dst.Recent[:min(16, len(dst.Recent))]
+			lib = dst
+		}
+		a.prefs.Libraries[realHash] = lib
+		delete(a.prefs.Libraries, oldHash)
+	}
+	if a.prefs.SelectedPhone == oldHash {
+		a.prefs.SelectedPhone = realHash
+	}
+	a.savePrefs()
 	realIdx := a.rememberedIndexLocked(realHash)
 	if realIdx >= 0 {
 		dst := &a.remembered[realIdx]
@@ -397,6 +436,17 @@ func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, meshHost string) 
 		a.compHash = realHash
 	}
 	return true
+}
+
+// mergeAppIDs preserves the destination order and adds only previously unlisted packages.
+func mergeAppIDs(dst, src []string) []string {
+	merged := slices.Clone(dst)
+	for _, pkg := range src {
+		if !slices.Contains(merged, pkg) {
+			merged = append(merged, pkg)
+		}
+	}
+	return merged
 }
 
 // noteMeshHost keeps the EasyTier hostname hash's Companion reported on connecting, so the desktop
@@ -957,6 +1007,7 @@ func (a *App) showApps(hash string, apps []adb.AppEntry, icons map[string]*ui.Bi
 		}
 		maps.Copy(a.appIcons, icons)
 	})
+	a.followShortcut()
 }
 
 // findCachedApp looks up the metadata/icon entry for pkg on hash.

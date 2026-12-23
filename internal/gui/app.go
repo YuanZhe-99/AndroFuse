@@ -1,8 +1,8 @@
 // Package gui implements the MyGo native UI shell for AndroFuse across Windows desktop (x64/ARM64)
 // and the Android Companion.
 //
-// Views are pure functions of App state; background work reaches the UI via Window.Update under
-// App.mu (.agents/skills/mygo-maintenance/SKILL.md). The shell follows Kyokai's (design/README.md).
+// Model changes are serialized by App.mu. Mounted windows consume them on their own event
+// queue. Video presentation uses Window.Update independently of the main navigation tree.
 package gui
 
 import (
@@ -13,8 +13,10 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
+	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -29,9 +31,11 @@ import (
 
 // Prefs stores persistent GUI preferences in stateDir/gui.json.
 type Prefs struct {
-	Theme    string     `json:"theme,omitempty"`
-	Language string     `json:"language,omitempty"`
-	Mesh     *MeshPrefs `json:"mesh,omitempty"`
+	Libraries     map[string]appLibrary `json:"libraries,omitempty"`
+	SelectedPhone string                `json:"selected_phone,omitempty"`
+	Theme         string                `json:"theme,omitempty"`
+	Language      string                `json:"language,omitempty"`
+	Mesh          *MeshPrefs            `json:"mesh,omitempty"`
 	// StreamsInWindow and AppsInWindow open DeX, phone screens and cameras, and app windows, in
 	// their own windows instead of main-window panes (Settings › General).
 	StreamsInWindow bool `json:"streams_in_window,omitempty"`
@@ -81,22 +85,30 @@ type approval struct {
 
 // App holds the state of the AndroFuse UI shell.
 type App struct {
-	mu       sync.Mutex
-	profile  string
-	stateDir string
-	prefs    Prefs
-	window   *mygo.Window
-	tray     *Tray
+	sharing       map[string]sharingState
+	shareSequence uint64
+	views         viewSet
+	mu            sync.Mutex
+	profile       string
+	stateDir      string
+	prefs         Prefs
+	window        *mygo.Window
+	tray          *Tray
 
-	page       string
-	probing    bool
-	diag       HostDiagnostics
-	diagReady  bool
-	themeIndex int
-	langIndex  int
-	quitting   bool
-	toastMsg   string
-	cardWork   map[string]cardWork // per phone card: what runs, or why it failed (setCardWork)
+	page           string
+	launcherQuery  string
+	shortcut       string
+	shortcutExpiry *time.Timer
+	toastTimer     *time.Timer
+	showRecent     bool
+	probing        bool
+	diag           HostDiagnostics
+	diagReady      bool
+	themeIndex     int
+	langIndex      int
+	quitting       bool
+	toastMsg       string
+	cardWork       map[string]cardWork // per phone card: what runs, or why it failed (setCardWork)
 	// compInstalled is what the last check found of each phone's Companion (syncCompanion).
 	compInstalled map[string]compInstall
 
@@ -139,18 +151,20 @@ type App struct {
 	adbInstallErr string          // user-facing error if download failed
 	adbAuthNeeded map[string]bool // paired phones needing Wireless debugging pairing before silent bootstrap
 
-	sessions    map[string]*SessionWindow
-	remembered  []RememberedDevice // devices.json
-	split       *paneSplit         // two docked sessions shown together (pageSplit)
-	connect     connectFlow        // manual / advanced wireless address flow
-	addWizard   addWizardState     // "+ Add a phone" guided modal state
-	activate    activateState      // "Activate Enhanced mode" guided modal state
-	pendingOpen *pendingOpen
-	netViews    map[string]netView // joined networks' state, by network ID
-	netForm     *netForm           // Settings › Network's Add / Edit form while open
-	netFormErr  string
-	renaming    string // HardwareHash whose Rename editor is open
-	renameText  string
+	sessions         map[string]*SessionWindow
+	openingApps      map[appLaunch]bool
+	grantUnsupported map[string]bool    // Only for phones that explicitly rejected USB enrollment this run.
+	remembered       []RememberedDevice // devices.json
+	split            *paneSplit         // two docked sessions shown together (pageSplit)
+	connect          connectFlow        // manual / advanced wireless address flow
+	addWizard        addWizardState     // "+ Add a phone" guided modal state
+	activate         activateState      // "Activate Enhanced mode" guided modal state
+	pendingOpen      *pendingOpen
+	netViews         map[string]netView // joined networks' state, by network ID
+	netForm          *netForm           // Settings › Network's Add / Edit form while open
+	netFormErr       string
+	renaming         string // HardwareHash whose Rename editor is open
+	renameText       string
 
 	settingsOpen  bool
 	settingsPage  string
@@ -193,7 +207,7 @@ func New(profile, stateDir string) *App {
 	a := &App{
 		profile:       profile,
 		stateDir:      stateDir,
-		prefs:         Prefs{Theme: "system"},
+		prefs:         Prefs{Theme: "system", AppsInWindow: true},
 		page:          pageHome,
 		appIcons:      make(map[string]*ui.Bitmap),
 		cachedApps:    make(map[string][]adb.AppEntry),
@@ -265,10 +279,11 @@ func (a *App) Focus() {
 	w := a.window
 	a.mu.Unlock()
 	if w == nil {
-		w = a.openMainWindow()
+		w = a.openMainWindow(false)
 		a.mu.Lock()
 		a.window = w
 		a.mu.Unlock()
+		a.refreshViews()
 	}
 	w.Show()
 	w.Focus()
@@ -289,6 +304,16 @@ func (a *App) RefreshChrome() {
 func (a *App) Quit() {
 	a.mu.Lock()
 	a.quitting = true
+	for _, st := range a.sharing {
+		st.stopRequest()
+	}
+	clear(a.sharing)
+	if a.toastTimer != nil {
+		a.toastTimer.Stop()
+	}
+	if a.shortcutExpiry != nil {
+		a.shortcutExpiry.Stop()
+	}
 	a.mu.Unlock()
 	a.CloseAllSessions()
 	a.stopTunnels()
@@ -315,8 +340,19 @@ func (a *App) RefreshDiagnostics() {
 	}()
 }
 
-func (a *App) openMainWindow() *mygo.Window {
+// PrepareHiddenWindow mounts the desktop event queue without flashing a login window.
+func (a *App) PrepareHiddenWindow() {
+	if a.mainWindow() != nil {
+		return
+	}
+	w := a.openMainWindow(true)
+	a.update(func() { a.window = w })
+}
+
+// openMainWindow configures the native application window and close-to-tray behavior.
+func (a *App) openMainWindow(hidden bool) *mygo.Window {
 	opts := mygo.WindowOptions{
+		Hidden:    hidden,
 		Title:     L.AppName(),
 		Width:     mainDefW,
 		Height:    mainDefH,
@@ -332,6 +368,9 @@ func (a *App) openMainWindow() *mygo.Window {
 		opts.Vibrancy = mygo.VibrancyMica
 	}
 	w := mygo.NewWindow(opts)
+	if runtime.GOOS == "windows" {
+		w.OnFileDrop(func(e *mygo.FileDropEvent) { a.stageFiles(e.Paths) })
+	}
 	w.OnClose(func(ev *mygo.CloseEvent) {
 		a.mu.Lock()
 		quitting := a.quitting
@@ -368,11 +407,8 @@ func (a *App) openMainWindow() *mygo.Window {
 func (a *App) update(fn func()) {
 	a.mu.Lock()
 	fn()
-	w := a.window
 	a.mu.Unlock()
-	if w != nil {
-		w.Update(func() {})
-	}
+	a.refreshViews()
 }
 
 func (a *App) loadPrefs() {
@@ -398,10 +434,7 @@ func (a *App) savePrefs() {
 	if err != nil {
 		return
 	}
-	tmp := filepath.Join(a.stateDir, "gui.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, filepath.Join(a.stateDir, "gui.json"))
-	}
+	_ = fsutil.WriteFileAtomic(filepath.Join(a.stateDir, "gui.json"), raw, 0600)
 }
 
 func (a *App) syncControlIndices() {

@@ -16,6 +16,8 @@
         "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
       ],
       "application": [
+        "<activity android:name=\"dev.mygo.AndroFuseFolderPicker\" android:exported=\"false\" android:excludeFromRecents=\"true\" android:theme=\"@android:style/Theme.Translucent.NoTitleBar\" />",
+        "<service android:name=\"dev.mygo.AndroFuseNotices\" android:label=\"AndroFuse\" android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\" android:exported=\"true\"><intent-filter><action android:name=\"android.service.notification.NotificationListenerService\" /></intent-filter></service>",
         "<service android:name=\"dev.mygo.AndroFuseStandbyService\" android:exported=\"false\" android:foregroundServiceType=\"connectedDevice\" />",
         "<provider android:name=\"dev.mygo.AndroFuseDaemonProvider\" android:authorities=\"com.yuanzhe.androfuse.daemon\" android:exported=\"true\" android:multiprocess=\"false\" />"
       ]

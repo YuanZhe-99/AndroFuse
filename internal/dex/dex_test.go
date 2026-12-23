@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
@@ -654,8 +655,8 @@ func TestLiveFold8WirelessAndInteractiveDeX(t *testing.T) {
 				Strides: [3]int{f.YStride, f.UVStride, 0},
 				Matrix:  ui.BT709,
 			})
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Image(c.Key("wifi-dex-frame"), bmp).Fill()
+			tt := ui.NewTester(func() {
+				ui.Image(bmp).Key("wifi-dex-frame").Style(style.Width(style.Fill), style.Height(style.Fill))
 			}, 640, 360)
 			tt.Frame()
 			renderedOK = true
@@ -919,8 +920,11 @@ func TestDaemonOutdatedFrom(t *testing.T) {
 		{"START=200\nFILE=100 AA11\nFILE=300 bb22\n", "replaced"}, // rewritten after start
 		{"START=200\nFILE=201 aa11\nFILE=202 bb22\n", ""},         // pushed just before launch
 	} {
-		if got := daemonOutdatedFrom(tc.out, h, s); got != tc.want {
+		if got := daemonOutdatedFrom(tc.out+"FILE=100 cc33\n", h, s, "cc33"); got != tc.want {
 			t.Errorf("daemonOutdatedFrom(%q) = %q, want %q", tc.out, got, tc.want)
 		}
+	}
+	if got := daemonOutdatedFrom("START=200\nFILE=100 aa11\nFILE=100 bb22\nFILE=100 old\n", h, s, "cc33"); got != "app-server" {
+		t.Fatalf("stale app server: %q", got)
 	}
 }

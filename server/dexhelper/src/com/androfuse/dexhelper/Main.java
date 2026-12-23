@@ -463,7 +463,7 @@ public final class Main {
         Runtime.getRuntime().addShutdownHook(new Thread(guard::close, "AndroFuse-AppGuard-Shutdown"));
 
         synchronized (outLock) {
-            System.out.println("AFAPP1|READY|" + displayId + "|shared=" + guard.isSharedDisplayGroup());
+            System.out.println("AFAPP1|READY|" + displayId + "|isolation=" + guard.isolation());
             System.out.flush();
         }
 

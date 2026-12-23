@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/avbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/core"
@@ -90,9 +92,11 @@ type SessionWindow struct {
 	spec SessionSpec
 	win  *mygo.Window
 
-	surface ui.Handle
-	bmp     *ui.Bitmap
-	input   InputTracker
+	stageViews viewSet
+	focusVideo func()
+	paintVideo func()
+	bmp        *ui.Bitmap
+	input      InputTracker
 
 	frameMu      sync.Mutex
 	slots        [3]nv12Slot
@@ -100,25 +104,26 @@ type SessionWindow struct {
 	ready        int
 	shown        int
 	updateQueued atomic.Bool
+	deliverFrame func()
 
-	mu           sync.Mutex
-	services     ui.Services
-	scrcpySess   *scrcpy.Session
-	dexSess      *dex.LoopbackSession
-	appGuard     *dex.AppGuardSession
-	miracastSess *dex.MiracastSession
-	audioPlayer  *core.AudioPlayer
-	audioMuted   bool
-	recording    bool
-	recordPath   string
-	lastClipText string
-	clipSeq      uint64
-	noteTimer    *time.Timer
-	touchMode    bool
-	screenOff    bool
-	telemOpen    bool                  // the header's telemetry popover
-	closed       chan struct{}         // closed once Close released the stream, its leases and audio
-	camBridge    *avbridge.MJPEGServer // a camera session's loopback MJPEG bridge (set before streaming)
+	mu            sync.Mutex
+	services      *ui.Context
+	scrcpySess    *scrcpy.Session
+	dexSess       *dex.LoopbackSession
+	appGuard      *dex.AppGuardSession
+	miracastSess  *dex.MiracastSession
+	audioPlayer   *core.AudioPlayer
+	audioMuted    bool
+	recording     bool
+	recordPath    string
+	lastClipText  string
+	clipSeq       uint64
+	noteTimer     *time.Timer
+	touchMode     bool
+	screenOff     bool
+	lastTelemetry time.Time
+	closed        chan struct{}         // closed once Close released the stream, its leases and audio
+	camBridge     *avbridge.MJPEGServer // a camera session's loopback MJPEG bridge (set before streaming)
 	// daemonDexToken names the Native DeX desktop an Enhanced mode session shows; closing the
 	// window ends it at once instead of after the daemon's grace period.
 	daemonDexToken string
@@ -139,9 +144,8 @@ type SessionWindow struct {
 	closing        bool
 	// docked sessions draw in a main-window pane; docking is set while their own window
 	// closes to dock, so closing it does not end the session.
-	docked     bool
-	docking    bool
-	paneHandle ui.Handle // the main-window pane, for its committed size
+	docked  bool
+	docking bool
 }
 
 func newSessionWindow(app *App, spec SessionSpec) *SessionWindow {
@@ -153,6 +157,13 @@ func newSessionWindow(app *App, spec SessionSpec) *SessionWindow {
 		ready:   -1,
 		shown:   -1,
 		closed:  make(chan struct{}),
+	}
+	sw.deliverFrame = func() {
+		sw.updateQueued.Store(false)
+		sw.present()
+		if sw.paintVideo != nil {
+			sw.paintVideo()
+		}
 	}
 	return sw
 }
@@ -240,6 +251,9 @@ func (sw *SessionWindow) openWindow(w, h int) {
 		opts.HideWindowButtons = true
 	}
 	if sw.spec.Mode == SessionModeApp {
+		if sw.spec.DeviceKey != "" && sw.spec.AppPackage != "" {
+			opts.StateKey = "app-" + adb.DeviceHash(sw.spec.DeviceKey+"/"+sw.spec.AppPackage)
+		}
 		opts.MinWidth = appMinResizePx
 		opts.MinHeight = appMinResizePx
 	}
@@ -247,6 +261,7 @@ func (sw *SessionWindow) openWindow(w, h int) {
 	sw.mu.Lock()
 	sw.win = win
 	sw.mu.Unlock()
+	sw.redraw()
 
 	win.OnClosed(func() {
 		sw.mu.Lock()
@@ -264,6 +279,18 @@ func (sw *SessionWindow) openWindow(w, h int) {
 // attachScrcpy binds a live scrcpy session (plus optional Samsung DeX loopback) to sw.
 func (sw *SessionWindow) attachScrcpy(s *scrcpy.Session, d *dex.LoopbackSession, w, h int) {
 	sw.mu.Lock()
+	if sw.closing {
+		sw.mu.Unlock()
+		go func() {
+			if s != nil {
+				s.Close()
+			}
+			if d != nil {
+				d.Stop()
+			}
+		}()
+		return
+	}
 	sw.scrcpySess = s
 	sw.dexSess = d
 	if s != nil {
@@ -303,16 +330,27 @@ func (sw *SessionWindow) attachMiracast(m *dex.MiracastSession) {
 	}
 }
 
+// swapScrcpy invalidates the old frame queue at the same instant that it replaces the session.
 func (sw *SessionWindow) swapScrcpy(newSess *scrcpy.Session, newTransport, newSerial string) {
+	sw.frameMu.Lock()
 	sw.mu.Lock()
 	if sw.closing {
 		sw.mu.Unlock()
+		sw.frameMu.Unlock()
 		if newSess != nil {
 			newSess.Close()
 		}
 		return
 	}
 	sw.scrcpySess = newSess
+	sw.ready = -1
+	sw.frameMu.Unlock()
+	if sw.resizeTimer != nil {
+		sw.resizeTimer.Stop()
+		sw.resizeTimer = nil
+	}
+	sw.lastResizeBox = ui.Rect{}
+	box := sw.surfaceBox
 	sw.spec.Transport = newTransport
 	sw.spec.Serial = newSerial
 	if newSess != nil {
@@ -324,6 +362,7 @@ func (sw *SessionWindow) swapScrcpy(newSess *scrcpy.Session, newTransport, newSe
 		}
 	}
 	sw.mu.Unlock()
+	sw.onStageBounds(box)
 	sw.redraw()
 	if newSess != nil {
 		go sw.watchScrcpyEnd(newSess)
@@ -359,6 +398,28 @@ func (sw *SessionWindow) watchScrcpyEnd(s *scrcpy.Session) {
 	sw.mu.Unlock()
 	if closing || !isCurrent || sw.switchingNow() {
 		return
+	}
+	if sw.spec.Mode == SessionModeApp {
+		// The old display is gone. Release its forward and guard before negotiating another generation.
+		sw.mu.Lock()
+		if sw.closing || sw.scrcpySess != s {
+			sw.mu.Unlock()
+			return
+		}
+		guard := sw.appGuard
+		sw.appGuard = nil
+		sw.mu.Unlock()
+		if guard != nil {
+			guard.Stop()
+		}
+		s.Close()
+		if s.Stats().FramesDecoded == 0 {
+			sw.mu.Lock()
+			sw.canReconnect = true
+			sw.mu.Unlock()
+			sw.setStatusNote(L.SessionEnded())
+			return
+		}
 	}
 	if canHandoff && sw.app.handoffOn() {
 		sw.attemptDeXGraceHandoff(s)
@@ -625,6 +686,11 @@ func (sw *SessionWindow) startADBAppGuardAsync(serial string, vSess *scrcpy.Sess
 		}
 		sw.mu.Lock()
 		stillSame := !sw.closing && sw.scrcpySess == vSess
+		select {
+		case <-vSess.Done():
+			stillSame = false
+		default:
+		}
 		sw.mu.Unlock()
 		if !stillSame {
 			guard.Stop()
@@ -679,16 +745,9 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 				Audio:         sp.audio,
 				InitialWidth:  uint32(ready.Width),
 				InitialHeight: uint32(ready.Height),
-				OnFrame: func(f core.NV12Frame) {
-					if vSess != nil {
-						st := vSess.Stats()
-						sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-					} else {
-						sw.PushNV12(f, 0, int64(f.DecodeUs))
-					}
-				},
-				OnClipboard: sw.OnDeviceClipboard,
-				OnAudioPCM:  sw.PushAudioPCM,
+				OnDecoded:     sw.decoded,
+				OnClipboard:   sw.OnDeviceClipboard,
+				OnAudioPCM:    sw.PushAudioPCM,
 			})
 			if err == nil {
 				return vSess, dSess, tLabel, cand.Serial, nil
@@ -710,28 +769,19 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			Audio:         sp.audio,
 			InitialWidth:  1600,
 			InitialHeight: 900,
-			OnFrame: func(f core.NV12Frame) {
-				if vSess != nil {
-					st := vSess.Stats()
-					sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-				} else {
-					sw.PushNV12(f, 0, int64(f.DecodeUs))
-				}
-			},
-			OnClipboard: sw.OnDeviceClipboard,
-			OnAudioPCM:  sw.PushAudioPCM,
+			OnDecoded:     sw.decoded,
+			OnClipboard:   sw.OnDeviceClipboard,
+			OnAudioPCM:    sw.PushAudioPCM,
 		})
 		return vSess, nil, tLabel, cand.Serial, err
 	case SessionModeApp:
 		startArg := strings.TrimSpace(sw.spec.AppPackage)
-		if startArg != "" && !strings.HasPrefix(startArg, "+") {
-			startArg = "+" + startArg
-		}
+		w, h, disp := appSize(sp.size)
 		var vSess *scrcpy.Session
 		vSess, err = scrcpy.StartADB(ctx, client, lib, store, scrcpy.LaunchConfig{
-			SessionID:             sw.spec.ID,
-			Serial:                cand.Serial,
-			NewDisplay:            fmt.Sprintf("%dx%d/%d", appWinInitW, appWinInitH, appWinInitDPI),
+			SessionID:  newSessionID("app"),
+			Serial:     cand.Serial,
+			NewDisplay: disp, MaxSize: sp.size,
 			FlexDisplay:           true,
 			HideSystemDecorations: true,
 			StartAppPackage:       startArg,
@@ -740,18 +790,11 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			VideoBitRate:          8_000_000,
 			EnableControl:         true,
 			Audio:                 sp.audio,
-			InitialWidth:          uint32(appWinInitW),
-			InitialHeight:         uint32(appWinInitH),
-			OnFrame: func(f core.NV12Frame) {
-				if vSess != nil {
-					st := vSess.Stats()
-					sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-				} else {
-					sw.PushNV12(f, 0, int64(f.DecodeUs))
-				}
-			},
-			OnClipboard: sw.OnDeviceClipboard,
-			OnAudioPCM:  sw.PushAudioPCM,
+			InitialWidth:          uint32(w),
+			InitialHeight:         uint32(h),
+			OnDecoded:             sw.decoded,
+			OnClipboard:           sw.OnDeviceClipboard,
+			OnAudioPCM:            sw.PushAudioPCM,
 		})
 		return vSess, nil, tLabel, cand.Serial, err
 	default:
@@ -768,16 +811,9 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			Audio:         sp.audio,
 			InitialWidth:  1080,
 			InitialHeight: 1920,
-			OnFrame: func(f core.NV12Frame) {
-				if vSess != nil {
-					st := vSess.Stats()
-					sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-				} else {
-					sw.PushNV12(f, 0, int64(f.DecodeUs))
-				}
-			},
-			OnClipboard: sw.OnDeviceClipboard,
-			OnAudioPCM:  sw.PushAudioPCM,
+			OnDecoded:     sw.decoded,
+			OnClipboard:   sw.OnDeviceClipboard,
+			OnAudioPCM:    sw.PushAudioPCM,
 		})
 		return vSess, nil, tLabel, cand.Serial, err
 	}
@@ -811,9 +847,6 @@ func (sw *SessionWindow) openCompanionReplacement(ctx context.Context) (*scrcpy.
 		ds, cfg, _, _, err = app.daemonDesktopOpen(ctx, d, sw.spec.Mode == SessionModeDeX, "")
 	case SessionModeApp:
 		startArg := strings.TrimSpace(sw.spec.AppPackage)
-		if startArg != "" && !strings.HasPrefix(startArg, "+") {
-			startArg = "+" + startArg
-		}
 		ds, cfg, _, _, err = app.daemonAppOpen(ctx, d, startArg)
 	default:
 		ds, cfg, _, err = app.daemonMirrorOpen(ctx, d)
@@ -938,16 +971,9 @@ func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
 					Audio:         true,
 					InitialWidth:  uint32(ready.Width),
 					InitialHeight: uint32(ready.Height),
-					OnFrame: func(f core.NV12Frame) {
-						if newSess != nil {
-							st := newSess.Stats()
-							sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-						} else {
-							sw.PushNV12(f, 0, int64(f.DecodeUs))
-						}
-					},
-					OnClipboard: sw.OnDeviceClipboard,
-					OnAudioPCM:  sw.PushAudioPCM,
+					OnDecoded:     sw.decoded,
+					OnClipboard:   sw.OnDeviceClipboard,
+					OnAudioPCM:    sw.PushAudioPCM,
 				})
 				rCancel()
 				if vErr == nil {
@@ -1033,8 +1059,15 @@ func (sw *SessionWindow) OnDeviceClipboard(text string) {
 	svc := sw.services
 	sw.mu.Unlock()
 
-	if svc != (ui.Services{}) {
-		svc.WriteClipboard(text)
+	if svc != nil {
+		svc.Post(func() {
+			sw.mu.Lock()
+			live := !sw.closing && sw.services == svc
+			sw.mu.Unlock()
+			if live {
+				svc.Clipboard().SetText(text)
+			}
+		})
 	}
 	sw.flashNote(L.ClipboardSyncedFromDevice())
 }
@@ -1142,6 +1175,11 @@ func (sw *SessionWindow) ToggleRecording() {
 // PushNV12 copies frame planes into a triple-buffered preallocated slot and schedules
 // UI-thread D3D11 UpdateYUV without per-frame steady-state heap allocations (INV-04).
 func (sw *SessionWindow) PushNV12(f core.NV12Frame, fps float64, avgUs int64) {
+	sw.pushFrame(nil, f, fps, avgUs)
+}
+
+// pushFrame checks the source while publishing under the same lock order as swapScrcpy.
+func (sw *SessionWindow) pushFrame(source *scrcpy.Session, f core.NV12Frame, fps float64, avgUs int64) {
 	total := len(f.Y) + len(f.UV)
 	if f.Width <= 0 || f.Height <= 0 || total == 0 {
 		return
@@ -1168,25 +1206,46 @@ func (sw *SessionWindow) PushNV12(f core.NV12Frame, fps float64, avgUs int64) {
 	slot.uvStride = f.UVStride
 	slot.hw = f.Hardware
 	slot.decodeUs = f.DecodeUs
+	sw.mu.Lock()
+	if sw.closing || source != nil && sw.scrcpySess != nil && sw.scrcpySess != source {
+		sw.mu.Unlock()
+		sw.frameMu.Unlock()
+		return
+	}
 	sw.ready = idx
 	sw.writing = pickFreeSlot(sw.shown, sw.ready)
 	sw.frameMu.Unlock()
 
-	sw.mu.Lock()
+	changed := sw.statusNote != "" || sw.negotiatedW != f.Width || sw.negotiatedH != f.Height
 	sw.negotiatedW = f.Width
 	sw.negotiatedH = f.Height
+	sw.lastTelemetry = time.Now()
 	sw.measuredFPS = fps
 	sw.avgDecodeUs = avgUs
 	sw.hwAccelerated = f.Hardware
 	sw.statusNote = ""
 	sw.mu.Unlock()
+	if changed {
+		sw.stageViews.refresh()
+	}
 
 	if win := sw.hostWindow(); win != nil && !sw.updateQueued.Swap(true) {
-		win.Update(func() {
-			sw.updateQueued.Store(false)
-			sw.present()
-		})
+		win.Update(sw.deliverFrame)
 	}
+}
+
+// decoded receives the stats of the decoder that produced the frame, including during startup.
+func (sw *SessionWindow) decoded(source *scrcpy.Session, f core.NV12Frame, st scrcpy.SessionStats) {
+	sw.pushFrame(source, f, st.MeasuredFPS, st.AvgDecodeUs)
+}
+
+// appSize applies the route limit before allocating the display, including on reconnect.
+func appSize(limit int) (int, int, string) {
+	w, h := appWinInitW, appWinInitH
+	if limit > 0 && limit < h {
+		w, h = (w*limit/h)&^1, limit&^1
+	}
+	return w, h, fmt.Sprintf("%dx%d/%d", w, h, appWinInitDPI)
 }
 
 func pickFreeSlot(a, b int) int {
@@ -1267,7 +1326,7 @@ func (sw *SessionWindow) Close() {
 			guard.Stop()
 		}
 		if s != nil {
-			if sw.spec.ScreenOffCap && sw.screenOff {
+			if sw.spec.Mode != SessionModeApp && sw.spec.ScreenOffCap && sw.screenOff {
 				_ = s.SetDisplayPower(true)
 			}
 			s.Close()
@@ -1291,7 +1350,7 @@ func (sw *SessionWindow) Close() {
 // redraw asks the window hosting sw to draw again.
 func (sw *SessionWindow) redraw() {
 	if w := sw.hostWindow(); w != nil {
-		w.Update(func() {})
+		sw.stageViews.refresh()
 	}
 }
 
@@ -1312,19 +1371,19 @@ func (sw *SessionWindow) FocusWindow() {
 
 // view is the root of sw's own window: the same header as its pane (with dock back and the
 // window's buttons), then the picture.
-func (sw *SessionWindow) view(c *ui.Context) {
-	c.Root().Background(ui.Hex(stageBgHex))
-	t := c.Theme()
-	ui.Column(c.Key("sess-own")).Fill().Background(t.Background).Children(func() {
-		sw.app.sessionHeader(c, sw, nil, false, runtime.GOOS == "windows")
-		sw.statusStrip(c)
-		ui.Column(c.Key("sess-own-body")).Grow(1).FillWidth().MinHeight(0).Background(ui.Hex(stageBgHex)).Children(func() {
-			sw.content(c, false)
+func (sw *SessionWindow) view() {
+	c := ui.Current()
+	c.Root().Style(style.Background(style.Hex(stageBgHex)))
+
+	ui.Column().Key("sess-own").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+		sw.sessionChrome(nil, false, runtime.GOOS == "windows", c.Size())
+		ui.Column().Key("sess-own-body").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Hex(stageBgHex))).Children(func() {
+			sw.content(false)
 		})
 	})
 }
 
-func (sw *SessionWindow) statusStrip(c *ui.Context) {
+func (sw *SessionWindow) statusStrip() {
 	sw.mu.Lock()
 	reconn := sw.reconnecting
 	msg := sw.reconnectMsg
@@ -1335,59 +1394,130 @@ func (sw *SessionWindow) statusStrip(c *ui.Context) {
 	if closing || (!reconn && !canRec) {
 		return
 	}
-	k := tok(c)
-	ui.Row(c.Key("sess-status-strip")).FillWidth().Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(k.sunk).Children(func() {
+	k := tok()
+
+	ui.Row().Key("sess-status-strip").Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(8, 12), style.Gap(8), style.Align(style.Center), style.Background(k.sunk)).Children(func() {
+
 		if reconn {
-			ui.Spinner(c).Size(14, 14)
+			ui.Spinner().Style(style.Width(14), style.Height(14))
 			txt := msg
 			if txt == "" {
 				txt = L.SessionReconnecting()
 			}
-			ui.Text(c, txt).FontSize(sizeSmall).TextColor(k.text2).SingleLine().Grow(1).MinWidth(0)
+
+			ui.Text(txt).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			return
 		}
-		ui.Icon(c, iconWarn).Size(14, 14).TextColor(k.warnText)
+
+		ui.Icon(iconWarn).Style(style.Width(14), style.Height(14), style.TextColor(k.warnText))
 		txt := note
 		if txt == "" {
 			txt = L.SessionEnded()
 		}
-		ui.Text(c, txt).FontSize(sizeSmall).TextColor(k.text2).SingleLine().Grow(1).MinWidth(0)
-		if ui.Button(c.Key("sess-reconn-btn"), L.ActionReconnectNow()).Clicked() {
+
+		ui.Text(txt).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		ui.Button(L.ActionReconnectNow()).Key("sess-reconn-btn").OnClick(func() {
 			go sw.ReconnectNow()
-		}
+		})
 	})
 }
 
 // content renders the interactive NV12 D3D11 surface; the telemetry and tools live in the header
 // (sessionHeader), so nothing covers the picture.
-func (sw *SessionWindow) content(c *ui.Context, embedded bool) {
+func (sw *SessionWindow) content(embedded bool) {
+	c := ui.Current()
+	sw.updateQueued.Store(false)
 	sw.present()
-
-	sw.mu.Lock()
-	sw.services = c.Services()
-	note := sw.statusNote
-	negW, negH := sw.negotiatedW, sw.negotiatedH
-	sw.mu.Unlock()
-
-	stage := ui.Box(c.Key("video-stage")).Grow(1).FillWidth().MinHeight(0).
-		Background(ui.Hex(stageBgHex)).Focusable().AutoFocus().Bind(&sw.surface).
-		HandleInput(func(ev ui.InputEvent) bool {
-			return sw.handleInput(ev)
-		})
-	box := sw.surface.Bounds(c)
-	sw.onStageBounds(box)
-
-	stage.Children(func() {
-		if negW > 0 && negH > 0 {
-			ui.Image(c.Key("video-bmp"), sw.bmp).Fill().Fit(ui.Contain)
+	rev := sw.stageViews.mount()
+	stage := ui.Box().Key("video-stage").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Hex(stageBgHex))).Focusable().AutoFocus()
+	stage.TextClient(sw).OnPointer(func(e ui.PointerEvent) {
+		switch e.Kind {
+		case ui.PointerPress:
+			stage.Focus()
+			sw.handleInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: e.Button, X: e.X, Y: e.Y})
+		case ui.PointerCancel, ui.PointerRelease:
+			sw.handleInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: e.Button, X: e.X, Y: e.Y})
+		case ui.PointerMove:
+			sw.handleMotion(e.X, e.Y, 0, 0, false)
 		}
-		if note != "" {
-			ui.Column(c.Key("stage-note")).Fill().Center().Padding(24).Gap(8).PassThrough().Children(func() {
-				ui.Text(c, sw.app.paneLabel(sw)).Bold().FontSize(sizeHeading).TextColor(ui.Hex("#FFFFFF"))
-				ui.Text(c, note).FontSize(sizeBody).TextColor(ui.Hex("#D6DEE6"))
-			})
+	}).OnPointerMove(func(x, y float32) {
+		if sw.input.buttonsHeld == 0 {
+			sw.handleMotion(x, y, 0, 0, false)
+		}
+	}).OnScroll(func(e ui.ScrollEvent) bool { return sw.handleMotion(e.X, e.Y, e.DX, e.DY, true) }).OnKey(func(e ui.KeyEvent) bool {
+		return sw.handleInput(ui.InputEvent{Kind: ui.InputKeyDown, Key: e.Key, Mods: e.Mods})
+	}).OnKeyUp(func(e ui.KeyEvent) bool {
+		return sw.handleInput(ui.InputEvent{Kind: ui.InputKeyUp, Key: e.Key, Mods: e.Mods})
+	}).OnFocus(func(on bool) {
+		if !on {
+			sw.releaseKeys()
 		}
 	})
+	ui.Effect(func() { size := stage.Size().Get(); sw.onStageBounds(ui.Rect{W: size.Width, H: size.Height}) })
+	stage.Children(func() {
+		picture := ui.Image(sw.bmp).Fit(ui.Contain).Key("video-bmp").Style(style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
+		sw.mu.Lock()
+		sw.services = c
+		sw.mu.Unlock()
+		sw.paintVideo = picture.Repaint
+		sw.focusVideo = func() { stage.Focus() }
+		ui.OnCleanup(func() {
+			sw.mu.Lock()
+			defer sw.mu.Unlock()
+			if sw.services == c {
+				sw.services = nil
+				sw.paintVideo = nil
+				sw.focusVideo = nil
+			}
+		})
+		ui.Dynamic(func() {
+			rev.Get()
+			sw.mu.Lock()
+			note := sw.statusNote
+			sw.mu.Unlock()
+			if note != "" {
+				ui.Text(note).Key("stage-note").Style(style.Position(style.Absolute), style.Top(gap), style.Left(gap), style.Right(gap), style.Padding(10), style.Radius(radiusMD), style.Background(style.Hex(hudBgDark)), style.TextColor(style.Hex("#FFFFFF"))).PassThrough(true)
+			}
+		})
+	})
+}
+
+// sessionChrome refreshes the tools independently of the video element.
+func (sw *SessionWindow) sessionChrome(partner *SessionWindow, docked, buttons bool, size ui.Reader[ui.Size]) {
+	rev := sw.stageViews.mount()
+	ui.Dynamic(func() { rev.Get(); sw.app.sessionHeader(sw, partner, docked, buttons, size.Get()); sw.statusStrip() })
+}
+
+// focusStage sends subsequent keys back to the mounted surface.
+func (sw *SessionWindow) focusStage() {
+	if sw.focusVideo != nil {
+		sw.focusVideo()
+	}
+}
+
+// InsertText forwards committed IME text only.
+func (sw *SessionWindow) InsertText(text string, _ bool, _, _ int) {
+	sw.handleInput(ui.InputEvent{Kind: ui.InputText, Text: text})
+}
+
+// Compose leaves preedit with the local IME.
+func (sw *SessionWindow) Compose(string, int, bool, int, int) {}
+
+// EndComposition leaves no pending device edit.
+func (sw *SessionWindow) EndComposition() {}
+
+// TextInputState positions the local input method inside the video.
+func (sw *SessionWindow) TextInputState() ui.TextInputState {
+	return ui.TextInputState{Caret: ui.Rect{X: 20, Y: paneHeaderH + 20, W: 1, H: sizeBody}}
+}
+
+// releaseKeys releases held shortcuts when focus moves to another window.
+func (sw *SessionWindow) releaseKeys() {
+	for k := range sw.input.heldKeys {
+		sw.handleInput(ui.InputEvent{Kind: ui.InputKeyUp, Key: k})
+	}
+	sw.input.buttonsHeld = 0
+	sw.input.suppressSpace = false
 }
 
 func (sw *SessionWindow) onStageBounds(box ui.Rect) {
@@ -1395,6 +1525,11 @@ func (sw *SessionWindow) onStageBounds(box ui.Rect) {
 	sw.surfaceBox = box
 	allowResize := sw.spec.AllowResize && (sw.scrcpySess != nil || sw.dexSess != nil)
 	lastBox := sw.lastResizeBox
+	current := sw.scrcpySess
+	limit := sw.spec.MaxSize
+	if current != nil && sw.spec.Mode == SessionModeApp {
+		limit = current.SizeLimit()
+	}
 	sw.mu.Unlock()
 
 	if !allowResize || box.W < 240 || box.H < 200 {
@@ -1419,25 +1554,30 @@ func (sw *SessionWindow) onStageBounds(box ui.Rect) {
 	}
 	targetW := clampEven(int(box.W*scale), minW, 2560)
 	targetH := clampEven(int(box.H*scale), minH, 1600)
-	if m := sw.spec.MaxSize; m > 0 && max(targetW, targetH) > m {
+	if m := limit; m > 0 && max(targetW, targetH) > m {
 		k := float32(m) / float32(max(targetW, targetH))
 		targetW, targetH = clampEven(int(float32(targetW)*k), 2, m), clampEven(int(float32(targetH)*k), 2, m)
 	}
 
 	sw.mu.Lock()
+	if sw.closing || current != sw.scrcpySess {
+		sw.mu.Unlock()
+		return
+	}
 	sw.lastResizeBox = box
 	if sw.resizeTimer != nil {
 		sw.resizeTimer.Stop()
 	}
 	sw.resizeTimer = time.AfterFunc(280*time.Millisecond, func() {
-		sw.applyRemoteResize(targetW, targetH)
+		sw.applyRemoteResize(current, targetW, targetH)
 	})
 	sw.mu.Unlock()
 }
 
-func (sw *SessionWindow) applyRemoteResize(w, h int) {
+// applyRemoteResize ignores resize work queued before a handoff or reconnect.
+func (sw *SessionWindow) applyRemoteResize(current *scrcpy.Session, w, h int) {
 	sw.mu.Lock()
-	if sw.closing {
+	if sw.closing || current != sw.scrcpySess {
 		sw.mu.Unlock()
 		return
 	}
@@ -1477,6 +1617,23 @@ func (sw *SessionWindow) handleInput(ev ui.InputEvent) bool {
 	}
 
 	act := sw.input.Translate(ev, box, vw, vh)
+	return sw.dispatchInput(ev, act, s, m, touchMode, vw, vh)
+}
+
+// handleMotion maps pointer moves and wheel deltas to the letterboxed image.
+func (sw *SessionWindow) handleMotion(x, y, dx, dy float32, scroll bool) bool {
+	sw.mu.Lock()
+	box, vw, vh, s, m, touch := sw.surfaceBox, sw.negotiatedW, sw.negotiatedH, sw.scrcpySess, sw.miracastSess, sw.touchMode
+	sw.mu.Unlock()
+	if vw <= 0 || vh <= 0 {
+		return false
+	}
+	act := sw.input.motion(x, y, dx, dy, scroll, box, vw, vh)
+	return sw.dispatchInput(ui.InputEvent{}, act, s, m, touch, vw, vh)
+}
+
+// dispatchInput forwards an action to the session that owned its surface.
+func (sw *SessionWindow) dispatchInput(ev ui.InputEvent, act TranslatedInput, s *scrcpy.Session, m *dex.MiracastSession, touchMode bool, vw, vh int) bool {
 	switch act.Kind {
 	case ActionNone:
 		return false
@@ -1603,8 +1760,9 @@ func (sw *SessionWindow) handleInput(ev ui.InputEvent) bool {
 			sw.mu.Lock()
 			svc := sw.services
 			sw.mu.Unlock()
-			if svc != (ui.Services{}) {
-				if clip := svc.ReadClipboard(); clip != "" {
+
+			if svc != nil {
+				if clip := svc.Clipboard().Text(); clip != "" {
 					sw.SyncClipboardToDevice(clip)
 				}
 			}

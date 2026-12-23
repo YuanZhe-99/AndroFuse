@@ -44,3 +44,10 @@ AndroFuse 文档（`doc/en-us/` → `doc/zh-cn/`）的权威英文→简体中�
 | Direct / Relayed | 直连 / 中继 | 网络对端的连接方式 |
 | Remembered phones | 记住的手机 | `devices.json` |
 | Reload apps | 重新获取应用 | 应用选择器中重新拉取应用名称与图标的操作 |
+| Quick panel | 快捷面板 | 原生状态栏弹出窗口 |
+| Companion inbox | 伴侣收件箱 | 用于传输的应用私有存储 |
+| Isolated display | 隔离显示 | 已校验虚拟设备与独立显示组 |
+| Shared folder | 共享文件夹 | 用户通过 Android 系统选择器指定的只读目录 |
+| Resumable upload | 断点续传 | 从手机已确认的最后偏移继续上传 |
+| Inline reply | 内联回复 | 通过通知的 Android `RemoteInput` 操作回复 |
+| Desktop shortcut | 桌面快捷方式 | 绑定一台手机和一个应用的 Windows 快捷方式 |

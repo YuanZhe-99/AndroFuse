@@ -142,7 +142,9 @@ func (m *ServeMockFixture) serve(f Fixture) {
 			Height:        sz[1],
 		})
 	case <-ctrlDone:
-	case <-time.After(2 * time.Second):
+	// Cold DXVA initialization under parallel CI builds can take several seconds. The
+	// interactive timeout belongs to the client, which starts it after decoder setup.
+	case <-time.After(20 * time.Second):
 	}
 }
 

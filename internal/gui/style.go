@@ -1,7 +1,10 @@
 package gui
 
 import (
+	"github.com/YuanZhe-99/MyGo-UI/theme"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"runtime"
 )
 
 // Layout and typography tokens (no scattered magic numbers in views).
@@ -11,12 +14,12 @@ const (
 	sizeHeading float32 = 16
 	sizeTitle   float32 = 22
 
-	sidebarW    float32 = 232
+	sidebarW    float32 = 210
 	railW       float32 = 64  // icon rail the sidebar folds into below railBreak
 	railBreak   float32 = 960 // window width below which the sidebar is an icon rail
 	mainDefW    int     = 1180
 	mainDefH    int     = 760
-	mainMinW    int     = 820 // V2.1 minimum main window
+	mainMinW    int     = 520
 	mainMinH    int     = 560
 	paneFoldW   float32 = 560 // narrower panes fold their header tools into ⋯
 	splitMinW   float32 = 360 // each half of a split stays at least 360×280
@@ -24,7 +27,7 @@ const (
 	tileSize    float32 = 32 // icon container of a list row
 	navBadgeMax         = 99 // badge counters cap at "99+"
 	paneMargin  float32 = 8
-	paneRadius  float32 = 4 // a pane corner that meets the window's (Kyokai paneTightRadius); Windows rounds the window at 8
+	paneRadius  float32 = 14
 	paneHeaderH float32 = 44
 	cardRadius  float32 = 12
 	cardPad     float32 = 16
@@ -55,6 +58,12 @@ const (
 	appWinPixelScale float32 = 1.5
 	appTileW         float32 = 96
 	appTileIconSz    float32 = 44
+	appCellHeight    float32 = 92
+	appListHeight    float32 = 56
+	panelWidth               = 376
+	panelHeight              = 532
+	panelInset               = 10
+	quickHeight      float32 = 64
 	appTilePadV      float32 = 10
 	appTilePadH      float32 = 6
 	appTileRadius    float32 = 10
@@ -87,91 +96,89 @@ const (
 )
 
 var (
-	paneShadow     = ui.RGBA(16, 24, 40, 0.08)
-	closeHover     = ui.RGB(196, 43, 28)
-	closeHoverText = ui.RGB(255, 255, 255)
+	paneShadow     = s.RGBA(16, 24, 40, 0.08)
+	closeHover     = s.RGB(196, 43, 28)
+	closeHoverText = s.RGB(255, 255, 255)
 )
 
 // tokens holds semantic colors for the active theme (design/common.css, V3). brand is the system
 // accent (Kyokai: one accent per area); text2/text3 are the secondary and tertiary text tiers
 // (≥ 7:1 and ≥ 4.5:1 on the pane); status colors as words are a shade deeper than as dots.
 type tokens struct {
-	brand, onBrand  ui.Color
-	brandSoft       ui.Color // accent tint surface
-	brandSoftText   ui.Color // accent as words
-	good, warn, bad ui.Color // dots, edges, tints
-	goodText        ui.Color // status colors as words
-	warnText        ui.Color
-	badText         ui.Color
-	onBad           ui.Color
-	muted, hairline ui.Color
-	text2, text3    ui.Color
-	disabledBg      ui.Color
-	disabledText    ui.Color
-	surface, canvas ui.Color
-	sunk            ui.Color // fields, row hover, sub-rows
+	brand, onBrand  s.Color
+	brandSoft       s.Color // accent tint surface
+	brandSoftText   s.Color // accent as words
+	good, warn, bad s.Color // dots, edges, tints
+	goodText        s.Color // status colors as words
+	warnText        s.Color
+	badText         s.Color
+	onBad           s.Color
+	muted, hairline s.Color
+	text2, text3    s.Color
+	disabledBg      s.Color
+	disabledText    s.Color
+	surface, canvas s.Color
+	sunk            s.Color // fields, row hover, sub-rows
 }
 
-func tok(c *ui.Context) tokens {
-	t := c.Theme()
-	acc := t.Accent
+// tok resolves concrete colors for the current mount. Its revision follows theme changes.
+func tok() tokens {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
+	palette := theme.Desktop(runtime.GOOS, t.Dark, theme.AccentSpec{Light: s.Hex("#087762"), Dark: s.Hex("#64DFC2")})
+	acc := palette.Accent
 	if t.Dark {
 		return tokens{
 			brand:         acc,
-			onBrand:       t.AccentText,
+			onBrand:       palette.OnAccent,
 			brandSoft:     acc.Alpha(0.16),
-			brandSoftText: acc.Mix(ui.Hex("#ffffff"), 0.35),
-			text2:         ui.Hex("#C9CDD4"),
-			text3:         ui.Hex("#A0A6B0"),
-			disabledBg:    ui.Hex("#2F3238"),
-			disabledText:  ui.Hex("#7A808A"),
-			good:          ui.Hex("#4CBB4C"),
-			warn:          ui.Hex("#F0B429"),
-			bad:           ui.Hex("#F2554A"),
-			goodText:      ui.Hex("#7FD67F"),
-			warnText:      ui.Hex("#FFC95C"),
-			badText:       ui.Hex("#FF9A90"),
-			onBad:         ui.Hex("#ffffff"),
-			muted:         t.TextMuted,
-			hairline:      t.Border,
-			surface:       t.Surface,
-			canvas:        ui.Hex("#1D1F23"),
-			sunk:          ui.Hex("#2F3238"),
+			brandSoftText: acc.Mix(s.Hex("#ffffff"), 0.35),
+			text2:         s.Hex("#C9CDD4"),
+			text3:         s.Hex("#A0A6B0"),
+			disabledBg:    s.Hex("#2F3238"),
+			disabledText:  s.Hex("#7A808A"),
+			good:          s.Hex("#4CBB4C"),
+			warn:          s.Hex("#F0B429"),
+			bad:           s.Hex("#F2554A"),
+			goodText:      s.Hex("#7FD67F"),
+			warnText:      s.Hex("#FFC95C"),
+			badText:       s.Hex("#FF9A90"),
+			onBad:         s.Hex("#ffffff"),
+			muted:         s.Palette.TextMuted,
+			hairline:      s.Palette.Border,
+			surface:       s.Palette.Surface,
+			canvas:        s.Hex("#131E26"),
+			sunk:          s.Hex("#28373F"),
 		}
 	}
 	return tokens{
 		brand:         acc,
-		onBrand:       t.AccentText,
+		onBrand:       palette.OnAccent,
 		brandSoft:     acc.Alpha(0.12),
-		brandSoftText: acc.Mix(ui.Hex("#000000"), 0.3),
-		text2:         ui.Hex("#4A505C"),
-		text3:         ui.Hex("#646B78"),
-		disabledBg:    ui.Hex("#EEF1F4"),
-		disabledText:  ui.Hex("#8A919C"),
-		good:          ui.Hex("#2AA52A"),
-		warn:          ui.Hex("#E8A200"),
-		bad:           ui.Hex("#D93A2F"),
-		goodText:      ui.Hex("#0F7B0F"),
-		warnText:      ui.Hex("#8A5100"),
-		badText:       ui.Hex("#B3261E"),
-		onBad:         ui.Hex("#ffffff"),
-		muted:         t.TextMuted,
-		hairline:      t.Border,
-		surface:       t.Surface,
-		canvas:        ui.Hex("#EEF0F3"),
-		sunk:          ui.Hex("#F5F6F8"),
+		brandSoftText: acc.Mix(s.Hex("#000000"), 0.3),
+		text2:         s.Hex("#4A505C"),
+		text3:         s.Hex("#646B78"),
+		disabledBg:    s.Hex("#EEF1F4"),
+		disabledText:  s.Hex("#8A919C"),
+		good:          s.Hex("#2AA52A"),
+		warn:          s.Hex("#E8A200"),
+		bad:           s.Hex("#D93A2F"),
+		goodText:      s.Hex("#0F7B0F"),
+		warnText:      s.Hex("#8A5100"),
+		badText:       s.Hex("#B3261E"),
+		onBad:         s.Hex("#ffffff"),
+		muted:         s.Palette.TextMuted,
+		hairline:      s.Palette.Border,
+		surface:       s.Palette.Surface,
+		canvas:        s.Hex("#EDF3F5"),
+		sunk:          s.Hex("#F5F6F8"),
 	}
 }
 
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).
-		Background(t.Surface).
-		Radius(cardRadius).
-		Padding(cardPad).
-		Gap(gap).
-		FillWidth().
-		Border(1, t.Border)
+func card() ui.Element {
+	return ui.Column().
+		Style(s.Background(s.Palette.Surface), s.Radius(cardRadius), s.Padding(cardPad), s.Gap(gap), s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.
+			Border))
 }
 
 // V3 shell tokens (design/README.md: Kyokai's structure).
@@ -196,3 +203,17 @@ const (
 	telemetryPopW float32 = 340
 	noticeEdge    float32 = 3
 )
+
+// modeShade gives each launch target an independent light and dark surface.
+var modeShade = map[string]s.Color{
+	"mirror":  s.LightDark(s.Hex("#E1F6EE"), s.Hex("#173D39")),
+	"dex":     s.LightDark(s.Hex("#E8F1FF"), s.Hex("#1E3550")),
+	"virtual": s.LightDark(s.Hex("#F0ECFF"), s.Hex("#393052")),
+	"camera":  s.LightDark(s.Hex("#FFF2DE"), s.Hex("#483726")),
+}
+
+// dialogSize constrains sheets to the host window, including narrow desktop layouts.
+func dialogSize(width float32) s.Attr {
+	size := ui.Current().Size()
+	return s.Of(s.Width(func() float32 { return min(width, size.Get().Width-2*gap) }), s.MaxHeight(func() float32 { return min(680, size.Get().Height-2*gap) }))
+}

@@ -20,7 +20,7 @@ import (
 
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 
-	_ "github.com/YuanZhe-99/AndroFuse/locales"
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
 func TestHostLifecycleAndPermissions(t *testing.T) {
@@ -64,8 +64,8 @@ func TestHostLifecycleAndPermissions(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
-			tt := ui.NewTester(func(c *ui.Context) {
-				RenderCompanionView(c, h)
+			tt := ui.NewTester(func() {
+				RenderCompanionView(h)
 			}, 412, 1600)
 			tt.SetDark(dark)
 			tt.Frame()
@@ -79,6 +79,64 @@ func TestHostLifecycleAndPermissions(t *testing.T) {
 					_ = f.Close()
 				}
 			}
+			tt.Close()
+		}
+	}
+}
+
+// TestSharingControlsAcrossFold checks that only file permission reveals the folder controls.
+func TestSharingControlsAcrossFold(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		for _, dark := range []bool{false, true} {
+			var refresh func()
+			h := New(t.TempDir(), func() {
+				if refresh != nil {
+					refresh()
+				}
+			})
+			tt := ui.NewTester(func() {
+				ctx := ui.Current()
+				rev := ui.NewSignal(0)
+				refresh = func() { ctx.Post(func() { rev.Set(rev.Peek() + 1) }) }
+				ui.Dynamic(func() { rev.Get(); RenderCompanionView(h) })
+			}, 412, 920)
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Frame()
+			if err := tt.Click(L.PhoneTabPermissions()); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText(L.PermFileTransfer()) || tt.HasText(L.ChooseFolder()) {
+				t.Fatal("folder exposed without permission", tt.Texts())
+			}
+			h.SetPermission("file_transfer", true)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText(L.ChooseFolder()) || !tt.HasText(L.StopFolder()) {
+				t.Fatal("missing folder actions")
+			}
+			tt.Resize(840, 1024)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText(L.ChooseFolder()) || !tt.HasText(L.PhoneTagline()) {
+				t.Fatal("missing unfolded column")
+			}
+			h.SetPermission("file_transfer", false)
+			tt.Frame()
+			tt.Frame()
+			tt.Resize(360, 760)
+			tt.Frame()
+			tt.Frame()
+			if tt.HasText(L.ChooseFolder()) || tt.HasText(L.StopFolder()) || !tt.HasText(L.PermFileTransfer()) {
+				t.Fatal("stale folded permission state")
+			}
+			if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+				t.Fatal(tt.Untracked(), tt.StaticEffects())
+			}
+			tt.Close()
 		}
 	}
 }
@@ -145,6 +203,40 @@ func TestPairedComputers(t *testing.T) {
 	}
 }
 
+// TestRePairRevokesConnectedClient checks both the legacy token and a replacement over live TLS.
+func TestRePairRevokesConnectedClient(t *testing.T) {
+	h := New(t.TempDir(), nil)
+	if err := h.StartServer(); err != nil {
+		t.Fatal(err)
+	}
+	defer h.StopServer()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	old := h.Config().Token
+	for range 2 {
+		c, err := companion.Dial(ctx, fmt.Sprintf("127.0.0.1:%d", h.ListenPort()), old, h.srv.Fingerprint())
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := h.Computers()
+		if len(list) != 1 {
+			c.Close()
+			t.Fatalf("paired count %d", len(list))
+		}
+		fresh, err := h.issueToken(companion.PairRequest{ComputerID: list[0].ID, ClientName: "fixture-pc"})
+		if err != nil {
+			c.Close()
+			t.Fatal(err)
+		}
+		_, statusErr := c.GetStatus(ctx)
+		c.Close()
+		if statusErr == nil || h.checkToken(companion.AuthRequest{Token: old}) {
+			t.Fatal("superseded client remained authorized")
+		}
+		old = fresh
+	}
+}
+
 // TestAutoStart checks that a paired phone starts the Companion service with the app, that one
 // its user stopped stays off after a restart, and that an unpaired one does not start by itself.
 func TestAutoStart(t *testing.T) {
@@ -194,9 +286,9 @@ func TestDaemonStatusAndView(t *testing.T) {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			for _, sz := range [][2]int{{360, 780}, {760, 780}} {
-				tt := ui.NewTester(func(c *ui.Context) {
-					RenderCompanionView(c, h)
-				}, sz[0], sz[1])
+				tt := ui.NewTester(func() {
+					RenderCompanionView(h)
+				}, float32(sz[0]), float32(sz[1]))
 				tt.SetDark(dark)
 				tt.Frame()
 				if tt.Image().Bounds().Dx() != sz[0] {
@@ -320,7 +412,8 @@ func TestPairingPortTunnelAndStatusFields(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := companion.DialTunnel(ctx, h.ListenAddr(), h.Config().Token, h.srv.Fingerprint(), pairPort)
+	addr := fmt.Sprintf("127.0.0.1:%d", h.ListenPort())
+	c, err := companion.DialTunnel(ctx, addr, h.Config().Token, h.srv.Fingerprint(), pairPort)
 	if err != nil {
 		t.Fatalf("DialTunnel on active pairing port failed: %v", err)
 	}
@@ -332,7 +425,7 @@ func TestPairingPortTunnelAndStatusFields(t *testing.T) {
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "PAIR" {
 		t.Fatalf("tunnel echo = %q, err=%v", buf, err)
 	}
-	if _, err := companion.DialTunnel(ctx, h.ListenAddr(), h.Config().Token, h.srv.Fingerprint(), pairPort+1); err == nil {
+	if _, err := companion.DialTunnel(ctx, addr, h.Config().Token, h.srv.Fingerprint(), pairPort+1); err == nil {
 		t.Fatal("expected arbitrary port to be rejected by OnTunnel")
 	}
 }
@@ -363,8 +456,8 @@ func TestPairPromptChoicesAndMeshOverwriteGuard(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
-			tt := ui.NewTester(func(c *ui.Context) {
-				RenderCompanionView(c, h)
+			tt := ui.NewTester(func() {
+				RenderCompanionView(h)
 			}, 360, 780)
 			tt.SetDark(dark)
 			tt.Frame()
@@ -461,7 +554,7 @@ func TestMeshLabelShownOnPhone(t *testing.T) {
 	if st := h.Status(); st.MeshNetwork != "androfuse" {
 		t.Fatalf("status must keep the EasyTier name, got %q", st.MeshNetwork)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { RenderCompanionView(c, h) }, 760, 2400)
+	tt := ui.NewTester(func() { RenderCompanionView(h) }, 760, 2400)
 	tt.Frame()
 	if !tt.HasText("Home Network") {
 		t.Fatalf("the network's label is not shown: %v", tt.Texts())

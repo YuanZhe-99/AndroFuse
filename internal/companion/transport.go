@@ -43,6 +43,12 @@ type Handler struct {
 	GetIdentity         func() (deviceName, manufacturer, brand string)
 	GetStatus           func() DeviceStatus
 	OnClipboard         func(ClipboardMessage) error
+	ReadClipboard       func() (string, error)
+	ListNotifications   func() ([]NotificationEvent, error)
+	ListFiles           func() ([]InboxEntry, error)
+	ReadFile            func(string) ([]byte, error)
+	ListFolder          func(string) ([]InboxEntry, error)
+	ReadDocument        func(string) ([]byte, error)
 	OnNotificationReply func(NotificationReply) error
 	OnAppContinuity     func(AppContinuityRequest) (AppContinuityResponse, error)
 	OnFilePush          func(name string, data []byte, shaHex string) (FilePushResponse, error)
@@ -96,6 +102,9 @@ type Server struct {
 	token             string
 	listeners         []net.Listener
 	pendingCtrl       map[string]pendingCtrlEntry
+	activeStreams     map[string]DaemonStream
+	clients           map[net.Conn]string
+	uploads           map[string]*upload
 	authFailures      map[string]authFailEntry
 	pairFails         int
 	pairCooldownUntil time.Time
@@ -117,6 +126,7 @@ type pendingCtrlEntry struct {
 // DaemonStream is one daemon session the phone side opened: its streams (Ctrl and Audio nil when
 // not asked for), what DaemonStreamResponse reports, and Close, which ends the session.
 type DaemonStream struct {
+	AppReceipt         string
 	SessionID          string
 	Video, Ctrl, Audio net.Conn
 	DisplayID          int
@@ -127,6 +137,7 @@ type DaemonStream struct {
 
 // DaemonStreams is the desktop side of a daemon session (OpenDaemonStream).
 type DaemonStreams struct {
+	AppReceipt         string
 	Video, Ctrl, Audio net.Conn
 	DisplayID          int
 	DexResumed         bool
@@ -298,9 +309,21 @@ func (s *Server) accept(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return nil
+		}
+		if s.clients == nil {
+			s.clients = make(map[net.Conn]string)
+		}
+		s.clients[conn] = ""
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go func(c net.Conn) {
 			defer s.wg.Done()
+			defer func() { s.mu.Lock(); delete(s.clients, c); s.mu.Unlock() }()
 			s.handleConn(ctx, c)
 		}(conn)
 	}
@@ -329,6 +352,9 @@ func (s *Server) Close() error {
 	for _, ln := range lns {
 		err = errors.Join(err, ln.Close())
 	}
+	s.StopStreams()
+	s.DiscardUploads()
+	s.disconnectClients("")
 	s.wg.Wait()
 	return err
 }
@@ -519,6 +545,13 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		_ = writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{OK: false, Error: "too many authentication failures; try again shortly"}, "too many authentication failures; try again shortly")
 		return
 	}
+	// Register the transport before the permission check to close the revocation race.
+	ownerHash := tokenOwnerHash(authReq.Token)
+	s.mu.Lock()
+	if s.clients != nil {
+		s.clients[conn] = ownerHash
+	}
+	s.mu.Unlock()
 	if !s.tokenOK(authReq) {
 		s.recordAuthFailure(ipKey, now)
 		_ = writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{OK: false, Error: "invalid pairing token"}, "invalid pairing token")
@@ -526,11 +559,11 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	}
 	s.clearAuthFailures(ipKey)
 	releaseUnauth()
-	ownerHash := tokenOwnerHash(authReq.Token)
 	_ = conn.SetDeadline(time.Time{})
 	devName, maker, brand := s.identityExtras()
 	_ = writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{
 		OK:              true,
+		FileChunks:      s.handler.OnFilePush != nil,
 		DeviceModel:     s.model,
 		DeviceName:      devName,
 		Manufacturer:    maker,
@@ -578,7 +611,12 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			s.serveDaemonFile(streamConn, enc, env)
 			return
 		}
-		resp := s.dispatch(env)
+		var resp Envelope
+		if env.Type == "file.slice" {
+			resp = s.acceptSlice(ownerHash, env)
+		} else {
+			resp = s.dispatch(env)
+		}
 		if err := enc.Encode(resp); err != nil {
 			return
 		}
@@ -591,6 +629,8 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 func (s *Server) dispatch(env Envelope) Envelope {
 	perms := s.permissions()
 	switch env.Type {
+	case "file.list", "file.read", "folder.list", "folder.read", "clipboard.get", "notification.list":
+		return s.readShared(env, perms)
 	case "status.get":
 		if !perms.Telemetry {
 			return Envelope{ID: env.ID, Type: "status.res", Error: "telemetry permission disabled"}
@@ -599,6 +639,7 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		if s.handler.GetStatus != nil {
 			st = s.handler.GetStatus()
 		}
+		st.Permissions = &perms
 		if !perms.ADBBeacon {
 			st.WirelessADBPort = 0
 			st.WirelessADBPairPort = 0
@@ -631,10 +672,11 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		if err := json.Unmarshal(env.Payload, &msg); err != nil {
 			return Envelope{ID: env.ID, Type: "clipboard.res", Error: err.Error()}
 		}
-		if s.handler.OnClipboard != nil {
-			if err := s.handler.OnClipboard(msg); err != nil {
-				return Envelope{ID: env.ID, Type: "clipboard.res", Error: err.Error()}
-			}
+		if s.handler.OnClipboard == nil || len(msg.Text) > 64<<10 || msg.Text == "" {
+			return Envelope{ID: env.ID, Type: "clipboard.res", Error: "clipboard unavailable"}
+		}
+		if err := s.handler.OnClipboard(msg); err != nil {
+			return Envelope{ID: env.ID, Type: "clipboard.res", Error: "phone clipboard unavailable"}
 		}
 		return mustEnvelope(env.ID, "clipboard.res", map[string]any{"ok": true})
 
@@ -646,10 +688,11 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		if err := json.Unmarshal(env.Payload, &rep); err != nil {
 			return Envelope{ID: env.ID, Type: "notification.reply.res", Error: err.Error()}
 		}
-		if s.handler.OnNotificationReply != nil {
-			if err := s.handler.OnNotificationReply(rep); err != nil {
-				return Envelope{ID: env.ID, Type: "notification.reply.res", Error: err.Error()}
-			}
+		if s.handler.OnNotificationReply == nil || len(rep.ID) > 1024 || rep.ID == "" || rep.ReplyText == "" || len(rep.ReplyText) > 4096 {
+			return Envelope{ID: env.ID, Type: "notification.reply.res", Error: "reply unavailable"}
+		}
+		if err := s.handler.OnNotificationReply(rep); err != nil {
+			return Envelope{ID: env.ID, Type: "notification.reply.res", Error: "phone reply unavailable"}
 		}
 		return mustEnvelope(env.ID, "notification.reply.res", map[string]any{"ok": true})
 
@@ -689,7 +732,7 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		if err != nil {
 			return Envelope{ID: env.ID, Type: "file.push.res", Error: fmt.Sprintf("decode file payload: %v", err)}
 		}
-		if len(raw) > MaxFilePushBytes {
+		if len(raw) > MaxFilePushBytes || int64(len(raw)) != req.Size {
 			return Envelope{ID: env.ID, Type: "file.push.res", Error: "decoded file exceeds size cap"}
 		}
 		sum := sha256.Sum256(raw)
@@ -697,16 +740,12 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		if req.SHA256 != "" && !strings.EqualFold(req.SHA256, sumHex) {
 			return Envelope{ID: env.ID, Type: "file.push.res", Error: "file SHA-256 mismatch"}
 		}
-		if s.handler.OnFilePush == nil {
-			return mustEnvelope(env.ID, "file.push.res", FilePushResponse{
-				SavedPath:    cleanName,
-				SHA256:       sumHex,
-				BytesWritten: int64(len(raw)),
-			})
+		if s.handler.OnFilePush == nil || !s.permissions().FileTransfer {
+			return Envelope{ID: env.ID, Type: "file.push.res", Error: "file transfer unavailable"}
 		}
 		res, err := s.handler.OnFilePush(cleanName, raw, sumHex)
 		if err != nil {
-			return Envelope{ID: env.ID, Type: "file.push.res", Error: err.Error()}
+			return Envelope{ID: env.ID, Type: "file.push.res", Error: "file save failed"}
 		}
 		return mustEnvelope(env.ID, "file.push.res", res)
 
@@ -943,6 +982,9 @@ func (c *Client) PushFile(ctx context.Context, name string, data []byte) (FilePu
 	}
 	var res FilePushResponse
 	err = c.call(ctx, "file.push", req, &res)
+	if err == nil && (res.BytesWritten != req.Size || res.SHA256 != req.SHA256) {
+		return FilePushResponse{}, errors.New("incomplete file acknowledgement")
+	}
 	return res, err
 }
 
@@ -1190,6 +1232,9 @@ func (c *Client) PushMediaFrame(ctx context.Context, req MediaFrameRequest) (Med
 func (c *Client) call(ctx context.Context, typ string, payload any, dst any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = c.conn.SetDeadline(deadline)
@@ -1215,6 +1260,9 @@ func (c *Client) call(ctx context.Context, typ string, payload any, dst any) err
 	var resp Envelope
 	if err := json.Unmarshal(c.sc.Bytes(), &resp); err != nil {
 		return err
+	}
+	if resp.ID != id {
+		return errors.New("unexpected companion response id")
 	}
 	if resp.Error != "" {
 		return errors.New(resp.Error)
@@ -1376,6 +1424,47 @@ func ServeTunnels(ctx context.Context, addr, token, fingerprint string, port int
 	return ln.Addr().String(), nil
 }
 
+// DisconnectComputer closes every authenticated transport belonging to a forgotten client.
+func (s *Server) DisconnectComputer(hash string) {
+	if hash != "" {
+		s.mu.Lock()
+		s.discardLocked(hash)
+		s.mu.Unlock()
+		s.disconnectClients(hash)
+	}
+}
+
+// disconnectClients closes matching connections outside the server mutex, including idle requests.
+func (s *Server) disconnectClients(hash string) {
+	s.mu.Lock()
+	var conns []net.Conn
+	for c, owner := range s.clients {
+		if hash == "" || hash == owner {
+			conns = append(conns, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// StopStreams interrupts active video, control and audio when access is revoked on the phone.
+func (s *Server) StopStreams() {
+	s.mu.Lock()
+	live := s.activeStreams
+	s.activeStreams = nil
+	s.pendingCtrl = nil
+	s.mu.Unlock()
+	for _, ds := range live {
+		for _, stream := range []net.Conn{ds.Ctrl, ds.Audio, ds.Video} {
+			if stream != nil {
+				_ = stream.Close()
+			}
+		}
+	}
+}
+
 func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope, ownerHash string) {
 	if !s.permissions().ScreenShare {
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.open.res", Error: "screen sharing permission disabled"})
@@ -1386,7 +1475,10 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 		return
 	}
 	var req DaemonStreamRequest
-	_ = json.Unmarshal(env.Payload, &req)
+	if json.Unmarshal(env.Payload, &req) != nil || req.StartApp != "" && (req.Generation == "" || req.AppDisplayPolicy != "isolated" || req.NewDisplay == "" || !req.Control) {
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.open.res", Error: "invalid stream or app display policy"})
+		return
+	}
 	_ = conn.SetDeadline(time.Time{})
 	ds, err := s.handler.OnDaemonStream(req)
 	if err != nil {
@@ -1407,6 +1499,17 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 		pending[ds.SessionID+"/audio"] = ds.Audio
 	}
 	s.mu.Lock()
+	if s.activeStreams == nil {
+		s.activeStreams = make(map[string]DaemonStream)
+	}
+	if _, duplicate := s.activeStreams[ds.SessionID]; duplicate || ds.SessionID == "" || s.closed {
+		s.mu.Unlock()
+		for _, side := range pending {
+			_ = side.Close()
+		}
+		return
+	}
+	s.activeStreams[ds.SessionID] = ds
 	if s.pendingCtrl == nil {
 		s.pendingCtrl = make(map[string]pendingCtrlEntry)
 	}
@@ -1414,11 +1517,22 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 		s.pendingCtrl[key] = pendingCtrlEntry{conn: c, ownerHash: ownerHash}
 	}
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.activeStreams[ds.SessionID].Video == ds.Video {
+			delete(s.activeStreams, ds.SessionID)
+		}
+		s.mu.Unlock()
+	}()
+	if !s.permissions().ScreenShare {
+		s.StopStreams()
+		return
+	}
 	dropPending := func() {
 		s.mu.Lock()
 		var stale []net.Conn
 		for key := range pending {
-			if e, ok := s.pendingCtrl[key]; ok {
+			if e, ok := s.pendingCtrl[key]; ok && e.conn == pending[key] {
 				delete(s.pendingCtrl, key)
 				stale = append(stale, e.conn)
 			}
@@ -1432,6 +1546,7 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 		time.AfterFunc(15*time.Second, dropPending)
 	}
 	res := DaemonStreamResponse{
+		AppReceipt: ds.AppReceipt,
 		SessionID:  ds.SessionID,
 		DisplayID:  ds.DisplayID,
 		DexResumed: ds.DexResumed,
@@ -1496,7 +1611,7 @@ func (s *Server) serveDaemonCtrl(conn net.Conn, enc *json.Encoder, env Envelope,
 func (s *Server) serveDaemonFile(conn net.Conn, enc *json.Encoder, env Envelope) {
 	var req DaemonFileRequest
 	if err := json.Unmarshal(env.Payload, &req); err != nil || req.Size <= 0 || req.Size > MaxDaemonFileBytes ||
-		(req.Kind != "scrcpy" && req.Kind != "helper" && req.Kind != "apk") || len(req.SHA256) != 64 {
+		(req.Kind != "scrcpy" && req.Kind != "app-server" && req.Kind != "helper" && req.Kind != "apk") || len(req.SHA256) != 64 {
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.file.res", Error: "invalid daemon file request"})
 		return
 	}
@@ -1579,7 +1694,7 @@ func OpenDaemonStream(ctx context.Context, c *Client, addr, token, fingerprint s
 		closeSides()
 		return DaemonStreams{}, err
 	}
-	out := DaemonStreams{Video: c.conn, DisplayID: res.DisplayID, DexResumed: res.DexResumed, DexToken: res.DexToken}
+	out := DaemonStreams{AppReceipt: res.AppReceipt, Video: c.conn, DisplayID: res.DisplayID, DexResumed: res.DexResumed, DexToken: res.DexToken}
 	attach := func(ch chan side, stream string) (net.Conn, error) {
 		s := <-ch
 		if s.err != nil {
@@ -1640,7 +1755,7 @@ func (c *Client) WirelessDebugOff(ctx context.Context) (bool, error) {
 	return res.Off, err
 }
 
-// SendDaemonFile streams data to the phone's daemon (`daemon.file`): kind "scrcpy" or "helper"
+// SendDaemonFile streams data to the phone's daemon (`daemon.file`): kind "scrcpy", "app-server" or "helper"
 // restores that copy, "apk" installs a Companion update. c cannot be used afterwards.
 func (c *Client) SendDaemonFile(ctx context.Context, kind string, data []byte) error {
 	sum := sha256.Sum256(data)

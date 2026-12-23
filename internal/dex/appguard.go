@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +17,7 @@ import (
 )
 
 // AppGuardSession supervises a running `androfuse-dex-helper.jar appguard <displayId> <pkg>`
-// process on the phone under UID 2000 so Independent App Windows stay awake while the physical
-// screen is off and receive Bounded Back navigation.
+// process on the phone under UID 2000 to provide Bounded Back on a verified isolated display.
 type AppGuardSession struct {
 	displayID  int
 	pkg        string
@@ -33,7 +33,7 @@ type AppGuardSession struct {
 }
 
 // StartAppGuard pushes and launches `Main appguard <displayID> <pkg>` on serial over ADB shell
-// and waits until the virtual display wake locks and task listener are active (`AFAPP1|READY`).
+// and waits until the virtual display is verified and the task listener active (`AFAPP1|READY`).
 //
 // Inputs: active ADB client/serial, virtual displayID (> 0), target package, and optional
 // callback invoked asynchronously when root-level Back is guarded.
@@ -53,7 +53,7 @@ func StartAppGuard(
 		return nil, fmt.Errorf("appguard requires virtual displayID > 0, got %d", displayID)
 	}
 	pkg = strings.TrimSpace(strings.TrimPrefix(pkg, "+"))
-	if pkg == "" {
+	if len(pkg) > 128 || !regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$`).MatchString(pkg) {
 		return nil, errors.New("appguard requires non-empty package name")
 	}
 
@@ -105,7 +105,7 @@ func StartAppGuard(
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
-			if strings.HasPrefix(line, "AFAPP1|READY|") {
+			if line == fmt.Sprintf("AFAPP1|READY|%d|isolation=ISOLATED", displayID) {
 				if !readySent {
 					readySent = true
 					readyCh <- nil

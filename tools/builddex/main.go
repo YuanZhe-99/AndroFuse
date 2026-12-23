@@ -67,6 +67,10 @@ func main() {
 	}
 
 	buildDir := filepath.Join(root, "build")
+	if err := buildAppServer(root, sdkDir, javacTool); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	classesDir := filepath.Join(buildDir, "dexhelper-classes")
 	_ = os.RemoveAll(classesDir)
 	if err := os.MkdirAll(classesDir, 0o755); err != nil {
@@ -75,6 +79,7 @@ func main() {
 	}
 
 	javacArgs := []string{
+		"-encoding", "UTF-8",
 		"--release", "11",
 		"-Xlint:unchecked",
 		"-classpath", androidJar,

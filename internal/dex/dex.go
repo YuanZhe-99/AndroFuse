@@ -915,7 +915,16 @@ func StartDaemon(ctx context.Context, client *adb.Client, serial, companionPkg s
 	if err := client.PushFile(ctx, serial, srvPath, scrcpy.RemoteServerPath); err != nil {
 		return fmt.Errorf("push scrcpy-server: %w", err)
 	}
-	_, _ = client.Shell(ctx, serial, "chmod 600 "+RemoteHelperPath+" "+scrcpy.RemoteServerPath+" 2>/dev/null || true")
+	appJar, err := scrcpy.FindAppServer()
+	if err != nil {
+		return err
+	}
+	if err = client.PushFile(ctx, serial, appJar, scrcpy.RemoteAppServer); err != nil {
+		return err
+	}
+	if _, err = client.Shell(ctx, serial, "chmod 600 "+RemoteHelperPath+" "+scrcpy.RemoteServerPath+" "+scrcpy.RemoteAppServer); err != nil {
+		return err
+	}
 	// Terminate any prior uid=2000 daemon so the new JAR/binary takes over the lock cleanly.
 	_, _ = client.Shell(ctx, serial, "pkill -f 'com.androfuse.dexhelper.Main daemon' >/dev/null 2>&1 || true; sleep 0.2")
 	inner := detachedHelperCommand(RemoteHelperPath, fmt.Sprintf("daemon --pkg %s", companionPkg))
@@ -929,10 +938,8 @@ func StartDaemon(ctx context.Context, client *adb.Client, serial, companionPkg s
 
 // DaemonOutdated reports why the phone's running UID 2000 daemon must be restarted with this
 // desktop's copies (StartDaemon), or "" when it is current or not running.
-// Returns: "helper" or "scrcpy-server" when that copy on the phone is missing or differs from the
-// local one, or "replaced" when either file changed after the daemon started.
-// Notes: the daemon pins both SHA-256 digests at start, so any of these makes every session it
-// runs fail (a missing scrcpy-server crashes app_process with ClassNotFoundException).
+// Returns: the name of the missing or changed helper, stock server or app server, or
+// "replaced" for a file modified after daemon startup.
 func DaemonOutdated(ctx context.Context, client *adb.Client, serial string) (string, error) {
 	helper, err := FindHelperJar()
 	if err != nil {
@@ -943,7 +950,11 @@ func DaemonOutdated(ctx context.Context, client *adb.Client, serial string) (str
 		return "", err
 	}
 	want := map[string]string{}
-	for name, p := range map[string]string{"helper": helper, "scrcpy-server": srv} {
+	appServer, err := scrcpy.FindAppServer()
+	if err != nil {
+		return "", err
+	}
+	for name, p := range map[string]string{"helper": helper, "scrcpy-server": srv, "app-server": appServer} {
 		raw, err := os.ReadFile(p)
 		if err != nil {
 			return "", err
@@ -954,17 +965,17 @@ func DaemonOutdated(ctx context.Context, client *adb.Client, serial string) (str
 	// `[d]aemon` keeps pgrep from matching this very shell's command line.
 	script := fmt.Sprintf(`p=$(pgrep -f 'com.androfuse.dexhelper.Main [d]aemon' | head -n 1); `+
 		`if [ -n "$p" ]; then awk -v now="$(date +%%s)" -v st="$(cut -d' ' -f22 /proc/$p/stat)" -v hz="$(getconf CLK_TCK 2>/dev/null || echo 100)" '{printf "START=%%d\n", now-($1-st/hz)}' /proc/uptime; fi; `+
-		`for f in %s %s; do echo "FILE=$(stat -c %%Y $f 2>/dev/null) $(sha256sum $f 2>/dev/null | cut -d' ' -f1)"; done`,
-		RemoteHelperPath, scrcpy.RemoteServerPath)
+		`for f in %s %s %s; do echo "FILE=$(stat -c %%Y $f 2>/dev/null) $(sha256sum $f 2>/dev/null | cut -d' ' -f1)"; done`,
+		RemoteHelperPath, scrcpy.RemoteServerPath, scrcpy.RemoteAppServer)
 	out, err := client.Shell(ctx, serial, script)
 	if err != nil {
 		return "", err
 	}
-	return daemonOutdatedFrom(out, want["helper"], want["scrcpy-server"]), nil
+	return daemonOutdatedFrom(out, want["helper"], want["scrcpy-server"], want["app-server"]), nil
 }
 
 // daemonOutdatedFrom evaluates DaemonOutdated's shell output against the local digests.
-func daemonOutdatedFrom(out, helperSHA, serverSHA string) string {
+func daemonOutdatedFrom(out, helperSHA, serverSHA, appSHA string) string {
 	var start int64
 	var files []string
 	for _, l := range strings.Split(out, "\n") {
@@ -975,12 +986,16 @@ func daemonOutdatedFrom(out, helperSHA, serverSHA string) string {
 			files = append(files, v)
 		}
 	}
-	if start == 0 || len(files) != 2 {
+	if start == 0 {
 		return "" // no daemon running: the ready check starts one.
 	}
-	for i, name := range []string{"helper", "scrcpy-server"} {
+	digests := []string{helperSHA, serverSHA, appSHA}
+	for i, name := range []string{"helper", "scrcpy-server", "app-server"} {
+		if i >= len(files) {
+			return name
+		}
 		mtime, sum, _ := strings.Cut(files[i], " ")
-		if sum == "" || !strings.EqualFold(sum, []string{helperSHA, serverSHA}[i]) {
+		if sum == "" || !strings.EqualFold(sum, digests[i]) {
 			return name
 		}
 		// A couple of seconds of slack: StartDaemon pushes right before it launches.

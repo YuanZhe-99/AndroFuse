@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
@@ -159,10 +160,10 @@ func TestReplaySanitizedFixtureWithMyGoUpdateYUV(t *testing.T) {
 	var mu sync.Mutex
 	var gotYUV *core.NV12Frame
 	sess, err := StartFromConns(lib, nil, nil, 0x01020304, 0, nil, vConn, cConn, true, LaunchConfig{
-		InitialWidth:    fix.InitialWidth,
-		InitialHeight:   fix.InitialHeight,
-		EnableUHID:      true,
-		StartAppPackage: "+com.sec.android.app.clockpackage",
+		InitialWidth:  fix.InitialWidth,
+		InitialHeight: fix.InitialHeight,
+		EnableUHID:    true,
+
 		OnFrame: func(f core.NV12Frame) {
 			mu.Lock()
 			cp := f
@@ -215,8 +216,8 @@ func TestReplaySanitizedFixtureWithMyGoUpdateYUV(t *testing.T) {
 		Matrix:    ui.BT709,
 		FullRange: false,
 	})
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Image(c.Key("replay-frame"), bmp).Fill()
+	tt := ui.NewTester(func() {
+		ui.Image(bmp).Key("replay-frame").Style(style.Width(style.Fill), style.Height(style.Fill))
 	}, 320, 240)
 	tt.Frame()
 	img := tt.Image()
@@ -298,8 +299,8 @@ func TestLiveFold8Spikes(t *testing.T) {
 					Strides: [3]int{f.YStride, f.UVStride, 0},
 					Matrix:  ui.BT709,
 				})
-				tt := ui.NewTester(func(c *ui.Context) {
-					ui.Image(c.Key("s1-video"), bmp).Fill()
+				tt := ui.NewTester(func() {
+					ui.Image(bmp).Key("s1-video").Style(style.Width(style.Fill), style.Height(style.Fill))
 				}, 640, 480)
 				tt.Frame()
 				rendered = true
@@ -400,22 +401,29 @@ func TestLiveFold8Spikes(t *testing.T) {
 	}
 }
 
-func TestStalledAppWindow(t *testing.T) {
-	t0 := time.Unix(1000, 0)
-	for _, tc := range []struct {
-		name              string
-		now, frame, input time.Time
-		want              bool
-	}{
-		{"no frame yet, 2 s in", t0.Add(2 * time.Second), time.Time{}, time.Time{}, false},
-		{"no frame 3 s in", t0.Add(3 * time.Second), time.Time{}, time.Time{}, true},
-		{"frames, no input", t0.Add(60 * time.Second), t0.Add(time.Second), time.Time{}, false},
-		{"input answered by a frame", t0.Add(10 * time.Second), t0.Add(8 * time.Second), t0.Add(7 * time.Second), false},
-		{"input just sent", t0.Add(10 * time.Second), t0.Add(5 * time.Second), t0.Add(9 * time.Second), false},
-		{"input unanswered for 1.5 s", t0.Add(10 * time.Second), t0.Add(5 * time.Second), t0.Add(8500 * time.Millisecond), true},
-	} {
-		if got := stalled(tc.now, t0, tc.frame, tc.input); got != tc.want {
-			t.Errorf("%s: stalled = %v, want %v", tc.name, got, tc.want)
+// TestVerifiedAppDisplay covers positive, stale, missing and shared display receipts.
+func TestVerifiedAppDisplay(t *testing.T) {
+	const generation = "0123456789abcdef"
+	const good = "AFAPP2|0123456789abcdef|vdm|32|11|isolated|stream|ok"
+	if id, err := verifiedDisplay(good, generation, 32); err != nil || id != 32 {
+		t.Fatal(id, err)
+	}
+	for _, value := range []string{"", "AFAPP1|READY|32|shared=false", strings.Replace(good, "|11|", "|0|", 1), strings.Replace(good, "|11|", "||", 1), strings.Replace(good, "isolated", "shared", 1), strings.Replace(good, "isolated", "unknown", 1), strings.Replace(good, "vdm", "legacy", 1), strings.Replace(good, "32", "33", 1), strings.Replace(good, generation, "0123456789abcde0", 1), good + "|extra"} {
+		if _, err := verifiedDisplay(value, generation, 32); err == nil {
+			t.Fatalf("accepted %q", value)
 		}
+	}
+	for _, key := range []uint32{3, 26, 187, 223, 224} {
+		if appInputAllowed(EncodeInjectKeycode(KeyActionDown, key, 0, 0)) {
+			t.Fatal(key)
+		}
+	}
+	for _, kind := range []byte{MsgBackOrScreenOn, MsgSetDisplayPow, MsgStartApp, MsgRotateDevice, MsgUhidInput} {
+		if appInputAllowed([]byte{kind}) {
+			t.Fatal(kind)
+		}
+	}
+	if !appInputAllowed(EncodeResizeDisplay(640, 1120)) {
+		t.Fatal("resize rejected")
 	}
 }

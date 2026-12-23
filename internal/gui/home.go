@@ -1,18 +1,23 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/dex"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
+	"github.com/YuanZhe-99/AndroFuse/internal/scrcpy"
 	"github.com/YuanZhe-99/AndroFuse/internal/vm"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -20,22 +25,21 @@ import (
 // homePane is the consumer Home pane: hero header with network & Add a phone controls,
 // conditional ADB/USB-auth banners, remembered/online phone cards, and automatically
 // discovered Wi-Fi/network phones ready to pair.
-func (a *App) homePane(c *ui.Context, k tokens) {
-	t := c.Theme()
-	ui.Column(c.Key("home-pane")).Grow(1).FillWidth().MinHeight(0).Radius(paneRadius).Clip().
-		Background(t.Background).Border(1, t.Border).Children(func() {
-		ui.Row(c.Key("home-head")).Height(paneHeaderH).Shrink(0).FillWidth().Padding(0, 0, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconHome).Size(18, 18).TextColor(k.text2)
-			ui.Text(c, L.NavHome()).Bold().FontSize(sizeBody).DragWindow()
-			ui.Box(c.Key("home-drag")).Grow(1).FillHeight().DragWindow()
-			a.windowButtons(c)
+func (a *App) homePane(k tokens) {
+	ui.Column().Key("home-pane").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Radius(paneRadius), style.Overflow(style.Clip), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+		ui.Row().Key("home-head").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Width(style.Fill), style.Padding(0, 0, 0, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
+
+			ui.Icon(iconHome).Style(style.Width(18), style.Height(18), style.TextColor(k.text2))
+			ui.Text(L.HomeMyPhones()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody)).DragWindow()
+			ui.Box().Key("home-drag").Style(style.Grow(1), style.Height(style.Fill)).DragWindow()
+			a.windowButtons()
 		})
-		ui.Box(c.Key("home-line")).Height(1).FillWidth().Background(t.Border)
-		ui.Scroll(c.Key("home-scroll")).Grow(1).FillWidth().Children(func() {
-			ui.Column(c.Key("home-body")).FillWidth().MaxWidth(homeMaxW).Padding(24, 28, 32, 28).Gap(14).AlignSelf(ui.Center).Children(func() {
-				a.homeHero(c, k)
-				a.adbBanner(c, k)
-				a.phonesSection(c, k)
+		ui.Box().Key("home-line").Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
+		ui.ScrollView().Key("home-scroll").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+			ui.Column().Key("home-body").Style(style.Width(style.Fill), style.MaxWidth(homeMaxW), style.Padding(24, 28, 32, 28), style.Gap(14), style.AlignSelf(style.Center)).Children(func() {
+				a.homeHero(k)
+				a.adbBanner(k)
+				a.phonesSection(k)
 			})
 		})
 	})
@@ -43,7 +47,7 @@ func (a *App) homePane(c *ui.Context, k tokens) {
 
 // homeHero renders Home's clean top header: "My phones", phone count pill, network status, All/Online
 // filter, refresh, and the primary "+ Add a phone" action.
-func (a *App) homeHero(c *ui.Context, k tokens) {
+func (a *App) homeHero(k tokens) {
 	a.mu.Lock()
 	devs := append([]DiscoveredDevice(nil), a.devices...)
 	onlineOnly := a.prefs.HomeOnlineOnly
@@ -53,102 +57,116 @@ func (a *App) homeHero(c *ui.Context, k tokens) {
 	count := len(devs) + len(offline)
 	dot, netWords := a.networkSummary(k)
 
-	ui.Row(c.Key("home-hero")).FillWidth().Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Column(c.Key("home-hero-l")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, L.HomeMyPhones()).Bold().FontSize(sizeTitle)
-				pill(c, "home-count", strconv.Itoa(count), k.sunk, k.text2)
+	ui.Row().Key("home-hero").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		ui.Column().Key("home-hero-l").Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(L.HomeMyPhones()).Style(style.FontWeight(style.Bold), style.FontSize(sizeTitle))
+				pill("home-count", strconv.Itoa(count), k.sunk, k.text2)
 			})
-			ui.Text(c, L.HomeMyPhonesSub()).FontSize(sizeSmall).TextColor(k.text3)
+
+			ui.Text(L.HomeMyPhonesSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		})
-		ui.Row(c.Key("home-hero-r")).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			t := c.Theme()
-			nb := ui.ButtonBase(c.Key("home-net-btn")).Height(32).Padding(0, 10).Radius(radiusMD).Background(t.Surface).Border(1, t.Border).Label(netWords)
-			if nb.Hovered() {
-				nb.Background(t.SurfaceHover)
-			}
+		ui.Row().Key("home-hero-r").Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			nb := ui.ButtonBase().Key("home-net-btn").Style(style.Height(32), style.Padding(0, 10), style.Radius(radiusMD), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(netWords)
+
+			nb.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 			nb.Children(func() {
-				ui.Row(c).FillHeight().Gap(6).AlignItems(ui.Center).Children(func() {
-					statusDot(c, dot)
-					ui.Text(c, netWords).FontSize(sizeSmall).SingleLine()
+				ui.Row().Style(style.Height(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+					statusDot(dot)
+					ui.Text(netWords).Style(style.FontSize(sizeSmall), style.SingleLine(true))
 				})
 			})
-			if nb.Clicked() {
+			nb.OnClick(func() {
 				a.openSettings(setNetwork)
-			}
+			})
 
 			idx := 0
 			if onlineOnly {
 				idx = 1
 			}
-			if ui.Segmented(c.Key("phones-filter"), &idx, L.HomeAll(), L.HomeOnline()).Changed() {
-				a.mu.Lock()
-				a.prefs.HomeOnlineOnly = idx == 1
-				a.savePrefs()
-				a.mu.Unlock()
+
+			{
+				choice := ui.NewSignal(idx)
+				ui.Segmented(choice, L.HomeAll(), L.HomeOnline()).Key("phones-filter").OnChange(func() {
+					idx = choice.Peek()
+
+					a.mu.Lock()
+					a.prefs.HomeOnlineOnly = idx == 1
+					a.savePrefs()
+					a.mu.Unlock()
+
+					a.refreshViews()
+				})
 			}
-			rb := iconBtn(c, "phones-refresh", iconRefresh, L.DevicesRefresh(), false)
+			rb := iconBtn("phones-refresh", iconRefresh, L.DevicesRefresh(), false)
 			if scanning {
 				rb.Disabled(true)
 			}
-			if rb.Clicked() {
+			rb.OnClick(func() {
 				a.RefreshDevices()
-			}
-			if ui.PrimaryButton(c.Key("home-add-btn"), "+ "+L.NavAddPhone()).Clicked() {
+			})
+			ui.PrimaryButton("+ " + L.NavAddPhone()).Key("home-add-btn").OnClick(func() {
 				a.OpenAddWizard(0)
-			}
+			})
 		})
 	})
 }
 
 // adbBanner shows a quiet progress or retry card on Home ONLY when managed phone connection tools
 // (ADB) are missing, currently downloading, or failed to download (`INV-10`). When ready, renders nothing.
-func (a *App) adbBanner(c *ui.Context, k tokens) {
+func (a *App) adbBanner(k tokens) {
 	a.mu.Lock()
 	missing, installing, pct, errMsg := a.adbMissing, a.adbInstalling, a.adbInstallPct, a.adbInstallErr
 	a.mu.Unlock()
 	if !missing && !installing && errMsg == "" {
 		return
 	}
-	t := c.Theme()
-	ui.Row(c.Key("adb-banner")).FillWidth().Radius(cardRadius).Background(t.Surface).Border(1, t.Border).Clip().Children(func() {
+
+	ui.Row().Key("adb-banner").Style(style.Width(style.Fill), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip)).Children(func() {
 		edge := k.brand
 		if !installing {
 			edge = k.warn
 		}
-		ui.Box(c).Width(noticeEdge).FillHeight().Background(edge)
-		ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Gap(8).Children(func() {
+
+		ui.Box().Style(style.Width(noticeEdge), style.Height(style.Fill), style.Background(edge))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 16), style.Gap(8)).Children(func() {
+
 			switch {
 			case installing:
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c).Size(16, 16)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, L.ADBDownloadingTitle(pct)).Bold().FontSize(sizeBody)
-						ui.Text(c, L.ADBDownloadingSub()).FontSize(sizeSmall).TextColor(k.text2)
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Spinner().Style(style.Width(16), style.Height(16))
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(L.ADBDownloadingTitle(pct)).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+
+						ui.Text(L.ADBDownloadingSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 					})
 				})
-				ui.Progress(c.Key("adb-dl-prog"), float64(pct)/100.0).FillWidth()
+				ui.ProgressBar(float64(pct) / 100.0).Key("adb-dl-prog").Style(style.Width(style.Fill))
 			case errMsg != "":
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconWarn).Size(18, 18).TextColor(k.warnText)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, errMsg).Bold().FontSize(sizeBody)
-						ui.Text(c, L.ADBDownloadFailedSub()).FontSize(sizeSmall).TextColor(k.text2)
+				ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+
+					ui.Icon(iconWarn).Style(style.Width(18), style.Height(18), style.TextColor(k.warnText))
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(errMsg).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+
+						ui.Text(L.ADBDownloadFailedSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 					})
-					if ui.PrimaryButton(c.Key("adb-retry-btn"), L.ADBActionRetry()).Clicked() {
+					ui.PrimaryButton(L.ADBActionRetry()).Key("adb-retry-btn").OnClick(func() {
 						a.InstallADB()
-					}
+					})
 				})
 			default:
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconDownload).Size(18, 18).TextColor(k.warnText)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, L.CheckToolsMissing()).Bold().FontSize(sizeBody)
-						ui.Text(c, L.ADBDownloadingSub()).FontSize(sizeSmall).TextColor(k.text2)
+				ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+
+					ui.Icon(iconDownload).Style(style.Width(18), style.Height(18), style.TextColor(k.warnText))
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(L.CheckToolsMissing()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+
+						ui.Text(L.ADBDownloadingSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 					})
-					if ui.PrimaryButton(c.Key("adb-dl-btn"), L.ADBActionDownload()).Clicked() {
+					ui.PrimaryButton(L.ADBActionDownload()).Key("adb-dl-btn").OnClick(func() {
 						a.InstallADB()
-					}
+					})
 				})
 			}
 		})
@@ -157,7 +175,7 @@ func (a *App) adbBanner(c *ui.Context, k tokens) {
 
 // usbAuthBanner prompts the user cleanly on Home whenever a plugged USB phone is awaiting
 // the phone-side "Allow USB debugging" confirmation.
-func (a *App) usbAuthBanner(c *ui.Context, k tokens, devs []DiscoveredDevice) {
+func (a *App) usbAuthBanner(k tokens, devs []DiscoveredDevice) {
 	for _, d := range devs {
 		hasUnauth := false
 		for _, tr := range d.Transports {
@@ -169,10 +187,10 @@ func (a *App) usbAuthBanner(c *ui.Context, k tokens, devs []DiscoveredDevice) {
 		if !hasUnauth {
 			continue
 		}
-		noticeCard(c, k, "usb-auth-"+d.HardwareHash, iconShield, true, L.USBAuthBannerTitle(), L.USBAuthBannerSub(a.phoneName(d)), func() {
-			if ui.Button(c.Key("usb-auth-ref-"+d.HardwareHash), L.DevicesRefresh()).Clicked() {
+		noticeCard(k, "usb-auth-"+d.HardwareHash, iconShield, true, L.USBAuthBannerTitle(), L.USBAuthBannerSub(a.phoneName(d)), func() {
+			ui.Button(L.DevicesRefresh()).Key("usb-auth-ref-" + d.HardwareHash).OnClick(func() {
 				a.RefreshDevices()
-			}
+			})
 		})
 		break
 	}
@@ -217,116 +235,145 @@ func vmStateWords(st vm.Status) string {
 }
 
 // vmAction is the one button that moves the managed VM on: Download, Start or Stop.
-func (a *App) vmAction(c *ui.Context, key string, st vm.Status) {
+func (a *App) vmAction(key string, st vm.Status) {
 	busy := st.State == vm.StateDownloading || st.State == vm.StateStarting
 	switch {
 	case st.State == vm.StateRunning:
-		if ui.Button(c.Key(key), L.VMActionStop()).Clicked() {
+		ui.Button(L.VMActionStop()).Key(key).OnClick(func() {
 			a.StopVM()
-		}
+		})
 	case len(st.AvailableAVDs) > 0:
-		if ui.Button(c.Key(key), L.VMActionStart()).Disabled(busy).Clicked() {
+		ui.Button(L.VMActionStart()).Key(key).Disabled(busy).OnClick(func() {
 			a.StartVM(st.AVDName)
-		}
+		})
 	default:
-		if ui.Button(c.Key(key), L.VMActionDownload()).Disabled(busy).Clicked() {
+		ui.Button(L.VMActionDownload()).Key(key).Disabled(busy).OnClick(func() {
 			a.ProvisionVM()
-		}
+		})
 	}
 }
 
 // connectAdvancedBody renders the manual wireless address/port and pairing fields inside the
 // "+ Add a phone" wizard's collapsible Advanced section.
-func (a *App) connectAdvancedBody(c *ui.Context, k tokens) {
+func (a *App) connectAdvancedBody(k tokens) {
 	a.mu.Lock()
 	f := a.connect
 	a.mu.Unlock()
-	ui.Column(c.Key("home-connect")).FillWidth().Gap(gap).Children(func() {
-		ui.Row(c.Key("conn-row")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			in := ui.TextInput(c.Key("conn-input"), &a.connect.Input).Placeholder(L.ConnectPlaceholder()).Grow(1).MinWidth(0)
-			if in.Submitted() {
+	ui.Column().Key("home-connect").Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
+		ui.Row().Key("conn-row").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+
+			address := a.draft(&a.connect.Input)
+			in := ui.TextInput(address)
+			in.Placeholder(L.ConnectPlaceholder()).Key("conn-input").Style(style.Grow(1), style.MinWidth(0))
+			in.OnSubmit(func() {
 				a.ConnectByAddress()
-			}
+			})
+
 			if f.Phase == connectLooking {
-				if ui.Button(c.Key("conn-cancel"), L.ActionCancel()).Clicked() {
+				ui.Button(L.ActionCancel()).Key("conn-cancel").OnClick(func() {
 					a.CancelConnect()
-				}
-			} else if ui.PrimaryButton(c.Key("conn-go"), L.ConnectGo()).Disabled(strings.TrimSpace(f.Input) == "").Clicked() {
-				a.ConnectByAddress()
+				})
+			} else {
+				ui.PrimaryButton(L.ConnectGo()).Key("conn-go").Disabled(func() bool { return strings.TrimSpace(address.Get()) == "" }).OnClick(func() {
+					a.ConnectByAddress()
+				})
 			}
 		})
-		ui.Row(c.Key("conn-as")).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, L.ConnectOpenAs()).FontSize(sizeSmall).TextColor(k.text3)
-			ui.Segmented(c.Key("conn-as-seg"), &a.connect.OpenAs, L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera())
+		ui.Row().Key("conn-as").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+
+			ui.Text(L.ConnectOpenAs()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
+
+			ui.Segmented(a.selection(&a.connect.OpenAs), L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera()).Key("conn-as-seg")
 		})
+
 		switch f.Phase {
 		case connectLooking:
-			ui.Row(c.Key("conn-looking")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c).Size(16, 16)
-				ui.Text(c, L.ConnectLooking(f.Host)).FontSize(sizeBody).Grow(1).SingleLine()
+			ui.Row().Key("conn-looking").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spinner().Style(style.Width(16), style.Height(16))
+				ui.Text(L.ConnectLooking(f.Host)).Style(style.FontSize(sizeBody), style.Grow(1), style.SingleLine(true))
 			})
 			if f.Progress > 0 {
-				ui.Progress(c.Key("conn-progress"), f.Progress).FillWidth()
+				ui.ProgressBar(f.Progress).Key("conn-progress").Style(style.Width(style.Fill))
 			}
 		case connectNeedPair:
-			a.pairForm(c, k, f)
+			a.pairForm(k, f)
 		case connectNoAnswer:
-			ui.Text(c.Key("conn-none"), L.ConnectNoAnswer(f.Host)).Bold().FontSize(sizeBody)
-			ui.Text(c, L.ConnectNoAnswerHint()).FontSize(sizeSmall).TextColor(k.text2)
-			ui.Row(c.Key("conn-manual")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, f.Host+" :").FontSize(sizeBody).TextColor(k.text3).Shrink(0)
-				ui.TextInput(c.Key("conn-port"), &a.connect.ManualPort).Placeholder(L.ConnectPortPlaceholder()).Width(120)
-				_, ok := validPort(f.ManualPort)
-				if ui.Button(c.Key("conn-port-go"), L.ConnectGo()).Disabled(!ok).Clicked() {
+			ui.Text(L.ConnectNoAnswer(f.Host)).Key("conn-none").Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+
+			ui.Text(L.ConnectNoAnswerHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+			ui.Row().Key("conn-manual").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+
+				ui.Text(f.Host+" :").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.NoShrink(true))
+
+				manual := a.draft(&a.connect.ManualPort)
+				ui.TextInput(manual).Placeholder(L.ConnectPortPlaceholder()).Key("conn-port").Style(style.Width(120))
+				invalid := func() bool { _, ok := validPort(manual.Get()); return !ok }
+				ui.Button(L.ConnectGo()).Key("conn-port-go").Disabled(invalid).OnClick(func() {
 					a.ConnectManualPort()
-				}
-				if ui.Button(c.Key("conn-retry"), L.ConnectRetry()).Clicked() {
+				})
+				ui.Button(L.ConnectRetry()).Key("conn-retry").OnClick(func() {
 					a.ConnectByAddress()
-				}
+				})
 			})
 			if strings.TrimSpace(f.ManualPort) != "" {
 				if _, ok := validPort(f.ManualPort); !ok {
-					ui.Text(c, L.PortRangeError()).FontSize(sizeSmall).TextColor(k.badText)
+
+					ui.Text(L.PortRangeError()).Style(style.FontSize(sizeSmall), style.TextColor(k.badText))
 				}
 			}
 		}
+
 		if f.Notice != "" {
-			ui.Text(c.Key("conn-notice"), f.Notice).FontSize(sizeSmall).TextColor(k.warnText)
+
+			ui.Text(f.Notice).Key("conn-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 		}
 	})
 }
 
 // pairForm asks for the code and pairing port the phone shows under Wireless debugging › Pair
 // device with pairing code.
-func (a *App) pairForm(c *ui.Context, k tokens, f connectFlow) {
-	ui.Text(c.Key("pair-title"), L.PairNotYet()).Bold().FontSize(sizeBody)
-	ui.Text(c, L.PairSteps()).FontSize(sizeSmall).TextColor(k.text2)
-	ui.Row(c.Key("pair-fields")).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, L.PairCodeLabel()).FontSize(sizeSmall).TextColor(k.text2)
-			ui.TextInput(c.Key("pair-code"), &a.connect.PairCode).Placeholder("123456").FillWidth()
+func (a *App) pairForm(k tokens, f connectFlow) {
+	pin, port := a.draft(&a.connect.PairCode), a.draft(&a.connect.PairPort)
+
+	ui.Text(L.PairNotYet()).Key("pair-title").Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+
+	ui.Text(L.PairSteps()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+	ui.Row().Key("pair-fields").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.End)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(6)).Children(func() {
+
+			ui.Text(L.PairCodeLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+
+			ui.TextInput(pin).Placeholder("123456").Key("pair-code").Style(style.Width(style.Fill))
 		})
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
-			ui.Text(c, L.PairPortLabel()).FontSize(sizeSmall).TextColor(k.text2)
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, f.Host+" :").FontSize(sizeBody).TextColor(k.text3).Shrink(0)
-				ui.TextInput(c.Key("pair-port"), &a.connect.PairPort).Grow(1).MinWidth(0)
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(6)).Children(func() {
+
+			ui.Text(L.PairPortLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+
+				ui.Text(f.Host+" :").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.NoShrink(true))
+
+				ui.TextInput(port).Key("pair-port").Style(style.Grow(1), style.MinWidth(0))
 			})
 		})
-		code := strings.ReplaceAll(strings.TrimSpace(f.PairCode), " ", "")
-		_, portOK := validPort(f.PairPort)
-		if ui.PrimaryButton(c.Key("pair-go"), L.PairAndConnect()).Disabled(!validPairCode(code) || !portOK).Clicked() {
-			a.PairAndConnect()
+		invalid := func() bool {
+			_, ok := validPort(port.Get())
+			return !ok || !validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", ""))
 		}
+		ui.PrimaryButton(L.PairAndConnect()).Key("pair-go").Disabled(invalid).OnClick(func() {
+			a.PairAndConnect()
+		})
 	})
+
 	if code := strings.ReplaceAll(strings.TrimSpace(f.PairCode), " ", ""); code != "" && !validPairCode(code) {
-		ui.Text(c, L.PairCodeError()).FontSize(sizeSmall).TextColor(k.badText)
+
+		ui.Text(L.PairCodeError()).Style(style.FontSize(sizeSmall), style.TextColor(k.badText))
 	}
 }
 
 // phonesSection renders Home's phone cards grid, optional Rename editor, empty state, and
 // automatic "Found nearby or in your networks" section for unpaired Wi-Fi and mesh phones.
-func (a *App) phonesSection(c *ui.Context, k tokens) {
+func (a *App) phonesSection(k tokens) {
+	c := ui.Current()
 	a.mu.Lock()
 	devs := append([]DiscoveredDevice(nil), a.devices...)
 	hideDiscovered, onlineOnly := a.prefs.HideOthersInNetworks, a.prefs.HomeOnlineOnly
@@ -336,27 +383,40 @@ func (a *App) phonesSection(c *ui.Context, k tokens) {
 	offline := a.offlineRemembered(devs)
 	count := len(devs) + len(offline)
 
-	a.usbAuthBanner(c, k, devs)
+	a.usbAuthBanner(k, devs)
 
 	if notice != "" {
-		ui.Text(c.Key("phones-notice"), notice).FontSize(sizeSmall).TextColor(k.warnText)
+
+		ui.Text(notice).Key("phones-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 	}
 	if renaming != "" {
-		a.renameEditor(c, k, renaming)
+		a.renameEditor(k, renaming)
 	}
+
 	if count == 0 {
-		t := c.Theme()
-		ui.Column(c.Key("phones-empty")).FillWidth().Padding(28, 20).Gap(10).Radius(cardRadius).Background(t.Surface).Border(1, t.Border).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconDevices).Size(32, 32).TextColor(k.text3)
-			ui.Text(c, L.HomeEmptyTitle()).Bold().FontSize(sizeHeading)
-			ui.Text(c, L.HomeEmptySub()).FontSize(sizeSmall).TextColor(k.text2)
-			if ui.PrimaryButton(c.Key("empty-add-btn"), "+ "+L.NavAddPhone()).Clicked() {
-				a.OpenAddWizard(0)
-			}
+		ui.Column().Key("phones-empty").Style(style.Width(style.Fill), style.Padding(28, 20), style.Gap(10), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
+
+			ui.Icon(iconDevices).Style(style.Width(32), style.Height(32), style.TextColor(k.text3))
+			ui.Text(L.HomeEmptyTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading))
+
+			ui.Text(L.HomeEmptySub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+			ui.Row().Style(style.Gap(gap), style.Align(style.Center), style.Justify(style.Center), style.Wrap(true)).Children(func() {
+				for i, label := range []string{L.WizardTabUSB(), L.WizardTabWifi(), L.WizardTabMesh(), L.WizardAdvancedTitle()} {
+					ui.Button(label).Key(fmt.Sprintf("first-%d", i)).OnClick(func() {
+						if i == 3 {
+							a.update(func() { a.addWizard.ManualOpen = true })
+							a.OpenAddWizard(0)
+						} else {
+							a.OpenAddWizard(i)
+						}
+					})
+				}
+			})
 		})
 	}
 	// Two columns across Home, four when wide enough, one when narrow.
-	w, _ := c.Size()
+
+	w := c.Size().Peek().Width
 	inner := min(w-sidebarW, homeMaxW) - 56
 	cols := 2
 	switch {
@@ -367,12 +427,12 @@ func (a *App) phonesSection(c *ui.Context, k tokens) {
 	}
 	renderGrid := func(prefix string, cards []func()) {
 		for row := 0; row*cols < len(cards); row++ {
-			ui.Row(c.Key(prefix + strconv.Itoa(row))).FillWidth().Gap(homeGap).AlignItems(ui.Stretch).Children(func() {
+			ui.Row().Key(prefix+strconv.Itoa(row)).Style(style.Width(style.Fill), style.Gap(homeGap), style.Align(style.Stretch)).Children(func() {
 				for i := row * cols; i < row*cols+cols; i++ {
 					if i < len(cards) {
 						cards[i]()
 					} else {
-						ui.Box(c).Grow(1).Basis(0)
+						ui.Box().Style(style.Grow(1), style.Basis(0))
 					}
 				}
 			})
@@ -382,12 +442,12 @@ func (a *App) phonesSection(c *ui.Context, k tokens) {
 	cards := make([]func(), 0, count)
 	for _, d := range devs {
 		d := d
-		cards = append(cards, func() { a.phoneCard(c, k, d) })
+		cards = append(cards, func() { a.phoneCard(k, d) })
 	}
 	if !onlineOnly {
 		for _, r := range offline {
 			r := r
-			cards = append(cards, func() { a.offlineCard(c, k, r) })
+			cards = append(cards, func() { a.offlineCard(k, r) })
 		}
 	}
 	if len(cards) > 0 {
@@ -398,18 +458,19 @@ func (a *App) phonesSection(c *ui.Context, k tokens) {
 		wifiPairs := a.unpairedPairMDNSServices()
 		meshPeers := a.othersInNetworks()
 		if len(wifiPairs)+len(meshPeers) > 0 {
-			ui.Row(c.Key("found-head")).FillWidth().Padding(10, 0, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, L.HomeFoundNew()).Bold().FontSize(sizeBody).TextColor(k.text2)
-				pill(c, "found-count", strconv.Itoa(len(wifiPairs)+len(meshPeers)), k.sunk, k.text2)
+			ui.Row().Key("found-head").Style(style.Width(style.Fill), style.Padding(10, 0, 0, 0), style.Gap(8), style.Align(style.Center)).Children(func() {
+
+				ui.Text(L.HomeFoundNew()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.TextColor(k.text2))
+				pill("found-count", strconv.Itoa(len(wifiPairs)+len(meshPeers)), k.sunk, k.text2)
 			})
 			discovered := make([]func(), 0, len(wifiPairs)+len(meshPeers))
 			for idx, svc := range wifiPairs {
 				idx, svc := idx, svc
-				discovered = append(discovered, func() { a.mdnsWifiCard(c, k, idx, svc) })
+				discovered = append(discovered, func() { a.mdnsWifiCard(k, idx, svc) })
 			}
 			for _, p := range meshPeers {
 				p := p
-				discovered = append(discovered, func() { a.networkPhoneCard(c, k, p) })
+				discovered = append(discovered, func() { a.networkPhoneCard(k, p) })
 			}
 			renderGrid("found-row-", discovered)
 		}
@@ -417,24 +478,26 @@ func (a *App) phonesSection(c *ui.Context, k tokens) {
 }
 
 // phoneShell is a phone card's frame.
-func phoneShell(c *ui.Context, key string, dashed bool) ui.Element {
-	t := c.Theme()
-	k := tok(c)
-	e := ui.Column(c.Key(key)).Grow(1).Basis(0).MinWidth(0).Padding(14).Gap(12).Radius(cardRadius)
+func phoneShell(key string, dashed bool) ui.Element {
+	k := tok()
+	e := ui.Column().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(14), style.Gap(12), style.Radius(cardRadius))
 	if dashed {
-		return e.Border(1, k.text3.Alpha(0.5))
+
+		return e.Style(style.BorderWidth(1), style.BorderColor(k.text3.Alpha(0.5)))
 	}
-	return e.Background(t.Surface).Border(1, t.Border)
+
+	return e.Style(style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border))
 }
 
 // phoneHeader is a card's avatar, name, detail line, state pill and ⋯.
-func phoneHeader(c *ui.Context, k tokens, key string, avatar func(), name, detail string, state func(), more func()) {
-	ui.Row(c.Key(key)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+func phoneHeader(k tokens, key string, avatar func(), name, detail string, state func(), more func()) {
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
 		avatar()
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, name).Bold().FontSize(sizeHeading).SingleLine()
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+			ui.Text(name).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.SingleLine(true))
 			if detail != "" {
-				ui.Text(c, detail).FontSize(sizeSmall).TextColor(k.text3).SingleLine()
+
+				ui.Text(detail).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
 			}
 		})
 		if state != nil {
@@ -516,7 +579,7 @@ func (a *App) hasWirelessMemory(hash string) bool {
 // phoneCard is one online phone: header, route, live figures from the Companion, and its actions —
 // the most likely kind as the primary split button, the other kinds and Send file as icons, the
 // rest in ⋯.
-func (a *App) phoneCard(c *ui.Context, k tokens, d DiscoveredDevice) {
+func (a *App) phoneCard(k tokens, d DiscoveredDevice) {
 	hash := d.HardwareHash
 	if hash == "" {
 		hash = d.Target.DeviceHash
@@ -524,52 +587,55 @@ func (a *App) phoneCard(c *ui.Context, k tokens, d DiscoveredDevice) {
 	key := "phone-" + hash
 	name := a.phoneName(d)
 	online := d.Target.State == "device"
-	phoneShell(c, key, false).Children(func() {
-		phoneHeader(c, k, key+"-h", func() {
+	phoneShell(key, false).Children(func() {
+		phoneHeader(k, key+"-h", func() {
 			glyph := (*ui.SVG)(nil)
 			if isEmulator(d) {
 				glyph = iconVM
 			}
-			phoneAvatar(c, avatarSize, deviceLogo(d), glyph, name)
+			phoneAvatar(avatarSize, deviceLogo(d), glyph, name)
 		}, name, phoneDetail(name, deviceModel(d), d.Profile.AndroidRelease), func() {
 			switch {
 			case online:
-				pill(c, key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
+				pill(key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
 			case isEmulator(d):
-				pill(c, key+"-state", L.StateStarting(), k.warn.Alpha(0.16), k.warnText)
+				pill(key+"-state", L.StateStarting(), k.warn.Alpha(0.16), k.warnText)
 			default:
-				pill(c, key+"-state", L.StateUnavailable(), k.warn.Alpha(0.16), k.warnText)
+				pill(key+"-state", L.StateUnavailable(), k.warn.Alpha(0.16), k.warnText)
 			}
-		}, func() { a.phoneMenu(c, key+"-more", d) })
+		}, func() { a.phoneMenu(key+"-more", d) })
 
 		route, warn := a.routeLine(d)
-		ui.Row(c.Key(key + "-route")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+
 			if isEmulator(d) && !online {
 				// Booting: adb lists it, Android is not up yet.
-				ui.Spinner(c).Size(12, 12)
-				ui.Text(c, L.VMBootingAndroid()).FontSize(sizeSmall).TextColor(k.text2).SingleLine().MinWidth(0)
+				ui.Spinner().Style(style.Width(12), style.Height(12))
+
+				ui.Text(L.VMBootingAndroid()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.MinWidth(0))
 				return
 			}
 			col := k.good
 			if warn {
 				col = k.warn
 			}
-			statusDot(c, col)
-			ui.Text(c, route).FontSize(sizeSmall).TextColor(k.text2).SingleLine().MinWidth(0)
+			statusDot(col)
+
+			ui.Text(route).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.MinWidth(0))
 		})
-		busy := a.cardWorkLine(c, k, key, hash)
+		busy := a.cardWorkLine(k, key, hash)
 		if !online {
 			return
 		}
-		a.phoneFigures(c, k, key, hash)
+		a.phoneFigures(k, key, hash)
 		if r, ok := a.RememberedFor(hash); ok && !isEmulator(d) {
 			if r.Companion == nil && !a.firstConnectShowingFor(hash) {
-				pairAssistBanner(c, k, key+"-pair-enh", iconSpark, L.CardSuggestCompanion(), L.ActionPairEnhancedShort(), busy, func() {
+				pairAssistBanner(k, key+"-pair-enh", iconSpark, L.CardSuggestCompanion(), L.ActionPairEnhancedShort(), busy, func() {
 					a.PairCompanionOverADB(d.Target.Serial, a.phoneName(d), a.pairNetworkName() != "")
 				})
 			}
 		}
-		a.phoneActions(c, k, key, d)
+		a.phoneActions(k, key, d)
 	})
 }
 
@@ -603,36 +669,41 @@ func (a *App) hasWirelessADBPaired(hash string, d *DiscoveredDevice) bool {
 
 // pairAssistBanner renders a subtle inline reminder inside a phone card when only one of Enhanced
 // mode or Wireless debugging (ADB) is paired yet.
-func pairAssistBanner(c *ui.Context, k tokens, key string, icon *ui.SVG, text, btnLabel string, disabled bool, onClick func()) {
-	ui.Row(c.Key(key)).FillWidth().Padding(8, 10).Gap(8).Radius(radiusMD).Background(k.brandSoft).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon).Size(15, 15).TextColor(k.brandSoftText).Shrink(0)
-		ui.Text(c, text).FontSize(sizeSmall).TextColor(k.text2).Grow(1).MinWidth(0)
-		if ui.Button(c.Key(key+"-btn"), btnLabel).Disabled(disabled).Clicked() {
+func pairAssistBanner(k tokens, key string, icon *ui.SVG, text, btnLabel string, disabled bool, onClick func()) {
+
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(8), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center)).Children(func() {
+
+		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(k.brandSoftText), style.NoShrink(true))
+
+		ui.Text(text).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.Grow(1), style.MinWidth(0))
+		ui.Button(btnLabel).Key(key + "-btn").Disabled(disabled).OnClick(func() {
 			onClick()
-		}
+		})
 	})
 }
 
 // phoneFigures shows the Companion's live status for hash when it is the connected Companion:
 // battery, temperature, network and the app in front.
-func (a *App) phoneFigures(c *ui.Context, k tokens, key, hash string) {
+func (a *App) phoneFigures(k tokens, key, hash string) {
 	st, ok := a.peerStatusFor(hash)
 	if !ok {
 		return
 	}
 	// fig is one figure; frac < 0 draws no bar (unknown values, and words such as the network).
-	fig := func(fkey, label, value string, frac float32, col ui.Color) {
-		ui.Column(c.Key(fkey)).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, label).FontSize(sizeSmall).TextColor(k.text3).SingleLine()
-			ui.Text(c, value).Bold().FontSize(sizeBody).FontFeatures("tnum").SingleLine()
+	fig := func(fkey, label, value string, frac float32, col style.Color) {
+		ui.Column().Key(fkey).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+
+			ui.Text(label).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
+			ui.Text(value).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.FontFeatures("tnum"), style.SingleLine(true))
 			if frac >= 0 {
-				ui.Box(c).FillWidth().Height(3).Radius(2).Background(k.hairline).Children(func() {
-					ui.Box(c).WidthPercent(min(100, frac*100)).FillHeight().Radius(2).Background(col)
+
+				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(k.hairline)).Children(func() {
+					ui.Box().Style(style.Width(style.Percent(min(100, frac*100))), style.Height(style.Fill), style.Radius(2), style.Background(col))
 				})
 			}
 		})
 	}
-	ui.Row(c.Key(key + "-figs")).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+	ui.Row().Key(key+"-figs").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
 		batt, battWord, battFrac := k.good, "—", float32(-1)
 		if st.BatteryPct >= 0 {
 			battWord, battFrac = fmt.Sprintf("%d%%", st.BatteryPct), float32(st.BatteryPct)/100
@@ -643,7 +714,7 @@ func (a *App) phoneFigures(c *ui.Context, k tokens, key, hash string) {
 			}
 		}
 		fig(key+"-batt", L.FigBattery(), battWord, battFrac, batt)
-		tempWord, tempFrac, tempCol := "—", float32(-1), ui.Hex("#E8833A")
+		tempWord, tempFrac, tempCol := "—", float32(-1), style.Hex("#E8833A")
 		if st.TempC > 0 {
 			tempWord, tempFrac = fmt.Sprintf("%.0f°C", st.TempC), float32(st.TempC)/60
 			if st.ThermalWarning {
@@ -673,98 +744,126 @@ func networkWord(t string) string {
 }
 
 // phoneActions are a card's action buttons.
-func (a *App) phoneActions(c *ui.Context, k tokens, key string, d DiscoveredDevice) {
+func (a *App) phoneActions(k tokens, key string, d DiscoveredDevice) {
 	dexOK := genuineDeX(d)
-	ui.Row(c.Key(key + "-acts")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key(key+"-acts").Style(style.Width(style.Fill), style.Gap(4), style.Align(style.Center)).Children(func() {
 		main, launch := L.KindScreen(), func(open OpenIn) { a.LaunchMirror(d, open) }
 		if dexOK {
 			main, launch = L.KindDeX(), func(open OpenIn) { a.LaunchDeX(d, false, open) }
 		}
-		sb := ui.PrimarySplitButton(c.Key(key+"-main"), main)
+		sb := ui.PrimarySplitButton(main)
+		sb.Group.Key(key + "-main")
 		sb.Arrow.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(L.OpenInPane()).Chosen() {
+			m.Item(L.OpenInPane()).OnClick(func() {
 				launch(OpenPane)
-			}
-			if m.Item(L.OpenBeside()).Chosen() {
+			})
+			m.Item(L.OpenBeside()).OnClick(func() {
 				launch(OpenSplit)
-			}
-			if m.Item(L.OpenInWindow()).Chosen() {
+			})
+			m.Item(L.OpenInWindow()).OnClick(func() {
 				launch(OpenWindow)
-			}
-		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
-		if sb.Button.Clicked() {
+			})
+		})
+		sb.Button.OnClick(func() {
 			launch(OpenDefault)
+		})
+
+		if dexOK {
+			iconBtn(key+"-screen", iconMirror, L.KindScreen(), false).OnClick(func() {
+				a.LaunchMirror(d, OpenDefault)
+			})
 		}
-		if dexOK && iconBtn(c, key+"-screen", iconMirror, L.KindScreen(), false).Clicked() {
-			a.LaunchMirror(d, OpenDefault)
+
+		if len(d.Apps) > 0 {
+			iconBtn(key+"-apps", iconApps, L.KindApp(), false).OnClick(func() {
+				a.openPicker(openAsApp, d.HardwareHash)
+			})
 		}
-		if len(d.Apps) > 0 && iconBtn(c, key+"-apps", iconApps, L.KindApp(), false).Clicked() {
-			a.openPicker(openAsApp, d.HardwareHash)
+
+		if !isEmulator(d) {
+			iconBtn(key+"-cam", iconCamera, L.KindCamera(), false).OnClick(func() {
+				a.LaunchPhoneCamera(d, a.cameraFacing(), OpenDefault)
+			})
 		}
-		if !isEmulator(d) && iconBtn(c, key+"-cam", iconCamera, L.KindCamera(), false).Clicked() {
-			a.LaunchPhoneCamera(d, a.cameraFacing(), OpenDefault)
-		}
-		if a.compHashConnected(d.HardwareHash) && iconBtn(c, key+"-send", iconSend, L.ActionSendFile(), false).Clicked() {
-			a.SendFileToPhone()
+
+		if a.compHashConnected(d.HardwareHash) {
+			iconBtn(key+"-send", iconSend, L.ActionSendFile(), false).OnClick(func() {
+				a.chooseFiles(d.HardwareHash)
+			})
 		}
 	})
 }
 
 // phoneMenu is a card's ⋯ menu.
-func (a *App) phoneMenu(c *ui.Context, key string, d DiscoveredDevice) {
+func (a *App) phoneMenu(key string, d DiscoveredDevice) {
+	c := ui.Current()
 	hash := d.HardwareHash
 	_, remembered := a.RememberedFor(hash)
-	moreBtn := iconBtn(c, key, iconMore, L.PaneMore(), false)
+	moreBtn := iconBtn(key, iconMore, L.PaneMore(), false)
 	moreBtn.PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item(L.KindDeXFallback()).Chosen() {
-			a.LaunchDeX(d, true, OpenDefault)
+		if d.Target.Transport == adb.TransportUSB && d.Profile.SDKInt >= 34 {
+			m.Item(L.GrantDisplay()).OnClick(func() { go a.manageDisplay(d, false) })
+			m.Item(L.RevokeDisplay()).OnClick(func() { go a.manageDisplay(d, true) })
 		}
-		if len(d.Apps) > 0 && m.Item(L.KindAppMenu()).Chosen() {
-			a.openPicker(openAsApp, hash)
+		m.Item(L.KindDeXFallback()).OnClick(func() {
+			a.LaunchDeX(d, true, OpenDefault)
+		})
+
+		if len(d.Apps) > 0 {
+			m.Item(L.KindAppMenu()).OnClick(func() {
+				a.openPicker(openAsApp, hash)
+			})
 		}
 		m.Separator()
 		if a.compHashConnected(hash) {
-			if m.Item(L.ActionSendClipboard()).Chosen() {
-				a.SendClipboardToPhone(c.ReadClipboard())
-			}
-			if m.Item(L.ActionSendFileMenu()).Chosen() {
-				a.SendFileToPhone()
-			}
+			m.Item(L.ActionSendClipboard()).OnClick(func() {
+
+				a.sendTextTo(hash, c.Clipboard().Text())
+			})
+			m.Item(L.ActionSendFileMenu()).OnClick(func() {
+				a.chooseFiles(d.HardwareHash)
+			})
 		}
 		if !isEmulator(d) {
 			a.mu.Lock()
 			inst := a.compInstalled[hash]
 			a.mu.Unlock()
 			r, _ := a.RememberedFor(hash)
-			if inst.Installed && !inst.Current && m.Item(L.ActionUpdateCompanion()).Chosen() {
-				a.UpdateCompanion(d)
+
+			if inst.Installed && !inst.Current {
+				m.Item(L.ActionUpdateCompanion()).OnClick(func() {
+					a.UpdateCompanion(d)
+				})
 			}
 			enhLabel := L.ActionMenuPairEnhanced()
 			if r.Companion != nil {
 				enhLabel = L.ActionMenuRepairEnhanced()
 			}
-			if m.Item(enhLabel).Chosen() {
+			m.Item(enhLabel).OnClick(func() {
 				a.PairCompanionOverADB(d.Target.Serial, a.phoneName(d), a.pairNetworkName() != "")
-			}
+			})
 			// A phone with Enhanced mode needs no Wireless debugging; one without can still set it up.
 			if r.Companion == nil {
 				adbLabel := L.ActionMenuPairADB()
 				if a.hasWirelessADBPaired(hash, &d) {
 					adbLabel = L.ActionMenuRepairADB()
 				}
-				if m.Item(adbLabel).Chosen() {
+				m.Item(adbLabel).OnClick(func() {
 					a.OpenAddWizard(1)
-				}
+				})
 			}
 		}
 		m.Separator()
-		if remembered && m.Item(L.ActionRename()).Chosen() {
-			a.startRename(hash)
+
+		if remembered {
+			m.Item(L.ActionRename()).OnClick(func() {
+				a.startRename(hash)
+			})
 		}
 		if r, ok := a.RememberedFor(hash); ok {
-			if m.Item(L.RememberedAuto()).Checked(r.AutoReconnect).Chosen() {
+			m.Item(L.RememberedAuto()).Checked(r.AutoReconnect).OnClick(func() {
 				a.SetAutoReconnect(hash, !r.AutoReconnect)
-			}
+			})
 		}
 		if route := d.Route; route.CanUseNativeDeX && !isEmulator(d) {
 			pref := a.dexRoutePref(hash)
@@ -773,27 +872,27 @@ func (a *App) phoneMenu(c *ui.Context, key string, d DiscoveredDevice) {
 					p     dex.RoutePreference
 					label string
 				}{{dex.RouteAuto, L.DeXRouteAuto()}, {dex.RouteNativeDeX, L.DeXRouteNative()}, {dex.RouteVirtualFallback, L.DeXRouteFallback()}} {
-					if m.Item(r.label).Radio(pref == r.p).Chosen() {
+					m.Item(r.label).Radio(pref == r.p).OnClick(func() {
 						a.setDexRoutePref(hash, r.p)
-					}
+					})
 				}
 			})
 		}
 		for _, tr := range d.Transports {
 			if tr.State == "device" && (tr.Transport == adb.TransportTLSWiFi || tr.Transport == adb.TransportTCP) {
-				if m.Item(L.ActionDisconnectWireless()).Chosen() {
+				m.Item(L.ActionDisconnectWireless()).OnClick(func() {
 					a.DisconnectWireless(tr.Serial)
-				}
+				})
 				break
 			}
 		}
 		if remembered {
 			m.Separator()
-			if m.Item(L.RememberedForgetPhone()).Chosen() {
+			m.Item(L.RememberedForgetPhone()).OnClick(func() {
 				if gone, ok := a.ForgetDevice(hash); ok {
 					c.ToastAction(L.RememberedForgotten(gone.displayName()), L.ActionUndo(), func() { a.RestoreDevice(gone) })
 				}
-			}
+			})
 		}
 	})
 }
@@ -810,7 +909,8 @@ func isSamsungRemembered(r RememberedDevice) bool {
 }
 
 // offlineCard is a remembered phone that is not connected: when it was last seen, Connect, and ⋯.
-func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
+func (a *App) offlineCard(k tokens, r RememberedDevice) {
+	c := ui.Current()
 	key := "off-" + r.HardwareHash
 	name := r.displayName()
 	way, inNet := a.networkWay(r)
@@ -819,36 +919,39 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 	st, hasSt := a.peerStatusFor(r.HardwareHash)
 	daemonAppsOK := hasSt && st.DaemonReady && st.DaemonTrustedDisplay
 	hasApps := r.Companion != nil && (len(cachedApps) > 0 || daemonAppsOK)
-	phoneShell(c, key, false).Children(func() {
-		phoneHeader(c, k, key+"-h", func() {
-			phoneAvatar(c, avatarSize, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, name)
+	phoneShell(key, false).Children(func() {
+		phoneHeader(k, key+"-h", func() {
+			phoneAvatar(avatarSize, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, name)
 		}, name, phoneDetail(name, r.Name, r.Android), func() {
 			if inNet {
-				pill(c, key+"-state", L.StateInNetwork(), k.good.Alpha(0.14), k.goodText)
+				pill(key+"-state", L.StateInNetwork(), k.good.Alpha(0.14), k.goodText)
 			} else {
-				pill(c, key+"-state", L.StateOffline(), k.sunk, k.text2)
+				pill(key+"-state", L.StateOffline(), k.sunk, k.text2)
 			}
 		}, func() {
-			iconBtn(c, key+"-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
+			iconBtn(key+"-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
 				if r.Companion != nil {
 					dexLabel := L.KindDeXFallback()
 					if isSamsung {
 						dexLabel = L.KindDeX()
 					}
-					if m.Item(dexLabel).Chosen() {
+					m.Item(dexLabel).OnClick(func() {
 						if daemonAppsOK {
 							a.LaunchDaemonDesktop(r.HardwareHash, OpenDefault)
 						} else {
 							a.EnsureEnhancedAndRun(r.HardwareHash, openAsDeX)
 						}
-					}
-					if m.Item(L.ActionViewScreen()).Chosen() {
+					})
+					m.Item(L.ActionViewScreen()).OnClick(func() {
 						a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
+					})
+
+					if daemonAppsOK && st.DaemonProto >= companion.DaemonProtoAV {
+						m.Item(L.KindCamera()).OnClick(func() {
+							a.LaunchDaemonCamera(r.HardwareHash, a.cameraFacing(), OpenDefault)
+						})
 					}
-					if daemonAppsOK && st.DaemonProto >= companion.DaemonProtoAV && m.Item(L.KindCamera()).Chosen() {
-						a.LaunchDaemonCamera(r.HardwareHash, a.cameraFacing(), OpenDefault)
-					}
-					if m.Item(L.KindAppMenu()).Chosen() {
+					m.Item(L.KindAppMenu()).OnClick(func() {
 						if daemonAppsOK {
 							if len(cachedApps) == 0 {
 								go a.fetchApps(r.HardwareHash, false)
@@ -857,11 +960,11 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 						} else {
 							a.EnsureEnhancedAndRun(r.HardwareHash, openAsApp)
 						}
-					}
+					})
 					m.Separator()
 				}
 				if r.Companion == nil {
-					if m.Item(L.ActionMenuPairEnhanced()).Chosen() {
+					m.Item(L.ActionMenuPairEnhanced()).OnClick(func() {
 						if p, ok := a.unpairedMeshPhoneByQuery(r.Name); ok {
 							a.PairMeshPhone(p)
 						} else if len(a.networks()) > 0 {
@@ -869,66 +972,78 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 						} else {
 							a.OpenAddWizard(0)
 						}
-					}
+					})
 				} else {
-					if !daemonAppsOK && m.Item(L.ActionActivateEnhanced()).Chosen() {
-						a.OpenActivateModal(r.HardwareHash, 0)
+
+					if !daemonAppsOK {
+						m.Item(L.ActionActivateEnhanced()).OnClick(func() {
+							a.OpenActivateModal(r.HardwareHash, 0)
+						})
 					}
-					if m.Item(L.ActionMenuRepairEnhanced()).Chosen() {
+					m.Item(L.ActionMenuRepairEnhanced()).OnClick(func() {
 						a.RepairMeshCompanion(r)
-					}
+					})
 				}
 				if r.Companion == nil {
 					adbLabel := L.ActionMenuPairADB()
 					if a.hasWirelessADBPaired(r.HardwareHash, nil) {
 						adbLabel = L.ActionMenuRepairADB()
 					}
-					if m.Item(adbLabel).Chosen() {
+					m.Item(adbLabel).OnClick(func() {
 						a.OpenAddWizard(1)
-					}
+					})
 				}
 				m.Separator()
-				if m.Item(L.ActionRename()).Chosen() {
+				m.Item(L.ActionRename()).OnClick(func() {
 					a.startRename(r.HardwareHash)
-				}
-				if m.Item(L.RememberedAuto()).Checked(r.AutoReconnect).Chosen() {
+				})
+				m.Item(L.RememberedAuto()).Checked(r.AutoReconnect).OnClick(func() {
 					a.SetAutoReconnect(r.HardwareHash, !r.AutoReconnect)
-				}
+				})
 				m.Separator()
-				if m.Item(L.RememberedForgetPhone()).Chosen() {
+				m.Item(L.RememberedForgetPhone()).OnClick(func() {
 					if gone, ok := a.ForgetDevice(r.HardwareHash); ok {
 						c.ToastAction(L.RememberedForgotten(gone.displayName()), L.ActionUndo(), func() { a.RestoreDevice(gone) })
 					}
-				}
+				})
 			})
 		})
-		ui.Row(c.Key(key + "-route")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+
 			if inNet {
-				statusDot(c, k.good)
-				ui.Text(c, way).FontSize(sizeSmall).TextColor(k.text2).SingleLine().MinWidth(0)
+				statusDot(k.good)
+
+				ui.Text(way).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.MinWidth(0))
 				return
 			}
-			ui.Box(c).Size(8, 8).Radius(4).Border(1.5, k.text3).Shrink(0)
-			ui.Text(c, L.LastConnected(lastSeenWords(r.LastSeen))).FontSize(sizeSmall).TextColor(k.text2).SingleLine().MinWidth(0)
+
+			ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.BorderWidth(1.5), style.BorderColor(k.text3), style.NoShrink(true))
+
+			ui.Text(L.LastConnected(lastSeenWords(r.LastSeen))).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.MinWidth(0))
 		})
+
 		if inNet {
-			a.phoneFigures(c, k, key, r.HardwareHash)
+			a.phoneFigures(k, key, r.HardwareHash)
 			if r.Companion != nil {
 				switch {
 				case daemonAppsOK:
-					ui.Text(c, L.CardEnhancedReady()).FontSize(sizeSmall).TextColor(k.goodText)
+
+					ui.Text(L.CardEnhancedReady()).Style(style.FontSize(sizeSmall), style.TextColor(k.goodText))
 				case hasSt && st.NetworkType == "wifi" && (st.WirelessDebugOn || st.WirelessADBPort > 0):
-					ui.Text(c, L.CardEnhancedWifiHint()).FontSize(sizeSmall).TextColor(k.text2)
+
+					ui.Text(L.CardEnhancedWifiHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 				default:
-					ui.Text(c, L.CardEnhancedNeedsSetup()).FontSize(sizeSmall).TextColor(k.text3)
+
+					ui.Text(L.CardEnhancedNeedsSetup()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 				}
 			}
 		} else if r.AutoReconnect {
-			ui.Text(c, L.OfflineAutoHint()).FontSize(sizeSmall).TextColor(k.text3)
+
+			ui.Text(L.OfflineAutoHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		}
-		busy := a.cardWorkLine(c, k, key, r.HardwareHash)
+		busy := a.cardWorkLine(k, key, r.HardwareHash)
 		if r.Companion == nil {
-			pairAssistBanner(c, k, key+"-pair-enh", iconSpark, L.CardOfflineSuggestCompanion(), L.ActionPairEnhancedShort(), busy, func() {
+			pairAssistBanner(k, key+"-pair-enh", iconSpark, L.CardOfflineSuggestCompanion(), L.ActionPairEnhancedShort(), busy, func() {
 				if p, ok := a.unpairedMeshPhoneByQuery(r.Name); ok {
 					a.PairMeshPhone(p)
 				} else {
@@ -936,11 +1051,12 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 				}
 			})
 		}
-		ui.Box(c).Grow(1)
-		ui.Row(c.Key(key + "-acts")).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Box().Style(style.Grow(1))
+		ui.Row().Key(key+"-acts").Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
 			// In a network without adb, expose actions tailored to Enhanced mode readiness:
 			// active daemon gives DeX/Desktop + Apps + View screen; before activation, View screen
 			// is primary and DeX / Apps trigger guided one-time ADB bootstrap (`EnsureEnhancedAndRun`).
+
 			if inNet && r.Companion != nil {
 				dexLabel := L.KindDeXFallback()
 				if isSamsung {
@@ -948,59 +1064,67 @@ func (a *App) offlineCard(c *ui.Context, k tokens, r RememberedDevice) {
 				}
 				if daemonAppsOK {
 					if isSamsung {
-						sb := ui.PrimarySplitButton(c.Key(key+"-ddex-main"), L.KindDeX())
+						sb := ui.PrimarySplitButton(L.KindDeX())
+						sb.Group.Key(key + "-ddex-main")
 						sb.Arrow.PopoverMenuButton(func(m *ui.Menu) {
-							if m.Item(L.OpenInPane()).Chosen() {
+							m.Item(L.OpenInPane()).OnClick(func() {
 								a.LaunchDaemonDesktop(r.HardwareHash, OpenPane)
-							}
-							if m.Item(L.OpenBeside()).Chosen() {
+							})
+							m.Item(L.OpenBeside()).OnClick(func() {
 								a.LaunchDaemonDesktop(r.HardwareHash, OpenSplit)
-							}
-							if m.Item(L.OpenInWindow()).Chosen() {
+							})
+							m.Item(L.OpenInWindow()).OnClick(func() {
 								a.LaunchDaemonDesktop(r.HardwareHash, OpenWindow)
-							}
-						}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
-						if sb.Button.Disabled(busy).Clicked() {
+							})
+						})
+						sb.Button.Disabled(busy).OnClick(func() {
 							a.LaunchDaemonDesktop(r.HardwareHash, OpenDefault)
-						}
-						if iconBtn(c, key+"-share-icon", iconMirror, L.ActionViewScreen(), false).Disabled(busy).Clicked() {
+						})
+						iconBtn(key+"-share-icon", iconMirror, L.ActionViewScreen(), false).Disabled(busy).OnClick(func() {
 							a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
-						}
+						})
 					} else {
-						if ui.PrimaryButton(c.Key(key+"-share-main"), L.ActionViewScreen()).Disabled(busy).Clicked() {
+						ui.PrimaryButton(L.ActionViewScreen()).Key(key + "-share-main").Disabled(busy).OnClick(func() {
 							a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
-						}
-						if iconBtn(c, key+"-ddex", iconDex, L.KindDeXFallback(), false).Disabled(busy).Clicked() {
+						})
+						iconBtn(key+"-ddex", iconDex, L.KindDeXFallback(), false).Disabled(busy).OnClick(func() {
 							a.LaunchDaemonDesktop(r.HardwareHash, OpenDefault)
-						}
+						})
 					}
-					if hasApps && iconBtn(c, key+"-apps", iconApps, L.KindApp(), false).Disabled(busy).Clicked() {
-						if len(cachedApps) == 0 {
-							go a.fetchApps(r.HardwareHash, false)
-						}
-						a.openPicker(openAsApp, r.HardwareHash)
+
+					if hasApps {
+						iconBtn(key+"-apps", iconApps, L.KindApp(), false).Disabled(busy).OnClick(func() {
+							if len(cachedApps) == 0 {
+								go a.fetchApps(r.HardwareHash, false)
+							}
+							a.openPicker(openAsApp, r.HardwareHash)
+						})
 					}
 				} else {
-					if ui.PrimaryButton(c.Key(key+"-share-main"), L.ActionViewScreen()).Disabled(busy).Clicked() {
+					ui.PrimaryButton(L.ActionViewScreen()).Key(key + "-share-main").Disabled(busy).OnClick(func() {
 						a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
-					}
-					if ui.Button(c.Key(key+"-ddex"), dexLabel).Disabled(busy).Clicked() {
+					})
+					ui.Button(dexLabel).Key(key + "-ddex").Disabled(busy).OnClick(func() {
 						a.EnsureEnhancedAndRun(r.HardwareHash, openAsDeX)
-					}
-					if iconBtn(c, key+"-apps", iconApps, L.KindApp(), false).Disabled(busy).Clicked() {
+					})
+					iconBtn(key+"-apps", iconApps, L.KindApp(), false).Disabled(busy).OnClick(func() {
 						a.EnsureEnhancedAndRun(r.HardwareHash, openAsApp)
-					}
+					})
 				}
 			}
+
 			if !inNet {
-				if ui.Button(c.Key(key+"-connect"), L.ConnectGo()).Disabled(busy).Clicked() {
+				ui.Button(L.ConnectGo()).Key(key + "-connect").Disabled(busy).OnClick(func() {
 					a.mu.Lock()
 					openAs := a.connect.OpenAs
 					a.mu.Unlock()
 					a.connectRemembered(r, openAs)
-				}
-				if r.Companion != nil && ui.Button(c.Key(key+"-share"), L.ActionViewScreen()).Disabled(busy).Clicked() {
-					a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
+				})
+
+				if r.Companion != nil {
+					ui.Button(L.ActionViewScreen()).Key(key + "-share").Disabled(busy).OnClick(func() {
+						a.LaunchCompanionMirror(r.HardwareHash, OpenDefault)
+					})
 				}
 			}
 		})
@@ -1082,52 +1206,56 @@ func wayWords(direct bool, ms float64) string {
 }
 
 // mdnsWifiCard shows an unpaired phone broadcasting Wireless debugging pairing on the same Wi-Fi.
-func (a *App) mdnsWifiCard(c *ui.Context, k tokens, idx int, svc adb.MDNSService) {
+func (a *App) mdnsWifiCard(k tokens, idx int, svc adb.MDNSService) {
 	key := fmt.Sprintf("mdns-wifi-%d", idx)
-	phoneShell(c, key, true).Children(func() {
-		phoneHeader(c, k, key+"-h", func() {
-			ui.Box(c).Size(avatarSize, avatarSize).Radius(radiusMD).Background(k.brandSoft).Center().Children(func() {
-				ui.Icon(c, iconWifi).Size(18, 18).TextColor(k.brandSoftText)
+	phoneShell(key, true).Children(func() {
+		phoneHeader(k, key+"-h", func() {
+
+			ui.Box().Style(style.Width(avatarSize), style.Height(avatarSize), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+
+				ui.Icon(iconWifi).Style(style.Width(18), style.Height(18), style.TextColor(k.brandSoftText))
 			})
 		}, L.HomeDiscoveredSameWifi(), L.HomeDiscoveredWifiHint(), func() {
-			pill(c, key+"-st", L.ActionPairNow(), k.brandSoft, k.brandSoftText)
+			pill(key+"-st", L.ActionPairNow(), k.brandSoft, k.brandSoftText)
 		}, nil)
-		ui.Box(c).Grow(1)
-		ui.Row(c.Key(key + "-acts")).Children(func() {
-			if ui.PrimaryButton(c.Key(key+"-pair"), L.ActionPairNow()).Clicked() {
+		ui.Box().Style(style.Grow(1))
+		ui.Row().Key(key + "-acts").Children(func() {
+			ui.PrimaryButton(L.ActionPairNow()).Key(key + "-pair").OnClick(func() {
 				a.OpenAddWizard(1)
-			}
+			})
 		})
 	})
 }
 
 // networkPhoneCard is a dashed card for an unpaired phone discovered in a joined network.
 // Clicking Pair & connect opens cross-network Companion pairing without exposing raw mesh IPs (`INV-08`).
-func (a *App) networkPhoneCard(c *ui.Context, k tokens, p networkPhone) {
+func (a *App) networkPhoneCard(k tokens, p networkPhone) {
 	_, devID, _, _ := mesh.ParseHostname(p.Peer)
 	key := "netp-" + p.Peer
-	phoneShell(c, key, true).Children(func() {
-		phoneHeader(c, k, key+"-h", func() {
-			phoneAvatar(c, avatarSize, phoneLogo(p.Name), nil, p.Name)
+	phoneShell(key, true).Children(func() {
+		phoneHeader(k, key+"-h", func() {
+			phoneAvatar(avatarSize, phoneLogo(p.Name), nil, p.Name)
 		}, p.Name, L.InNetworkNever(p.Network), nil, nil)
-		ui.Row(c.Key(key + "-route")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
 			col := k.warn
 			if p.Direct {
 				col = k.good
 			}
-			statusDot(c, col)
-			ui.Text(c, wayWords(p.Direct, p.Latency)).FontSize(sizeSmall).TextColor(k.text2).SingleLine()
+			statusDot(col)
+
+			ui.Text(wayWords(p.Direct, p.Latency)).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true))
 		})
-		ui.Text(c, L.NetworkPairCardHint()).FontSize(sizeSmall).TextColor(k.text3)
+
+		ui.Text(L.NetworkPairCardHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		busy := false
 		if devID != "" {
-			busy = a.cardWorkLine(c, k, key, "net:"+devID)
+			busy = a.cardWorkLine(k, key, "net:"+devID)
 		}
-		ui.Box(c).Grow(1)
-		ui.Row(c.Key(key + "-acts")).Children(func() {
-			if ui.PrimaryButton(c.Key(key+"-pair"), L.NetworkPairConnect()).Disabled(busy).Clicked() {
+		ui.Box().Style(style.Grow(1))
+		ui.Row().Key(key + "-acts").Children(func() {
+			ui.PrimaryButton(L.NetworkPairConnect()).Key(key + "-pair").Disabled(busy).OnClick(func() {
 				a.PairMeshPhone(p)
-			}
+			})
 		})
 	})
 }
@@ -1146,39 +1274,44 @@ func (a *App) startRename(hash string) {
 
 // renameEditor is Kyokai's Rename card above the phones: the avatar, the field (Enter saves,
 // Escape leaves it; empty goes back to the phone's own name), Cancel and Save.
-func (a *App) renameEditor(c *ui.Context, k tokens, hash string) {
+func (a *App) renameEditor(k tokens, hash string) {
 	r, ok := a.RememberedFor(hash)
 	if !ok {
 		return
 	}
-	t := c.Theme()
+
 	done := func(save bool) {
 		a.mu.Lock()
 		text := a.renameText
 		a.renaming = ""
 		a.mu.Unlock()
+		defer a.refreshViews()
 		if save {
 			a.SetAlias(hash, text)
 			a.refreshTray()
 		}
 	}
-	ui.Row(c.Key("rename-card")).FillWidth().Padding(14).Gap(12).Radius(cardRadius).AlignItems(ui.Center).
-		Background(t.Surface).Border(1, k.brand).OnShortcut(0, ui.KeyEscape, func() { done(false) }).Children(func() {
-		phoneAvatar(c, avatarLarge, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, L.RenameLabel()).FontSize(sizeSmall).TextColor(k.text2)
-			in := ui.TextInput(c.Key("rename-input"), &a.renameText).FillWidth().AutoFocus()
-			if in.Submitted() {
+
+	ui.Row().Key("rename-card").Style(style.Width(style.Fill), style.Padding(14), style.Gap(12), style.Radius(cardRadius), style.Align(style.Center), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(k.brand)).OnShortcut(0, ui.KeyEscape, func() { done(false) }).Children(func() {
+		phoneAvatar(avatarLarge, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+
+			ui.Text(L.RenameLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+
+			in := ui.TextInput(a.draft(&a.renameText))
+			in.Key("rename-input").Style(style.Width(style.Fill)).AutoFocus()
+			in.OnSubmit(func() {
 				done(true)
-			}
-			ui.Text(c, L.RenameHint(r.Name)).FontSize(sizeSmall).TextColor(k.text3)
+			})
+
+			ui.Text(L.RenameHint(r.Name)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		})
-		if ui.Button(c.Key("rename-cancel"), L.ActionCancel()).Clicked() {
+		ui.Button(L.ActionCancel()).Key("rename-cancel").OnClick(func() {
 			done(false)
-		}
-		if ui.PrimaryButton(c.Key("rename-save"), L.ActionSave()).Clicked() {
+		})
+		ui.PrimaryButton(L.ActionSave()).Key("rename-save").OnClick(func() {
 			done(true)
-		}
+		})
 	})
 }
 
@@ -1215,6 +1348,47 @@ func (a *App) compHashConnected(hash string) bool {
 	return a.compConnected && a.compHash == hash && hash != ""
 }
 
+// manageDisplay requests an explicit CDM approval on an unlocked phone or revokes only AndroFuse's association.
+func (a *App) manageDisplay(d DiscoveredDevice, revoke bool) {
+	if revoke {
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.mainWindow(), Title: L.RevokeDisplay(), Message: L.ScreenGrantConfirm(), Buttons: []string{L.RevokeDisplay(), L.ActionCancel()}, CancelButton: 1, DestructiveButtons: []int{0}})
+		if err != nil || res.Button != 0 {
+			return
+		}
+	}
+	a.setCardWork(d.HardwareHash, cardWork{Busy: L.AppGrantHint()})
+	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Second)
+	defer cancel()
+	client, _, err := a.ensureADBAndLeases()
+	if err == nil {
+		err = scrcpy.ManageGrant(ctx, client, d.Target.Serial, revoke)
+	}
+	a.mu.Lock()
+	if errors.Is(err, scrcpy.ErrGrantUnsupported) {
+		if a.grantUnsupported == nil {
+			a.grantUnsupported = make(map[string]bool)
+		}
+		a.grantUnsupported[d.HardwareHash] = true
+	} else if err == nil {
+		delete(a.grantUnsupported, d.HardwareHash)
+	}
+	a.mu.Unlock()
+	note := L.ShareDone()
+	if err != nil {
+		note = L.IsolationUnavailable()
+		if errors.Is(err, scrcpy.ErrGrantUnsupported) {
+			note = L.DisplayUnsupported()
+		}
+		if errors.Is(err, scrcpy.ErrGrantLocked) {
+			note = L.AppGrantHint()
+		}
+		if errors.Is(err, scrcpy.ErrGrantStale) {
+			note = L.DisplayExpired()
+		}
+	}
+	a.setCardWork(d.HardwareHash, cardWork{Note: note})
+}
+
 // cameraFacing is the default phone camera (Settings › Camera and microphone).
 func (a *App) cameraFacing() string {
 	a.mu.Lock()
@@ -1249,19 +1423,32 @@ func (a *App) setCardWork(hash string, w cardWork) {
 
 // cardWorkLine draws hash's card progress (a spinner and what it is doing) or its last failure.
 // Returns: true while something runs, so the card's buttons wait.
-func (a *App) cardWorkLine(c *ui.Context, k tokens, key, hash string) bool {
+func (a *App) cardWorkLine(k tokens, key, hash string) bool {
 	a.mu.Lock()
 	w := a.cardWork[hash]
 	a.mu.Unlock()
+
 	switch {
 	case w.Busy != "":
-		ui.Row(c.Key(key + "-work")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).Size(14, 14)
-			ui.Text(c, w.Busy).FontSize(sizeSmall).TextColor(k.text2).MinWidth(0)
+		ui.Row().Key(key+"-work").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Spinner().Style(style.Width(14), style.Height(14))
+
+			ui.Text(w.Busy).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.MinWidth(0))
 		})
 		return true
 	case w.Note != "":
-		ui.Text(c.Key(key+"-note"), w.Note).FontSize(sizeSmall).TextColor(k.warnText)
+
+		ui.Text(w.Note).Key(key+"-note").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
+		if w.Note == L.DisplayUnsupported() && key != "launcher" {
+			ui.Button(L.AppMirror()).Key(key + "-mirror").OnClick(func() {
+				for _, p := range a.launcherPhones() {
+					if p.hash == hash {
+						a.mirrorPhone(p)
+						return
+					}
+				}
+			})
+		}
 	}
 	return false
 }

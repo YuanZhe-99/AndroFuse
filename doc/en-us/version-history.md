@@ -1,5 +1,12 @@
 # Version History
 
+## v0.3.0 (local build, 2026-12-23)
+
+- The native launcher and quick panel share device selection, favorites, recent apps and open windows. New profiles open independent apps in separate windows. Existing preferences are preserved. Go 1.27.5, MyGo `v1.0.0-beta.15`, MyGo-UI `v0.1.1` and MyGo-Helper `v0.1.0` are pinned.
+- Isolated windows require an Android streaming grant and verified VDM membership. USB authorization is available from the phone menu where Android permits it. An incompatible deployment refuses the launch. AppGuard no longer requests screen power. Daemon protocol 3 adds an isolated display receipt.
+- The Companion adds authorized clipboard text, notification snapshots and inline replies, two-way inbox transfers and batch controls. Rust ABI stays at 6. The dependency lock updates `snow` to 0.10.3 and `serde_json` to 1.0.157. See [platform notes](platform-notes.md) for verification limits.
+- Windows shortcuts address a single device and application. The phone can select a read-only folder. Inbox uploads resume at the acknowledged offset within the five-minute in-memory retention window. Notification refresh is explicitly enabled for the current session.
+
 ## v0.2.6 (2026-11-30)
 
 - **Enhanced mode replaces Wireless debugging for paired phones**: a phone with Enhanced mode uses a USB cable or its Companion and UID 2000 daemon, never Wireless debugging by itself (`mayUseWirelessADB`); the three-way connection priority setting is gone. Activation asks for a USB cable first; when the phone's user turns Wireless debugging on for a one-time activation instead, AndroFuse turns it off again once the daemon runs (`adb_wifi_enabled 0`). Prompts to pair Wireless debugging are removed for phones with Enhanced mode; phones without the Companion keep Wireless debugging under Add a phone › Advanced.

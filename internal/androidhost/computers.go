@@ -53,17 +53,30 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 	now := time.Now()
 	h.mu.Lock()
 	alias := ""
+	var retired string
 	h.cfg.Computers = slices.DeleteFunc(h.cfg.Computers, func(c PairedComputer) bool {
 		if c.ID == id {
 			alias = c.Alias // pairing again keeps the name given here
+			retired = c.TokenHash
 			return true
 		}
 		return false
 	})
 	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, Name: strings.TrimSpace(req.ClientName), Alias: alias, TokenHash: tokenHash(tok), PairedAt: now, LastSeen: now})
+	srv := h.srv
+	shared := retired != "" && retired == tokenHash(h.cfg.Token)
+	if shared {
+		h.cfg.Token = ""
+	}
 	h.appendAuditLocked(fmt.Sprintf("paired with %q", req.ClientName))
 	h.saveConfigLocked()
 	h.mu.Unlock()
+	if shared {
+		_, _ = h.RotateToken()
+	}
+	if srv != nil && retired != "" {
+		srv.DisconnectComputer(retired)
+	}
 	h.notify()
 	return tok, nil
 }
@@ -143,11 +156,18 @@ func (h *Host) ForgetComputer(id string) {
 		return false
 	})
 	shared := h.cfg.Token != "" && gone.TokenHash == tokenHash(h.cfg.Token)
+	if shared {
+		h.cfg.Token = ""
+	}
+	srv := h.srv
 	h.appendAuditLocked(fmt.Sprintf("forgot computer %q", gone.shownName()))
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	if shared {
 		_, _ = h.RotateToken()
+	}
+	if srv != nil {
+		srv.DisconnectComputer(gone.TokenHash)
 	}
 	h.notify()
 }

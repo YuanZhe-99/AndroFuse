@@ -108,6 +108,15 @@ func daemonCopiesBroken(err error) bool {
 // the phone on USB.
 // Side effects: may run dex.StartDaemon on the phone.
 func (a *App) repairDaemon(ctx context.Context, d *daemonReach) error {
+	if d.st.DaemonProto >= companion.DaemonProtoApp {
+		jar, err := scrcpy.FindAppServer()
+		if err != nil {
+			return err
+		}
+		if err = a.sendDaemonFile(ctx, d, "app-server", jar); err != nil {
+			return err
+		}
+	}
 	if d.st.DaemonProto >= companion.DaemonProtoAV {
 		srv, err := scrcpy.FindCachedServer()
 		if err != nil {
@@ -182,17 +191,8 @@ func (a *App) daemonAudio(st companion.DeviceStatus, relayed bool) bool {
 // Side effects: closes ds on failure.
 func (a *App) startDaemonScrcpy(lib *core.Lib, sw *SessionWindow, ds companion.DaemonStreams, cfg scrcpy.LaunchConfig, also func(core.NV12Frame)) (*scrcpy.Session, error) {
 	var vSess *scrcpy.Session
-	cfg.OnFrame = func(f core.NV12Frame) {
-		if also != nil {
-			also(f)
-		}
-		if vSess != nil {
-			st := vSess.Stats()
-			sw.PushNV12(f, st.MeasuredFPS, st.AvgDecodeUs)
-		} else {
-			sw.PushNV12(f, 0, int64(f.DecodeUs))
-		}
-	}
+	cfg.OnDecoded = sw.decoded
+	cfg.OnFrame = also
 	if cfg.VideoSource != "camera" {
 		cfg.OnClipboard = sw.OnDeviceClipboard
 	}
@@ -311,15 +311,19 @@ func (a *App) daemonDesktopOpen(ctx context.Context, d *daemonReach, wantDeX boo
 	return ds, cfg, SessionModeDeXFallback, maxFPS, err
 }
 
-// daemonAppOpen opens startArg (`+<package>`) in its own chromeless flex display on d.
+// daemonAppOpen negotiates a verified display with the paired phone for this package.
 // Returns: the streams, the config, the FPS and size caps it asked for.
 func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string) (companion.DaemonStreams, scrcpy.LaunchConfig, int, int, error) {
-	if !d.st.DaemonTrustedDisplay {
-		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, 0, 0, errors.New("daemon trusted display unavailable")
+	if !d.st.DaemonTrustedDisplay || d.st.DaemonProto < companion.DaemonProtoApp {
+		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, 0, 0, scrcpy.ErrIsolation
 	}
 	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b.MeshHost, d.addr, false)
-	newDisp := fmt.Sprintf("%dx%d/%d", appWinInitW, appWinInitH, appWinInitDPI)
+	generation := scrcpy.NewGeneration()
+	w, h, newDisp := appSize(maxSize)
 	ds, err := a.openDaemon(ctx, d, companion.DaemonStreamRequest{
+		MaxSize:               maxSize,
+		Generation:            generation,
+		AppDisplayPolicy:      "isolated",
 		BitRate:               bitRate,
 		MaxFPS:                maxFPS,
 		Codec:                 codecStr,
@@ -331,6 +335,10 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 		Audio:                 a.daemonAudio(d.st, relayed),
 	})
 	cfg := scrcpy.LaunchConfig{
+		Generation:            generation,
+		AppReceipt:            ds.AppReceipt,
+		DisplayID:             ds.DisplayID,
+		MaxSize:               maxSize,
 		NewDisplay:            newDisp,
 		FlexDisplay:           true,
 		HideSystemDecorations: true,
@@ -339,8 +347,8 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 		MaxFPS:                float64(maxFPS),
 		CodecID:               codecID,
 		VideoBitRate:          bitRate,
-		InitialWidth:          uint32(appWinInitW),
-		InitialHeight:         uint32(appWinInitH),
+		InitialWidth:          uint32(w),
+		InitialHeight:         uint32(h),
 	}
 	return ds, cfg, maxFPS, maxSize, err
 }
@@ -380,15 +388,33 @@ func (a *App) daemonCameraOpen(ctx context.Context, d *daemonReach, facing strin
 // with open and shows it; when it does not run, it opens the activation dialog, which continues
 // with thenOpen (`openAs*`).
 // Side effects: progress and failures show on the phone's card (failText).
-func (a *App) launchDaemonSession(hash, failText string, thenOpen int, open func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error)) {
+func (a *App) launchDaemonSession(hash, pkg, failText string, thenOpen int, open func(ctx context.Context, d *daemonReach, lib *core.Lib) (*SessionWindow, *scrcpy.Session, int, int, error)) {
 	r, ok := a.RememberedFor(hash)
 	if !ok || r.Companion == nil {
 		a.notify(L.CompanionNotPaired())
 		return
 	}
-	fail := func(err error) { a.setCardWork(hash, cardWork{Note: a.failed(failText, err)}) }
+	fail := func(err error) {
+		note := a.failed(failText, err)
+		if errors.Is(err, scrcpy.ErrIsolation) || strings.Contains(err.Error(), "isolated display") {
+			note = L.IsolationUnavailable()
+		} else {
+			a.update(func() { a.deviceNotice = note })
+		}
+		a.setCardWork(hash, cardWork{Note: note})
+	}
+	var finish func()
+	if pkg != "" {
+		finish = a.beginAppLaunch(hash, pkg)
+		if finish == nil {
+			return
+		}
+	}
 	a.setCardWork(hash, cardWork{Busy: L.CardReaching(r.displayName())})
 	go func() {
+		if finish != nil {
+			defer finish()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		d, err := a.reachDaemon(ctx, hash)

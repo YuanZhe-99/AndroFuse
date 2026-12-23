@@ -13,8 +13,10 @@ pub mod wasapi_audio;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::AtomicU64;
+#[cfg(windows)]
+use std::sync::{Arc, atomic::Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// C ABI version spoken between Go (`internal/core`) and `androfuse-core`.
 pub const ABI_VERSION: u32 = 6;
@@ -23,7 +25,10 @@ static STATE: OnceLock<Mutex<Option<CoreState>>> = OnceLock::new();
 static NEXT_DECODER_ID: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(windows)]
-static DECODERS: OnceLock<Mutex<HashMap<u64, Mutex<mf_video::MfVideoDecoder>>>> = OnceLock::new();
+/// Each window keeps its decoder alive for the duration of a call, including during close.
+type DecoderRef = Arc<Mutex<mf_video::MfVideoDecoder>>;
+#[cfg(windows)]
+static DECODERS: OnceLock<Mutex<HashMap<u64, DecoderRef>>> = OnceLock::new();
 #[cfg(not(windows))]
 static DECODERS: OnceLock<Mutex<HashMap<u64, ()>>> = OnceLock::new();
 
@@ -142,11 +147,23 @@ fn state_lock() -> &'static Mutex<Option<CoreState>> {
 }
 
 #[cfg(windows)]
-fn decoders_map() -> &'static Mutex<HashMap<u64, Mutex<mf_video::MfVideoDecoder>>> {
+/// Returns the shared handle registry without locking any individual decoder.
+fn decoders_map() -> &'static Mutex<HashMap<u64, DecoderRef>> {
     DECODERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(windows)]
+/// Releases the registry lock before waiting on a window or its Media Foundation transform.
+fn decoder_for(handle: u64) -> Option<DecoderRef> {
+    decoders_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&handle)
+        .cloned()
+}
+
 #[cfg(not(windows))]
+/// Returns the empty registry shared by non-Windows shutdown paths.
 fn decoders_map() -> &'static Mutex<HashMap<u64, ()>> {
     DECODERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -361,6 +378,13 @@ pub unsafe extern "C" fn androfuse_free(ptr: *mut u8, len: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn androfuse_stop() {
     let _ = mesh::stop(None);
+    #[cfg(windows)]
+    {
+        let retired =
+            std::mem::take(&mut *decoders_map().lock().unwrap_or_else(|p| p.into_inner()));
+        drop(retired);
+    }
+    #[cfg(not(windows))]
     if let Ok(mut d) = decoders_map().lock() {
         d.clear();
     }
@@ -407,7 +431,7 @@ pub unsafe extern "C" fn androfuse_decoder_open(
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
                     };
-                    map.insert(id, Mutex::new(dec));
+                    map.insert(id, Arc::new(Mutex::new(dec)));
                     // SAFETY: Caller guarantees `out_handle` is non-null writable storage.
                     unsafe { *out_handle = id };
                     0
@@ -447,11 +471,7 @@ pub unsafe extern "C" fn androfuse_decoder_push(
         };
         #[cfg(windows)]
         {
-            let map = match decoders_map().lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            let Some(dec_lock) = map.get(&handle) else {
+            let Some(dec_lock) = decoder_for(handle) else {
                 return -2;
             };
             let mut dec = match dec_lock.lock() {
@@ -503,11 +523,7 @@ pub unsafe extern "C" fn androfuse_decoder_pull_nv12(
                 // SAFETY: Caller guarantees `dst` is valid for `dst_cap` writable bytes.
                 unsafe { std::slice::from_raw_parts_mut(dst, dst_cap) }
             };
-            let map = match decoders_map().lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            let Some(dec_lock) = map.get(&handle) else {
+            let Some(dec_lock) = decoder_for(handle) else {
                 return -2;
             };
             let mut dec = match dec_lock.lock() {
@@ -547,12 +563,13 @@ pub unsafe extern "C" fn androfuse_decoder_pull_nv12(
     .unwrap_or(-99)
 }
 
-/// Destroys a decoder opened via `androfuse_decoder_open` and releases its Media Foundation/D3D11 state.
+/// Retires the handle immediately and releases the decoder after the last outstanding call.
 #[unsafe(no_mangle)]
 pub extern "C" fn androfuse_decoder_close(handle: u64) {
-    if let Ok(mut map) = decoders_map().lock() {
-        map.remove(&handle);
-    }
+    let _retired = decoders_map()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&handle);
 }
 
 /// Starts a Windows Wi-Fi Direct / Miracast DeX receiver session on `rtsp_port` (0 = 7236).

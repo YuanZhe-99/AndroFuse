@@ -6,7 +6,7 @@
 
 | 项目 | 版本 / 标签 | 许可证 | 主要语言 | 核心复用 / 参考价值 | 已知限制与风险 |
 |---|---|---|---|---|---|
-| `egoist/mygo` | `v0.10.0` | MIT | Go | 原生 D3D11 UI（`package ui`）、`ui.Bitmap.UpdateYUV` NV12 GPU 着色器、`mygo_nowebview`、`MYGO_UNCAPPED`、`//mygo:native` Kotlin Android 构建 | Windows ARM64 走 D3D11；需在 Spike S1 实测多窗口与 `MYGO_UNCAPPED` 帧调度 |
+| `egoist/mygo` | `v1.0.0-beta.15` | MIT | Go | 原生 D3D11 UI（`package ui`）、`ui.Bitmap.UpdateYUV` NV12 GPU 着色器、`mygo_nowebview`、`MYGO_UNCAPPED`、`//mygo:native` Kotlin Android 构建 | Windows ARM64 走 D3D11；需在 Spike S1 实测多窗口与 `MYGO_UNCAPPED` 帧调度 |
 | `YuanZhe-99/Kyokai` | `v0.8.1`（`01321d7`） | AGPL-3.0-only | Go + Rust + Kotlin | 桌面 + Android 同仓结构、`internal/core` `LoadLibraryEx`/`purego` ABI 模式、`tools/checkdocs`、`tools/icon`、`internal/androidhost` | AGPL-3.0-only（同作者）；AndroFuse 采用 `GPL-3.0-only`，不复制 Kyokai 中 AGPL 的 RustDesk 代码 |
 | `Genymobile/scrcpy` | `v5.0.1` | Apache-2.0 | C / Java | `scrcpy-server-v5.0.1` 线协议、`--new-display`、`--flex-display`、`--start-app`、`/dev/uhid` 键鼠、`SET_DISPLAY_POWER`、原生 `win64` + `winarm64` | 普通 `--new-display` 在 One UI 7–8.5 上缺少完整 DeX 多窗口与最近任务；受限于手机硬件编码器并发上限 |
 | `EasyTier/EasyTier` | `v2.7.1`（`0d9c52b`） | LGPL-3.0 | Rust | 经 `easytier-ffi` 内置无 TUN 组网（`run_network_instance`、`delete_network_instance`、`collect_network_infos`、`get_error_msg`/`free_string`）；TOML `[network_identity]`、`[[peer]]`、`[[port_forward]]`、`[flags] no_tun` |

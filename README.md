@@ -17,7 +17,9 @@
 
 ---
 
-> **Current Progress (`0.1.0` — M0–M4 Engineering & CI Infrastructure):** Wired USB & encrypted TLS Wi-Fi ADB Phone Mirroring, Native Samsung DeX loopback (`SemWifiDisplayConfig`), 30-second USB→Wi-Fi hot handoff, chromeless `vd_system_decorations=false` Independent App Windows with 96×96 app icons, WASAPI audio, bidirectional clipboard, PNG/MP4 capture, on-demand Built-in Headless Android VM (`internal/vm`), optional TLS 1.3 Android Companion (`arm64-v8a`, 16 KB aligned APK verified on `Pixel_9a_API_36`), userspace EasyTier `--no-tun` cross-network helper (`internal/mesh`), Ed25519 bundle signing (`internal/bundlesig`), native PE checks (`tools/checkpe`), and dual-architecture GitHub CI/Release workflows are implemented. Remaining hardware/soak gates are tracked in [PLAN.md](PLAN.md) and [platform-notes.md](doc/en-us/platform-notes.md).
+> **0.3.0 development build**  The native launcher opens on the connected phone's app library. Search by name or package, right-click to pin an app or create a desktop shortcut, and switch phones from the sidebar. Click the Windows tray icon once for the quick panel, twice for the main window, or right-click for the menu.
+>
+> **Independent windows require Android approval.** The tested Fold 8 firmware cannot grant a new app-streaming association through its system shell. Independent windows on that device were exercised with a temporary test association. The desktop offers phone mirroring when enrollment is unavailable. See [platform notes](doc/en-us/platform-notes.md) for the exact test conditions and [PLAN.md](PLAN.md) for outstanding validation.
 
 [Project Plan (中文)](PLAN.md) · [Documentation (English)](doc/en-us/README.md) · [中文文档](doc/zh-cn/README.md)
 
@@ -29,11 +31,11 @@
 2. **Android Phone Mirroring (`Display 0`)**:
    - Direct Windows Media Foundation DXVA/D3D11 NV12 decoding straight into `ui.Bitmap.UpdateYUV` (`INV-04`, zero per-frame allocations), shared-mode WASAPI audio, bidirectional clipboard sync (`Ctrl+V` pre-sync), screen-off streaming (`SET_DISPLAY_POWER`), PNG screenshot (`SaveNV12AsPNG`), and zero-reencode fragmented MP4 recording (`MP4Recorder`).
 3. **Independent App Windows (`vd_system_decorations=false` + `--flex-display`)**:
-   - Extracts real localized app labels, `resizeMode`, and `96x96` PNG icons (`dexhelper apps`) into an App Launcher Grid; opens each Android app in a chromeless native Windows window with Snap Layouts 16 px-aligned scaling, taskbar/Alt+Tab presence, and hardware encoder headroom protection (`INV-01`).
+   - Uses localized app names and icons from the selected phone. On eligible Android 14+ devices, open the phone menu over USB and authorize streaming on the unlocked phone. Each app window verifies its virtual device and display group before launch. Windows can be docked, split or opened separately. Closing an app window does not change phone screen power.
 4. **Built-in Downloadable Headless Android VM (`internal/vm`)**:
-   - Optional on-demand provisioning under `%LOCALAPPDATA%\AndroFuse\vm\` using native host ABI (`arm64-v8a` on Win11 ARM64, `x86_64` on Win11 x64), booting headlessly (`-no-window`) so users without a physical phone can still run Independent App Windows.
+   - Optional on-demand provisioning under `%LOCALAPPDATA%\AndroFuse\vm\` using the host ABI (`arm64-v8a` on Windows ARM64, `x86_64` on Windows x64). The same streaming approval and display checks apply to a virtual phone.
 5. **Optional Android Companion APK & Cross-Network (`internal/companion`, `internal/androidhost`, `internal/mesh`)**:
-   - Base USB/Wi-Fi mirroring and DeX never require an APK (`INV-11`). Installing the optional `arm64-v8a` APK adds encrypted TLS 1.3 telemetry (battery, charging, temp), foreground app continuity, traversal-guarded SHA-256 file push, orphan display guard, and `_adb-tls-connect._tcp` dynamic port beaconing over LAN/VPN/userspace EasyTier (`--no-tun`, default off).
+   - USB and Wi-Fi mirroring and DeX work without an APK (`INV-11`). The optional ARM64 Companion uses authenticated TLS 1.3 over LAN, VPN or an opt-in EasyTier network. Enable additional access on the phone for clipboard text, notification snapshots and inline replies, resumable inbox uploads or read-only folder access. The per-file limit is 16 MiB.
 6. **Native ARM64 & x64 Verification & Release Signing**:
    - Enforces native PE `Machine` headers (`0xAA64` / `0x8664`) via `tools/checkpe`, Ed25519 helper bundle signing via `internal/bundlesig` + `tools/sign`, and same-user AF_UNIX NDJSON IPC via `androfuse-svc run` + `internal/localapi`.
 
@@ -50,7 +52,8 @@ cargo fmt --manifest-path core/Cargo.toml --all --check
 cargo clippy --manifest-path core/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path core/Cargo.toml --workspace
 cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisories
-go run ./tools/checkpe -dir build -arch arm64
+go run ./tools/checkpe -dir build/windows-arm64/bin -arch arm64
+go run ./tools/checkpe -dir build/windows-amd64/bin -arch amd64
 ```
 
 ## Acknowledgments & Referenced Projects
@@ -60,6 +63,7 @@ AndroFuse stands on the shoulders of these open-source projects and technical re
 | Project | License | How It Helped AndroFuse |
 |---|---|---|
 | **[MyGo](https://github.com/egoist/mygo)** | `MIT` | Native Direct3D 11 UI framework, `ui.Bitmap.UpdateYUV` NV12 GPU shader path, ARB localization (`mygo i18n`), and Windows/Android packaging |
+| **[MyGo-UI](https://github.com/YuanZhe-99/MyGo-UI)** and **[MyGo-Helper](https://github.com/YuanZhe-99/MyGo-Helper)** | `MIT` | Native shell and tray components, reactive view helpers, bounded file reads and atomic writes |
 | **[scrcpy](https://github.com/Genymobile/scrcpy)** | `Apache-2.0` | `scrcpy-server v5.0.1` wire protocol, `--flex-display`, `vd_system_decorations`, `/dev/uhid` pointer/keyboard injection, and raw audio streaming |
 | **[ScrcpyDeX](https://github.com/Aureliano021/ScrcpyDex)** | `Apache-2.0` | Research reference demonstrating rootless Samsung `SemWifiDisplayConfig` loopback DeX activation (`127.0.0.1:7236`) via UID 2000 `app_process` |
 | **[DX-Manager](https://github.com/maze-mei/DX-Manager)** | `MIT` | Reference for multi-session registries, One UI version probing, 30-second disconnect grace windows, and initial DPI ≥ 160 initialization rules |
