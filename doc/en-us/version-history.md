@@ -1,6 +1,6 @@
 # Version History
 
-## v0.3.0 (local build, 2026-12-23)
+## v0.3.0 (2026-12-23)
 
 - The native launcher and quick panel share device selection, favorites, recent apps and open windows. New profiles open independent apps in separate windows. Existing preferences are preserved. Go 1.27.5, MyGo `v1.0.0-beta.15`, MyGo-UI `v0.1.1` and MyGo-Helper `v0.1.0` are pinned.
 - Ordinary app windows can use an awake, unlocked phone without a Companion. On compatible Android 14+ phones the Companion includes screen-off consent in the pairing confirmation. Protocol 4 adds local enrollment and a common app window policy for USB, encrypted Wi-Fi ADB and Companion connections. Pairing leaves Wireless debugging unchanged. AppGuard never requests screen power.

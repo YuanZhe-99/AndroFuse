@@ -17,7 +17,7 @@
 
 ---
 
-> **0.3.0 development build**  The native launcher opens on the connected phone's app library. Search by name or package, right-click to pin an app or create a desktop shortcut, and switch phones from the sidebar. Click the Windows tray icon once for the quick panel, twice for the main window, or right-click for the menu.
+> **[AndroFuse v0.3.0](https://github.com/YuanZhe-99/AndroFuse/releases/tag/v0.3.0)**  The native launcher opens on the connected phone's app library. Search by name or package, right-click to pin an app or create a desktop shortcut, and switch phones from the sidebar. Click the Windows tray icon once for the quick panel, twice for the main window, or right-click for the menu.
 >
 > **App windows** work over USB or encrypted Wi-Fi ADB while the phone is awake and unlocked. On eligible Android 14+ devices, confirming the Companion pairing code on the phone also sets up screen-off access. The tested Fold 8 already had Android's app-streaming role. See [platform notes](doc/en-us/platform-notes.md) for the test conditions.
 
