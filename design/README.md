@@ -1,5 +1,7 @@
 # AndroFuse UI Redesign (V3 HTML Drafts)
 
+For the current task-based desktop prototype, open [应用与快捷面板](ui-redesign/index.html) or [the design guide](ui-redesign/README.md). The screens below preserve the V3 reference.
+
 Standalone HTML drafts for reviewing the next AndroFuse interface before the native MyGo views,
 the ARB catalogs and the docs change. Open [`index.html`](index.html) in a browser (`file://`
 works). [`common.css`](common.css) holds the tokens and components, [`common.js`](common.js) the

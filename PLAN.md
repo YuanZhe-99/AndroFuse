@@ -425,6 +425,19 @@ flowchart TB
   - [ ] **零闪亮**　从发请求前一直记录到最后一窗关闭后，保持用户原有 AOD 策略。双 OFF 组要求所有物理屏无非人工 ON、提交 ON 或 SF ON。同步高速摄像或光传感器覆盖内外屏，记录采样率、暗场基线、曝光、检出阈值和掉样。任何非预期发光失败，缺外部证据仍为未验收。手动唤醒不应被窗口反向熄灭。任何单次快照、全局 Awake、独立组、首缓冲或纯色编码帧均不能单独判定通过。
   - [ ] **交互与安全**　实际绘制连续变化，键盘、鼠标悬停/滚轮/右键、触摸、英文与中文 IME、旋转和双向缩放正确，不串窗或影响物理焦点。锁屏和安全内容遵循系统，测试用户切换、撤权、认证弹窗、设备重启前后、工作资料、拒绝外屏及单实例任务。关闭及断线后虚拟屏、设备、锁、转发、守护子进程和租约恢复基线，原有合法关联和用户电源状态不变。补 x64、Android 14–17 原生及至少另一家 OEM，按实际结果登记支持范围。
 
+### §9.5 前端重设计与 MyGo 1.0 迁移（先评审，后迁移）
+
+评审资产为 [本地交互原型](design/ui-redesign/index.html)、[交互规范](design/ui-redesign/interaction.md)、[入口迁移表](design/ui-redesign/feature-mapping.md)和[验证记录](design/ui-redesign/validation.md)。HTML 只作评审，不打包进应用。应用优先、独立窗口、状态栏快捷面板、手机授权边界与 §9.4 的显示策略分层处理。新原生设计以 **MyGo `v1.0.0` 正式版** 为目标，保留本项目的品牌和具体业务流程。
+
+2026-12-23 检查 Go 模块索引与远端标签，未找到 `github.com/egoist/mygo@v1.0.0`，最高为 `v1.0.0-beta.15`。当前主项目 Go 1.27.4、MyGo `v0.10.0`。`MyGo-UI v0.1.1` 使用 Go 1.27.5 与 MyGo `v1.0.0-beta.14`，`MyGo-Helper v0.1.0` 使用 Go 1.27.5 且无 GUI 依赖。两者均为独立 MIT 模块。本轮在临时 `-modfile` 中以 Go 1.27.5 和 beta.15 编译，组件库 10 个包测试通过，主应用在 `internal/androidhost/view.go` 遇到 `ui.Column(c)`、`c.Key`、`Fill`、`ui.Scroll` 等旧 API 错误。官方 `migrate-ui .` 只读预检列出 15 个文件、466 条待审提示，不能靠修改版本号完成。
+
+- [ ] **U0 版本基线**　正式标签可解析后核对 MyGo 的 `docs/ui/migration.md`、MyGo-UI 的兼容版本，统一 Go 工具链、CI、打包与本地说明，冻结当前 `TestViewsRender`、会话切换、帧率、内存、中文输入、托盘和 Android 伴侣基线。预发布版只用于独立兼容性试验，避免两个 MyGo 版本同时作为同一应用的 UI 类型来源。使用公共模块路径，禁止将本机 `replace` 或私有地址写入构建配置。引入共享代码时补 MIT 许可和对应声明。
+- [ ] **U1 窗口所有权**　先迁 `cmd/androfuse`、`internal/gui/{app,style,shell,icons,vendorlogo}.go`、`internal/androidhost/view.go`、图标工具和测试。以稳定 ID 绑定设备、包和会话。1.0 的 `func()` 只构建一次，用 `ui.NewSignal`、`ui.NewMemo`、`ui.Show/For/Dynamic` 和 `style` 属性完成增量更新。`OnClick/OnSubmit` 替代逐帧检查，输入草稿在所属窗口，后台用 `Context.Post` 或 `Window.Update` 发布快照，`ui.OnCleanup` 解绑。迁移前核对 1.0 的维护指南，更新本项目依赖旧 API 的操作说明。原生中英文继续走 ARB。
+- [ ] **U2 入口和快捷面板**　先接入 `chrome.DesktopShell`、`theme`、`forms`、`reactive` 的必要能力。`home.go/search.go/wizard.go/devices.go` 用 `ui.GridView`、`CellSize`、`Reorder`、`ContextMenu` 展示应用、收藏、最近和其他已开设备。`tray.go` 使用 `tray.ClickRouter` 和 `FlyoutHost`，每个挂载单独订阅，`Tray.Bounds()` 配合 `Screen.DisplayMatching(...).WorkArea` 定位，`SetSkipTaskbar`、`OnBlur` 与二次点击去抖。验证任务栏溢出区、焦点、不同 DPI、多显示器和原生右键菜单只弹一次。Windows 文件拖入由 `Window.OnFileDrop` 接收。
+- [ ] **U3 工作窗口**　`session_win.go`、`panes.go`、`input_map.go` 保留 Rust C ABI、原生 `Bitmap.UpdateYUV` 和 NV12 缓冲区所有权，不让每帧经过通用信号树。测试失焦、关闭、替换 Surface 和过期回调。保持有界返回、并排、停靠、真实遥测、最小化、摄像头及键鼠输入，独立应用与物理屏电源控制分开。等待 §9.4 的能力契约再启用锁屏交互。
+- [ ] **U4 协同与设置**　按入口表核对 `settings.go`、`network.go`、`companion_pair.go`、`daemon_session.go` 和手机端权限。目录访问、反向取文件、可恢复任务、通知订阅及回复、跨端剪贴板历史按真实能力逐项开放，服务返回或撤权时同步更新主窗口和快捷面板。`MyGo-Helper` 只在独立的 IPC、文件或更新任务中评估，前端迁移不改服务信任边界。
+- [ ] **U5 验收**　保留旧用户窗口偏好，覆盖无设备、离线、重连、权限拒绝、双机同名、USB / LAN / EasyTier 直连和中继、输入法、受保护内容、托盘急停。用 `ui.NewTester` 和 `uitest` 做英中、浅深、主窗/窄窗、浮层与手机折叠/展开测试，验证旧入口无遗漏。实测 Windows x64、原生 ARM64、Android 伴侣及长时间窗口切换，记录仍未实现或未验证的差异。
+
 ## 10. 关键验收标准与风险控制
 
 ### 验收硬门槛（任一未实测项严禁标为“已支持”）

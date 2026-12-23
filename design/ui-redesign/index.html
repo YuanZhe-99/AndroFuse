@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>AndroFuse · 应用</title>
+    <link rel="icon" href="assets/mark.svg" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="desktop">
+      <div id="shell">
+        <header id="titlebar"></header>
+        <aside id="sidebar" aria-label="侧栏"></aside>
+        <main id="main" tabindex="-1"></main>
+        <div id="windows"></div>
+        <div id="dock"></div>
+        <div id="mini"></div>
+        <div id="dragmask" hidden></div>
+        <div id="layer"></div>
+        <div id="popup"></div>
+        <div id="notice" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+    <noscript>此本地原型需要启用 JavaScript。</noscript>
+    <script src="assets/art.js"></script>
+    <script src="windows.js"></script>
+    <script src="devices.js"></script>
+    <script src="sharing.js"></script>
+    <script src="tray.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
