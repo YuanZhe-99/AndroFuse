@@ -15,7 +15,25 @@
 | `maze-mei/DX-Manager` | `v3.0.1` | MIT | C# + Kotlin | 多手机会话注册表、One UI 版本诊断（`ro.build.version.oneui`/`sem`）、Native DeX 30 秒重连宽限期、DPI ≥ 160 初始化规则、最多 3 个独立应用窗口、`overlay_display_devices` 回退、可选 Companion 守护清理与手机→PC 文件传输 | Native DeX 已在 One UI 9 / Android 17 验证；老版本 One UI 需走兼容路径或明确报错 |
 | `Keremerk/MyDeX` | `v0.3.0` | MIT | C# | One UI 7/8.5 下 `--new-display` 与 `overlay_display_devices` 的实际表现差异、Android 单路音频归属规则、明文 `adb tcpip` 安全风险说明 | 普通 `--new-display` 下 DeX 最近任务（`|||`）为空且应用默认全屏 |
 | `fabriciolima77/DeXter` | `v0.5.0` | GPL-3.0-or-later | C# + Java | 备用研究参考：`ScrcpyDeX` 回环激活 + `overlay_display_devices` 兼容模式 + 会话中途 USB 转 Wi-Fi 重连 | 单窗口托盘工具，葡萄牙语界面 |
-| `AndroMeld`（`catchingnow`） | 商业软件 | 专有闭源 | Web + Android | 浏览器内独立应用窗口、配对码、剪贴板/拖放/音频交互参考 | **闭源商业软件：** 仅作交互体验参考，严禁反编译、复制或分发任何源码与 APK |
+
+## 独立应用显示契约（2026-12-23）
+
+[v5.0.1 服务端](https://github.com/Genymobile/scrcpy/tree/v5.0.1/server/src/main/java/com/genymobile/scrcpy) 由 `video/NewDisplayCapture.startNew` 经 `wrappers/DisplayManager.createNewVirtualDisplay` 使用 shell 身份和编码 Surface 建屏。重置时 `start` 更换 Surface，`release` 释放显示。`control/Controller.startApp` 最多等待显示信息 1 秒。`device/Device.startApp` 使用 `NEW_TASK` 和 `ActivityOptions.setLaunchDisplayId`，带 `+` 时先强停。位置事件使用 `PositionMapper` 与当前虚拟屏 ID。非摄像头会话启动电源键要求 `powerOn && displayId == 0`。`BACK_OR_SCREEN_ON` 也可能独立发送电源键。
+
+API 34+ 独立应用默认请求掩码为 `0xfdcb`。位号来自 [`DisplayManager`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/hardware/display/DisplayManager.java)。适配器 `mFlags`、`DisplayDeviceInfo.flags` 与逻辑 `DisplayInfo.flags` 的含义和位布局不同。
+
+| 请求位 | 系统语义 |
+|---|---|
+| 0 `PUBLIC`、1 `PRESENTATION`、3 `OWN_CONTENT_ONLY` | 公开可见与演示资格。自有内容抑制自动镜像，自动镜像会清除 `OWN_DISPLAY_GROUP`。 |
+| 6 `SUPPORTS_TOUCH`、7 `ROTATES_WITH_CONTENT`、8 `DESTROY_CONTENT_ON_REMOVAL`、9 `SHOULD_SHOW_SYSTEM_DECORATIONS` | 触摸能力、旋转和内容生命周期。移除显示可能销毁任务。应用窗口不请求装饰，非受信任屏会被清除此位。触摸能力本身不授予注入权限。 |
+| 10 `TRUSTED`、11 `OWN_DISPLAY_GROUP`、12 `ALWAYS_UNLOCKED`、13 `TOUCH_FEEDBACK_DISABLED` | 本服务端从 API 33 起添加。shell 请求受信任或独立组均需 `ADD_TRUSTED_DISPLAY`。始终解锁的虚拟屏需要 `ADD_ALWAYS_UNLOCKED_DISPLAY`，有单独的锁屏策略，不授予受保护内容的采集权限。 |
+| 14 `OWN_FOCUS`、15 `DEVICE_DISPLAY_GROUP` | 从 API 34 起同时添加。独立焦点要求受信任。设备分组依赖真实的虚拟设备关联，仅设置标志无法创建关联。 |
+
+对照 `frameworks/base` 的 [14](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/services/core/java/com/android/server/display/)、[15](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/display/)、[16](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/services/core/java/com/android/server/display/)、[17](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/) 各 `r1` 标签。`DisplayManagerService` 合并虚拟设备默认值、整理标志，在通知映射器前绑定有效虚拟设备。未请求 `OWN_DISPLAY_GROUP` 时，Android 14 对虚拟设备自动添加设备分组，15 排除镜像，16–17 又要求受信任。16–17 清除非受信任屏的独立焦点，缺少两个分组位时移除 `ALWAYS_UNLOCKED`。`VirtualDisplayAdapter` 转换设备标志并处理显示电源请求。即使适配器保留两位，实际归组仍由 `DisplayGroup` 和 `LogicalDisplayMapper` 决定。
+
+14–16 的映射器优先独立组或命名组。17 在开启 `separate_timeouts` 且无布局组名时，[`DisplayGroupAllocator`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/DisplayGroupAllocator.java) 可预选已有主组（`REASON_FALLBACK=3`）。[`assignDisplayGroupIdLocked`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/LogicalDisplayMapper.java#1468) 在 `needsDeviceDisplayGroup` 为假时优先返回该预选值。例外分支要求存在设备关联且未要求独立组。这与 Fold 8 轨迹一致，厂商实现仍可能不同。
+
+[`PowerManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/PowerManagerService.java#1876) 将屏幕锁和 `wakeUpWithDisplayId` 映射到电源组。未关联显示且获准引发唤醒的屏幕锁可唤醒全部组。`userActivityInternal` 向组报告活动。`PowerGroup.updateLocked` 经 `DisplayPowerController` 请求显示电源。仅新增组也可能改变全局唤醒状态。`ActivityTaskManagerService`、`ActivityTaskSupervisor` 与 `WindowManagerService` 还限制任务放置和唤醒，`ActivityRecord.canTurnScreenOn` 可请求唤醒对应显示。[`KeyguardController`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/KeyguardController.java#188) 单独处理始终解锁的显示。[`VirtualDeviceManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java#609) 检查 `CREATE_VIRTUAL_DEVICE`、调用用户和包、关联及配置类型。`VirtualDeviceImpl` 检查所有者，提供窗口策略和默认标志。单独安装普通 APK 不会获得这些权限。
 
 ## 核心技术结论
 

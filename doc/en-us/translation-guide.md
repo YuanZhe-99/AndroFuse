@@ -8,6 +8,9 @@ Authoritative English → Simplified Chinese glossary for AndroFuse documentatio
 | Android Phone Mirroring | Android 手机镜像 | Primary display (`display 0`) stream |
 | Independent App Windows | 独立 APP 窗口 | Per-app native Windows window on virtual display |
 | Virtual Display | 虚拟显示 | Android `DisplayManager` / `scrcpy --new-display` screen |
+| Display group | 显示组 | Actual `DisplayInfo.displayGroupId`, independent of the requested flags |
+| Power group | 电源组 | `PowerGroup` with its own wakefulness state |
+| Virtual device | 虚拟设备 | Android `VirtualDeviceManager` device associated with one or more displays |
 | Simulated Display | 模拟显示 | Android `overlay_display_devices` fallback |
 | Native DeX Loopback | 原生 DeX 回环 | `SemWifiDisplayConfig` `127.0.0.1:7236` activation |
 | Miracast Sink | Miracast 接收端 | Wi-Fi Direct + RTSP + RTP/MPEG-TS + UIBC |

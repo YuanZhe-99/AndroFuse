@@ -27,7 +27,6 @@ Every reused or adapted component retains its upstream license text and attribut
 - **Simple Icons** phone makers' marks (`internal/gui/assets/logos/`: Samsung, Google, Xiaomi, Huawei, Sony, LG, Lenovo, ASUS) — CC0 1.0. Each mark is a trademark of its owner, used only to identify a phone's maker (nominative use, no affiliation or endorsement implied) and removed if its owner asks; see `internal/gui/assets/logos/SOURCES.md`.
 - **Keremerk/MyDeX** (virtual display behavior findings) — MIT License.
 - **fabriciolima77/DeXter** (fallback research reference) — GPL-3.0-or-later License.
-- **AndroMeld** (`catchingnow`) — Proprietary commercial product; referenced strictly at a functional/UX level. No APK, bytecode, source code, or asset from AndroMeld may ever be copied, decompiled, or redistributed.
 - **YuanZhe-99/Kyokai** — AGPL-3.0-only (same author). Only architectural patterns and author-owned scaffolding are adapted; no AGPL RustDesk vendored code is copied into AndroFuse.
 
 ## Trademarks

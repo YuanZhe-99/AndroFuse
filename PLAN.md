@@ -17,7 +17,7 @@
 | 操作系统支持 | **Windows 11 `x64` 与原生 `ARM64`**（同等首版硬门槛）；Windows 10（`19045+`）在 M4 评估并实测 | 不得以 `x64` 转译运行宣称 `ARM64` 支持；自检模块内置 `IsWow64Process2` 检测 |
 | Android 支持范围 | Android 11–17（基础镜像与独立窗口）；Samsung DeX 重点覆盖 One UI 5.1–9；Companion APK 目标 `minSdk 26` / `arm64-v8a` / 16 KB 对齐 | 与 MyGo `v0.10.0` 及 `scrcpy v5.0.1` 能力对齐 |
 | 整体开源许可证 | **GPL-3.0-only**（与 `Easytier-MyGo`、`Nextcloud-MyGo`、`WSLPilot`、`Kotomo` 一致） | 兼容 MIT（MyGo、DeXDesk、DX-Manager、MyDeX）、Apache-2.0（scrcpy、ScrcpyDeX、adb）、BSD-3-Clause 与 GPL-3.0-or-later（DeXter）；绝不直接复制 AGPL 或商业闭源源码 |
-| 上游安全边界 | 仅作设计参考：`AndroMeld` | **严禁**反编译、复制或重分发 `AndroMeld` 的商业 APK、字节码、源码或资源 |
+| 上游安全边界 | 仅通过公开接口观察商业产品行为 | 严禁反编译、复制或重分发商业 APK、字节码、源码或资源 |
 
 ---
 
@@ -35,7 +35,6 @@
 | **DX-Manager** (`maze-mei/DX-Manager`) | `v3.0.1` | MIT | C# + Kotlin | 多手机会话注册、One UI 版本探针（`ro.build.version.oneui`/`sem`）、Native DeX 30 秒断线宽限复用、DPI ≥ 160 初始化规则、独立应用槽位、`overlay_display_devices` 回退、可选 `DX Companion` 负责手机→PC 传输与异常显示清理 | Native DeX 已在 One UI 9 / Android 17 验证；老版本或非标准固件需走回退路径并给出诊断证据 |
 | **MyDeX** (`Keremerk/MyDeX`) | `v0.3.0` | MIT | C# | 验证了 One UI 7/8.5 下 `--new-display` 的边界：普通虚拟屏下 DeX 最近任务（`|||`）为空且应用强制全屏；揭示 Android 全局音频单流归属与 `adb tcpip` 明文风险 | 普通 `--new-display` 只能作“虚拟桌面回退”或“独立 APP 窗口”，不可冒充完整 DeX |
 | **DeXter** (`fabriciolima77/DeXter`) | `v0.5.0` | GPL-3.0-or-later | C# + Java | 备用研究参考：融合 `ScrcpyDeX` 回环、`overlay_display_devices` 兼容模式及会话中途 USB 拔线转 Wi-Fi 续接 | 仅单托盘入口且为葡萄牙语；思路可供 M2 借鉴 |
-| **AndroMeld** (`catchingnow`) | 商业闭源 | 专有 | Web + Android | 独立 APP 窗口交互、无感配对码、双向剪贴板、文件拖放与音频融合的用户体验标杆 | **严格禁止源码/APK 逆向或重分发** |
 
 ---
 
@@ -75,7 +74,7 @@
 | `INV-10` | **原生 ARM64 硬门槛** | `windows/arm64` 构建中的所有 EXE、DLL、捆绑 `adb` / 工具链均须为纯原生 ARM64 PE，CI 自动校验并内置运行时 WOW64 转译告警 |
 | `INV-11` | **基础能力零 APK 依赖** | 基础 Miracast DeX 无需开启 USB 调试且无需 APK；基础 USB/Wi-Fi ADB 镜像、ADB Native DeX 与基础独立窗口无需安装 Companion APK；仅在触发增强能力时引导安装并取得用户授权 |
 | `INV-12` | **窗口级输入焦点隔离** | 多窗口并发时按窗口句柄 → `scid` / `display_id` 精确路由键鼠；Miracast 仅在指针位于画面区域且窗口激活时投递 UIBC，保留 Windows `Alt+Tab` / `Win` 快捷键；提供紧急释放组合键（`Ctrl+Alt+Esc`） |
-| `INV-13` | **开源合规与商业隔离** | 完整保留第三方开源署名与许可证文本；严禁复制或重分发 `AndroMeld` 商业代码或 APK |
+| `INV-13` | **开源合规与商业隔离** | 完整保留第三方署名与许可证文本，严禁复制或重分发专有代码或 APK。原始对照材料仅限仓库外临时目录 |
 
 ---
 
@@ -145,10 +144,10 @@ flowchart TB
 - 支持：USB / TLS Wi-Fi ADB、UHID 真键盘鼠标或触控模拟切换、设备音频透传、双向剪贴板同步、横竖屏自适应窗口大小、无边框全屏、PNG 截图与直存 MP4 录屏；
 - **亮屏 / 熄屏投屏开关**：通过 `SET_DISPLAY_POWER` 熄灭物理面板同时保持系统未锁屏（提示用户不要按物理电源键以免连带锁屏 DeX），断开时自动恢复亮屏。
 
-### 5.3 模式三：独立 APP 原生窗口（已对标 AndroMeld 在 `Pixel_9a_API_36` 完成重构验证）
+### 5.3 模式三：独立 APP 原生窗口（`Pixel_9a_API_36` 已验证，息屏方案见 §9.4）
 1. **真实应用图标与名称提取器（无需等待 APK 亦可工作）**：`server/dexhelper` `apps` 子命令（`ActivityThread.systemMain()` + `PackageManager` + `96x96` PNG 渲染）提取真实本地化应用名称、`resizeMode` 与高清 PNG 图标并过滤 WebAPK/十六进制哈希噪声；`internal/dex.ListAppsWithIcons` 落盘缓存并在 `internal/gui` 以 **独立应用启动器网格（App Launcher Grid）** 呈现，单点即刻启动；
 2. **无系统边框纯应用融合窗口（`vd_system_decorations=false`）**：默认以 16 像素对齐的 `640x1120/220` 竖屏比例启动 `scrcpy-server v5.0.1`（隐藏虚拟屏 Android 状态栏、导航栏与桌面壁纸），动态缩放按 `1.5×` 像素倍率（`16 px` 对齐）同步至 `TYPE_RESIZE_DISPLAY` 以保持清晰桌面级密度，通过 `TitleBarHidden` 将应用图标、应用名、返回/旋转/截图/录屏/静音与 Windows Snap Layouts 最大化按钮融入原生标题栏；
-3. **多窗口并发、Snap Layouts 与单实例迁移**：拖动或 Windows Snap Layouts 改变原生窗口宽高时按 `16 px` 对齐并防抖触发 `TYPE_RESIZE_DISPLAY`；通过 `+pkg` 避免与手机主屏锁死，并在启动器提示不可自由缩放应用（后续 M3 Companion 补充「迁回主屏」接力）。
+3. **多窗口并发、Snap Layouts 与单实例迁移**：拖动或 Windows Snap Layouts 改变原生窗口宽高时按 `16 px` 对齐并防抖触发 `TYPE_RESIZE_DISPLAY`。当前 `+pkg` 会先强停再启动，已有任务迁移与回退见 §9.4。
 
 ### 5.4 三模式并存真值表
 - **主屏镜像 + 独立 APP 窗口（≥2 个）**：允许并存，音频默认跟随当前激活或用户指定的窗口。
@@ -237,7 +236,7 @@ flowchart TB
 - **已完成**：
   1. **有线 + 无线双通道真实窗口闭环**：`internal/adb` 接入 TLS 无线 mDNS 发现/配对/直连、`MaskEndpoint`（`INV-08`）、`WakeScreen` 冷启动唤醒、`emulator-*` 识别与 `--user 0` 应用枚举；`internal/scrcpy` 接入 `PointerIDMouse`（分显示路由悬停/左键/右键/拖拽）、定点数滚轮、`InjectKeycode`/`InjectText` 与熄屏控制；
   2. **Rust `androfuse-core` C ABI v4 与桌面原生窗口验证**：桌面端 `androfuse.exe` 在 Fold 8 真机上实测验证了有线 USB 与加密 TLS Wi-Fi ADB 下的手机主屏镜像与 **Samsung Native DeX 桌面窗口**（`TestLiveFold8WirelessAndInteractiveDeX`：`id=27`、`1920x1080`、DXVA 硬解 `decode_us=3198`、动态 `Resize` 至 `1600x900`）；Miracast Sink 因触发 Win11 ARM64 高通网卡驱动 `BugCheck 0x0000007E` 已在代码层默认熔断并在界面移除入口；
-  3. **AndroMeld 对标「独立 APP 原生窗口」重构（`Pixel_9a_API_36` 实测通过）**：
+  3. **独立 APP 原生窗口重构（`Pixel_9a_API_36` 实测通过）**：
      - `server/dexhelper` 新增 `apps` 子命令，通过 `ActivityThread.systemMain()` + `PackageManager` 提取真实本地化应用名称、`resizeMode` 与 `96x96` PNG 图标并过滤 WebAPK/十六进制哈希噪声（`18/18` 实测通过），由 `internal/dex.ListAppsWithIcons` 落盘缓存并在 `internal/gui` 渲染为 **应用启动器网格**；
      - `SessionModeApp` 默认启用 `544x960/200`（16 像素对齐）、`vd_system_decorations=false`、`flex_display=true` 与 `TitleBarHidden` 自定义应用标题栏（绑定应用 PNG 图标、名称、返回/旋转/截图/录屏/静音与 Windows Snap Layouts 最大化按钮），动态 resize 网格按 `16 px` 对齐并实测 `544x960 -> 720x1280`（`resizedAck=true`、DXVA `hw=true`、退出零残留）；
   4. **`androfuse-svc run` + `internal/localapi`**：Windows AF_UNIX NDJSON 守护服务，内置 `SIO_AF_UNIX_GETPEERPID` + Windows SID 同用户校验与启动期 `leases.json` 自动恢复；
@@ -338,6 +337,93 @@ flowchart TB
 ### §9.3 v0.2.6 增强协同与无线调试统一：待真机验证
 
 行为见 `doc/en-us/protocols.md` §8「Daemon feature level 2」与 `doc/en-us/architecture.md`，模拟器与 Fold 8（经 EasyTier）证据见 `doc/en-us/platform-notes.md`。仍待 Galaxy Z Fold 8 实测：下一个版本发布时，在 Fold 8 上经守护进程安装伴侣更新（模拟器上调试签名与发布签名均已通过）。
+
+### §9.4 独立应用息屏运行（2026-12-23，研究完成，尚未集成）
+
+**目标**　仅改变 `SessionModeApp`。手机已息屏时冷启或迁移已有任务，两块物理面板均不得闪亮。亮屏启动后按电源键，窗口应持续渲染并响应输入，可并行、多次缩放、重置、断线重连。手机仍可独立锁定、唤醒、解锁。关闭任一窗口只回收该会话，最后一窗关闭后尊重手机此刻的用户选择。遵守 `INV-01/03/04/05/07/08/09/10/12/13`。禁止全局唤醒、强制睡眠、先亮后关、调低亮度、遮罩、循环唤醒、代解锁或采集受保护内容。
+
+**决策**　先把守护器改成默认不干预电源，再给共享组设备增加可选的 **VirtualDeviceManager（VDM）关联显示**，复用 scrcpy 编码 Surface 与控制协议。普通虚拟显示在已证实隔离的系统上仍是低成本路径。Fold 8 的普通路径不可承诺双面板 OFF 时可用。VDM 原型已证明显示与传输可行，首次授权、锁屏期间的访问边界和产品可部署性仍是发布阻塞项。未通过时明确提示当前设备无法安全息屏运行，允许用户自行亮屏后继续。不得自动降级为旧唤醒策略。
+
+#### 9.4.1 已定位的调用链和实机证据
+
+依据为 `main@204bcd6`、版本 `0.2.6`、固定 `scrcpy-server v5.0.1`。详见[双语实测记录](doc/zh-cn/platform-notes.md)与[逐版本源码依据](doc/zh-cn/upstream.md)。数据来自本项目代码与独立原型。时间和组号是观测样本，不写入业务判断。
+
+1. **直连**　`internal/gui/runtime.go:LaunchAppWindow` 组装 `+pkg`、`640x1120/220`、flex、无系统装饰。`internal/scrcpy/session.go:StartADB → BuildServerArgs` 推送会话副本，建立 `adb forward`，独立应用 `power_on=false`。握手后 `StartFromConns` 打开解码器并立即发送 `protocol.go:EncodeStartApp`（类型 16，1 字节长度）。`serverLogWriter` 解析新显示，`gui/session_win.go:startADBAppGuardAsync` 等待 ID 后经 `internal/dex/appguard.go:StartAppGuard` 启动 `Main appguard`。**启动包与守护器并发，现有组检查晚于发包和取锁。** `internal/adb.Client.WakeScreen` 的 `224` 位于 `internal/dex/dex.go:StartNativeLoopback`，不在此路径。Rust `scrcpy.rs`、`mf_video.rs`、`internal/core` 负责帧和硬解，不发手机电源命令。
+2. **增强协同**　无线且已有伴侣绑定时 `LaunchAppWindow` 可转入 `LaunchDaemonAppWindow`。`daemon_session.go:daemonAppOpen → openDaemon → companion.OpenDaemonStream` 经 TLS `daemon.open/ctrl`、`internal/androidhost/host.go`、`internal/androidbridge/power_android.go`、`android/Daemon.kt:TX_OPEN_SESSION` 到 `Daemon.java`。`isAppMode` 时同样 `power_on=false`。`start_app=` 作为服务端参数在 v5.0.1 仅触发未知参数警告，实际启动仍由 `startDaemonScrcpy → StartFromConns` 发类型 16。日志异步附加守护器，缺日志时按新增同名显示猜测 ID（并发竞态）。守护器可比直连更早取锁，不得把直连时间顺序硬套到守护进程。
+3. **建屏和首帧**　`NewDisplayCapture.startNew` 经 `wrappers/DisplayManager.createNewVirtualDisplay` 直接创建 VirtualDisplay。`Controller.startApp` 等待显示映射，`Device.startApp` 遇 `+` 先 `forceStopPackage`，再 `NEW_TASK + setLaunchDisplayId`。Activity 提交缓冲区、窗口可见、编码器输出和 PC 解码是四个不同事件。`Controller` 仅在 `powerOn && displayId==0` 执行启动电源键。还要防止应用的 `turnScreenOn`、`BACK_OR_SCREEN_ON`、显式电源键、输入焦点回落到默认屏或关闭时恢复面板。禁止在组未确认时先启动目标活动。
+4. **实测因果**　原实现先取 CPU 锁、`SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP`，再 `userActivity`，最后 `queryDisplayGroupId`。反射失败返回 0，初始对象缺失又可保留 `shared=false`。Fold 8 上 `dumpsys display`、`PowerGroup`、锁的 `displayId/powerGroupId` 独立证明真实共享。以计算器 `wm_create_activity` 为零，双面板 OFF 的直连显示 50 在 +147.63 ms 提交首缓冲，+564.55 ms 取亮屏锁，+565.04 ms 组 0 因同名锁唤醒，+577.58 ms `wakeUpWithDisplayId`，+584.82 ms 内置屏 ON。带 `--display-id` 的命令仍作用于该屏所属组。单独执行该命令也会亮屏。退出时已有锁释放，手机仍锁定且亮着，`goToSleep` 尝试不保证恢复。
+5. **二次唤醒**　`AppGuard.java:onDisplayChanged` 监听目标虚拟屏，180 ms 后重取锁和刷新活动，再过 160 ms 可命令唤醒。亮屏启动显示 56 后发送 `KEYCODE_SLEEP`，物理屏 OFF 后 +205.01 ms 重取唤醒锁，+238.85 ms 物理屏重新 ON，不需要命令。单独触发无亮屏锁的延迟恢复路径，约 357 ms 后组 0 也会被命令唤醒。初始化分支还有直接命令。任务检查 600/1500 ms、栈变动防抖、恢复最近任务和重启包也会重新触发 Activity 策略。`stallGuard` 在 3 秒无首帧或输入后 1.5 秒无新帧时请求重置，最短间隔 5 秒。Go 与 Daemon 的重置日志和 flex 请求分别延迟 150/500 ms 对目标屏 `power-off/power-reset`。后者可扰动显示状态，未见其导致本轮首次物理 ON。旧版关闭物理面板曾冻结虚拟屏，见 v0.2.4 历史记录，本轮未重复强关面板。
+6. **桌面与空闲复核**　MyGo 临时启动器走真实 `LaunchAppWindow`，原显示 59/组 0 亮屏，原型显示 60/组 30 双 OFF、缩放至 `608x1088` 后硬解计数 39→92，退出后租约清空。独立组 28 无锁和组 29 被动持锁分别空闲至少 44 秒后均正常响应。优先选无锁，离电深睡仍需验证。所有时间线均排除人工碰触的采样段。
+
+#### 9.4.2 可复现的变量与路线选择
+
+公共条件为同一台 Fold 8、UID 2000、非 Root、锁屏、H.264、无音频、`power_on=false`。数字为 `VirtualDisplayConfig` 请求掩码和 `dumpsys display` 适配器 `mFlags`，非 `DisplayInfo.flags`。除 A 外不取唤醒型锁。虚拟屏 `committedState=UNKNOWN` 时以 SF、焦点及变化帧交叉核实。B 的 DOZE 对照能出 79 帧，但两块物理屏真正 OFF 时为零。不能将 DOZE 或 `mWakefulness=Awake` 直接翻译成物理亮灭。
+
+| 组别 | 创建方式与请求 → 生效 | OWN / DEVICE / FOCUS 请求 | 实机结论（均从双面板 OFF 启动） |
+|---|---|---|---|
+| A | 普通 `0xfdcb → 0xfdcb`，当前守护器 | 是 / 是 / 是 | 组 0 被唤醒，外屏与虚拟屏 ON。Go + DXVA 四检查点累计 21/63/71/111 帧 |
+| B | 普通 `0xfdcb → 0xfdcb`，无守护器 | 是 / 是 / 是 | 组 0，虚拟屏 OFF，任务存在但无窗口焦点，零帧。仅 CPU、CPU 加用户活动、CPU 加无唤醒位亮屏锁也均零帧 |
+| C、D | 普通 `0x7dcb → 0x7dcb`、`0x3dcb → 0x3dcb` | 是 / 否 / 是、否 | 均组 0，虚拟屏 OFF，零帧。单删 DEVICE 或再删 FOCUS 均无效 |
+| E | 同 C，仅隔离后定向唤醒 | 是 / 否 / 是 | 组 0，正确跳过命令，零帧。另在已隔离显示 34 和 46 发单次定向命令，无组 0 唤醒，未证明能从独立组深睡恢复 |
+| F | 普通私有 `0x65ca`，无分组位 | 否 / 否 / 是 | 组 0，`NEVER_BLANK` 与 SF ON，无焦点零帧。去 PUBLIC `0x7dca`、去 PRESENTATION `0x7dc9`、去 ALWAYS_UNLOCKED `0x6dcb`、仅 DEVICE `0xf5cb` 均仍共享且零帧 |
+| V1、V2 | VDM `0x05cb` 或 `0x65cb → 0xe5cb` | 否 / 否 / 否或是 | 组 11、12，独立供电 ON，手机锁定时任务 `RESUMED`，`visibleRequested=false`，无窗口焦点零帧。定向唤醒也未改变结果 |
+| V3 | VDM `0x15cb → 0xf5cb`，无主动唤醒 | 否 / 否 / 否 | 自动增加设备组、独立焦点和触摸反馈禁用。显示 32/组 13，组 0 Dozing，双面板 OFF，虚拟屏 ON。键、数字文本、鼠标主键、缩放、再次按键后的新增帧 19/19/28/21/20，累计 162 帧。Go + DXVA 复测显示 51/组 23，30/67/88/115 帧 |
+| V4 | VDM `0x1dcb → 0x7dcb` | 是 / 否 / 否 | 仍有虚拟设备归属，但显示 33 回组 0，虚拟屏 OFF、零帧。VDM 对象本身不足以证明隔离 |
+
+**关键机制**　API 34+ 上游同时请求 OWN 与 DEVICE。无关联时系统日志明确忽略设备组关联，位仍可保留。Android 14–16 映射通常优先 OWN。Android 17 的 `separate_timeouts=true`、空布局组名和 `REASON_FALLBACK=3` 可使映射器预选现有主组。在 `needsDeviceDisplayGroup=false` 时该预选值可优先于 OWN。实机标志、原因码、VDM 加回 OWN 的反例均符合此解释，未读取厂商私有实现。V3 使用真实关联、受信任且仅自有内容的虚拟屏，明确不请求 OWN、DEVICE 或 AUTO_MIRROR，由系统补齐设备组。不要按机型或版本硬编码组号。
+
+**锁屏边界**　V3 复用现有 scrcpy 的显示级 `ALWAYS_UNLOCKED`，虚拟设备参数仍为默认 `mLockState=0`。它允许获准的虚拟屏在物理锁屏显示时单独可用，不能作为身份验证。仅限系统授权、用户在已解锁手机上明确许可的电脑和范围。不得扩大到其他用户、工作资料或安全文件夹。未授权、设备策略不允许、重启后尚未首解锁、凭据存储不可用或权限撤销时，停止输入和视频并等待用户。若产品要求所有虚拟屏也同步锁定，V1 是边界，锁定期间不提供可操作内容。严禁发送解锁事件、修改锁屏配置、请求安全采集、放宽系统活动策略或绕过 `FLAG_SECURE`。
+
+| 路线 | 最低范围、权限与部署 | 兼容、并行、功耗和代价 |
+|---|---|---|
+| 现有普通屏 + 被动守护器 | `VirtualDisplay` API 19，指定启动屏 API 26，本版受信任分组从 API 33；UID 2000 需系统授予相应显示权限，无需 APK 或新增串流关联 | 旧 API 36 AVD 有隔离记录，Fold 8 双 OFF 失败。按窗一屏，低改动，只有隔离与画面验证同时通过才可采用 |
+| **关联 VDM + 保留 scrcpy 编码器** | API 33 有系统接口，首轮以 34–37 为目标，先做 37。需本用户本包的有效 CDM 应用串流关联、`CREATE_VIRTUAL_DEVICE`、`ADD_TRUSTED_DISPLAY`、显示级策略另需 `ADD_ALWAYS_UNLOCKED_DISPLAY`，输入需 `INJECT_EVENTS`。本机已持角色的 UID 2000 通过，无需额外 APK 才能建屏。远程仍依赖伴侣与守护进程 | 本机同一测试关联下每窗一设备一屏，双路通过。其他 ROM 及首次授权未知。独立电源组和编码器按窗耗电，关闭即销毁，改动集中在创建、鉴权、协议与打包 |
+| dexhelper 自建 VDM/普通屏，原版服务端捕获指定 `display_id` | 版本与权限随上述创建方式，普通建屏不会改变分组。UID 2000 需捕获与输入权限，直连可无 APK | 仅在定制服务端无法维护时验证。需持有生产 Surface 或中间消费者，重测二次捕获、独立输入映射与缩放 ACK，额外合成、延迟和生命周期成本，中高，未实测 |
+| 自管 Surface + MediaCodec | `createInputSurface` API 18、虚拟显示 API 19、任务定向 API 26、分组仍依赖 33+ 能力。相同权限，直连无必需 APK | 每窗一个编码器，避免读回。自行实现 CSD、关键帧、尺寸、重置、旋转、控制及退出，高成本。没有独立分组收益，未实测 |
+| 系统授权的伴侣持有 VDM | CDM API 26 不能单独提供串流。需 API 33+ 合格角色、合法关联及用户批准，普通第三方 APK 安装无此保证。不能借用 shell 的关联或令牌 | OEM/企业授权备选，需 APK、Binder 所有权和死亡处理，按窗释放，未验证普通发行可用性 |
+| 面板电源或 OEM 私有控制 | `SurfaceControl` 无可承诺的公开最低版本，shell 能力依 ROM，无 APK 也可能被拒 | 已有冻结和恢复风险，干扰折叠屏及其他窗口。禁止作为生产回退。仅使用受支持且不改变物理电源的厂商隔离能力，未发现可移植替代 |
+
+#### 9.4.3 分阶段实施，按依赖顺序完成
+
+以下均为待实现设计。A–E 和 V 系列仅为实验编号。不要把诊断脚本、测试关联或开发机状态发布到客户端。
+
+- [ ] **P0　先封住所有主动唤醒入口**（独立提交，后续共用）。在 `server/dexhelper/src/com/androfuse/dexhelper/{AppGuard,Main,Daemon}.java` 建立 `UNKNOWN / SHARED / ISOLATED` 三态。先验证存活的会话拥有该 `TYPE_VIRTUAL` 显示，再用 `Display.getDisplayInfo` 读取实际组，枚举默认及全部内置屏组。查询失败、负值、显示消失、所有者不符或关联未完成均为 UNKNOWN。组相同为 SHARED，组号大于零不足以证明隔离。保留 `AFAPP1` 兼容解析，不把 `shared=false` 升格为隔离证据。
+  - [ ] 删除应用模式启动亮屏锁、`ACQUIRE_CAUSES_WAKEUP`、`userActivity`、`cmd power wakeup`、重取锁、延迟兜底和关闭时全局 `goToSleep`。先验证无锁生命周期，确需保活时只在活跃会话持有限时 CPU 锁。独立组超时另测无唤醒位的显示锁，默认不取。监听显示变化、设备移除和任务事件，状态改变时取消待执行任务，禁止循环唤醒。
+  - [ ] 保留有限返回和 Home/Recents 拦截。任务恢复只针对本会话已验证的 taskId，移除按包名从其他窗口或物理屏抢任务的可能。锁定、撤权或显示丢失时禁止 `startActivityFromRecents` 和重启包。`internal/gui/{runtime,panes,session_win}.go` 对应用去掉 `ScreenOffCap` 面板菜单和关闭恢复，控制侧拒绝面板电源、POWER/WAKEUP/SLEEP、`BACK_OR_SCREEN_ON`，镜像、原生 DeX 和虚拟桌面保持原行为。
+- [ ] **P1　验证授权可部署性**（与 P0 并行，阻塞默认开启）。由手机端区分系统服务存在、权限、关联所有权、用户已解锁过、`ScreenShare`、许可范围和系统策略。先在无既有角色的干净 AVD、再在干净真机验证合法授权、取消、撤销、重启和升级。UID 2000 不代表已有角色。测试用 `cmd companiondevice associate` 不做生产授权，禁止借用、枚举后擅选或删除其他程序的 shell 关联。无法可靠证明归属时返回不可用。记录用户授权与撤销路径，无合规途径则仅开放已授权部署。
+- [ ] **P2　建屏原型产品化**（依赖 P0、P1）。以 v5.0.1 源码可复现构建仅用于独立应用的扩展，改 `video/NewDisplayCapture` 的创建与释放点，新增设备所有者对象，保留 `SurfaceEncoder`、原 Surface、`DisplayMonitor`、`PositionMapper`、`Controller` 和流格式。直连和守护进程调用相同代码。每窗一个 VDM 设备、一个显示、一个编码器，拒绝 `null` Surface、失效 Binder、错误用户或权限，关闭顺序为停止输入及回调、释放显示、关闭设备、释放编码器和 CPU 租约。每步幂等，建屏中途异常也要执行。
+  - [ ] 测试入口使用 shell 上下文与正确的 `AttributionSource`，经 `virtualdevice` 系统服务、`VirtualDeviceManager.createVirtualDevice(associationId, params)`、`VirtualDevice.createVirtualDisplay(config, executor, callback)`。`VirtualDisplayConfig.Builder(name,w,h,dpi).setSurface(encoderSurface)`，保留 `PUBLIC | PRESENTATION | OWN_CONTENT_ONLY | SUPPORTS_TOUCH | ROTATES_WITH_CONTENT | DESTROY_CONTENT_ON_REMOVAL | TRUSTED`，仅已授权策略增加 `ALWAYS_UNLOCKED`。不要把 `0xf5cb` 生效值当作请求。14–17 按签名与能力探测，缺失立即释放。对照默认锁态、按窗设备和不同配置，勿设置全局剪贴板共享或跨资料匹配。
+  - [ ] `tools/fetchdeps`、`tools/builddex`、打包脚本、CI、`internal/scrcpy/protocol.go`、`internal/dex/dex.go`、`Daemon.java` 的固定摘要与副本修复须区分原版和扩展版。固定来源、补丁、许可、构建版本、独立文件名及校验值。不得跳过签名、属主或哈希检查。保留原版给其他模式，避免并发覆盖和 `cleanup=true` 误删共享文件。无需改 Rust ABI v6。
+- [ ] **P3　握手和启动顺序**（依赖 P2）。在 `internal/scrcpy/{session,protocol}.go` 拆分握手与发包。先接通视频、控制和可选音频，开始排空视频并等待可信建屏回执，再发一次类型 16。不要等待应用首帧才发启动包，也不要在服务端等待客户端连流之前等待建屏。保留旧握手和视频头。缺回执、超时、未授权、组共享或未知时不得发送启动包或输入。默认 `pkg`，已运行任务检查原显示与所有者，迁移及关闭可能丢状态时先告知。`+pkg` 只用于明确同意的重启，失败不可静默强停。
+  - [ ] 新增带版本的应用会话回执（建议 `AFAPP2`），含 `session_id`、`generation`、`backend`、`display_id`、可空 `group_id`、`isolation`、`policy` 和 `reason`。只接受当前子进程/已认证控制端匹配的一次回执。用实际设备归属和当前拓扑校验，移除 `findNewScrcpyDisplayId` 的同名猜测。串流中拓扑变化立即停控、重新核验或终止。进程启动和组确认分别限时，记录设备事件和主机首帧耗时。失败原因本地化，详细信息只进脱敏诊断。
+  - [ ] `internal/companion/{protocol,transport}.go`、`internal/androidhost/host.go`、`internal/androidbridge/{power,power_android}.go`、`android/Daemon.kt`、`Daemon.java` 同步提高功能级别并协商 `app_display_v2`。在 `TX_OPEN_SESSION` 末尾追加可选字段，版本和 `dataAvail()` 双重校验。`daemon.open` 传 `app_display_policy` 与 `generation`，响应带已核验的回执。守护器先连齐子进程套接字并排空元数据，再回 Binder。`daemon.ctrl` 继续校验发起方令牌摘要和接入时限。旧守护器不得收到会忽略新策略的息屏请求。删除冗余 CLI `start_app=`，显式测试一窗仅发一次启动包。
+- [ ] **P4　生命周期与传输**（依赖 P3）。`internal/dex/appguard.go`、`internal/lease/lease.go`、`internal/gui/{session_win,daemon_session,companion_pair,runtime}.go` 以会话和代次管理 `creating → verified → launching → streaming → closing`。发布实际显示 ID 后更新租约，禁止凭 ID 清理复用后的显示。停止输入，撤销定时器和监听器，关闭控制/音视频、Binder、进程、转发与租约。关闭、错误、进程死亡、撤权和断网共用清理路径。重连新代次重新查组、任务和授权，忽略迟到回调，禁止重复强停。不同窗口不共用电源状态。
+  - [ ] 关联后端默认禁用 ADB 和守护进程两处 `repowerVirtualDisplay`，以同屏 `setSurface`、尺寸 ACK 与变化帧恢复。首帧超时只允许一次受限采集重置，静止、受保护窗口或策略拒绝不反复重置。连续失败结束该窗口并告知，保留其他会话。对旧后端仅在能证明归属且独立、确有 SF 脱节时才评估单次虚拟屏恢复，禁止操作任何内置屏。
+  - [ ] 保留 EasyTier `no_tun`、本机环回转发、TLS 1.3、证书指纹、用户授权和默认离线。`companionRoutes` 会优先 ADB 转发及 LAN，测试必须用 `isMeshRoute`、`mesh.Manager.Info`、`Peer.Direct` 和实际流量辨别路由，不能根据已入网或存在 VPN 判断。手机端决定显示策略，桌面仅协商能力、画质、重连和提示。`daemonAppOpen` 当前没有把返回的 `maxSize` 放入建屏请求，核查初始尺寸与后续缩放对上限的执行。区分网络积压、静态帧和显示睡眠，不用网络超时触发电源命令。
+
+#### 9.4.4 只有模拟器时的复现和交接
+
+按顺序做以下工作。离线与模拟器可交付 P0–P4 的逻辑和协议，不得据此勾选 Fold 8 光学、首次授权或跨网实测。
+
+先读取 [27 组实机 CSV](tools/displayprobe/testdata/fold8.csv)，列定义见[平台验证记录](doc/zh-cn/platform-notes.md)。在没有手机的开发机上用 `Import-Csv tools/displayprobe/testdata/fold8.csv | Format-Table run,adapter,group,after_0,sf_virtual,focus,decoded,wake0_us,on_us` 对照。对 `J` 与 `V3` 应得到相同适配器掩码、不同归组。`V1` 和 `V3` 均独立，只有 V3 得到焦点和帧。`B-doze` 和 `B` 证明主屏环境显示状态是混杂因素。`B-wakelock` 与 `B-command` 分别定位独立唤醒源。用于回归时按相对时间重放，不依赖原始设备、任务编号或私有日志。
+
+- [ ] **离线重放**　从 `go test -v ./tools/displayprobe` 开始。`TestSharedAndUnknown` 覆盖非零内屏、保留 OWN 却在组 0 的虚拟屏、缺失组号、显示锁与组的关联。`TestIsolated` 覆盖全局 Awake、物理组 Dozing、独立组 Awake、虚拟提交状态 UNKNOWN、焦点和任务。用这些合成输入加测产品状态机，记录虚拟屏创建、启动、输入、重置、暂停、释放的调用顺序。对共享、未知、关联未定、空组、双内屏之一同组、权限不足、重复 ID、旧代次回调、并发错绑和首帧前断线，断言发包与电源副作用为零。允许的恢复动作必须只命中同代次已验证显示。
+- [ ] **AVD 基线**　优先 `Pixel_9a_API_36`，另建 API 37，按可用性补 API 34/35。使用可丢弃用户数据及测试包，记录镜像、ABI、`adb shell id -u`（要求 2000）、系统补丁和 `separate_timeouts`。不启用 Root。先执行 `go run ./tools/fetchdeps`、`go run ./tools/builddex` 和 `cargo build --manifest-path core/Cargo.toml --workspace`。单独连接一台 AVD 后运行 `ANDROFUSE_LIVE_EMULATOR=1 go test -count=1 -v ./internal/dex -run '^TestLiveAppWindowScreenOffAndBoundedBack$'`。此旧测只在多组时断言物理 ON，且使用 `+com.android.settings`，通过仅为历史基线。补成按显示和状态判定的测试。宿主没有 Windows 原生解码库时先测 Android 端和协议，不把收包当解码。
+- [ ] **重建对照**　检出 `Genymobile/scrcpy` 标签 `v5.0.1` 到仓库外，按 `server/build_without_gradle.sh` 用 JDK 17、SDK 36、AIDL、D8 构建临时副本。首轮仅替换 `NewDisplayCapture.startNew` 传入的 flags，其他配置一致。VDM 轮在同一处改为 P2 的关联创建，保留 `setCurrentVirtualDisplay`、新显示 ID 日志、监听与 `onNewVirtualDisplay`。在 `release` 的清理路径关闭设备。请求值和最终值分别记录。直接用测试覆盖层选择临时 JAR 和跳过 AppGuard，不改变生产摘要、设备守护进程副本或已安装应用。切换回官方 JAR 再现 A。按 A/B、B/C、C/D、C/E、V1/V3、V3/V4 单变量对比，除目标变量外保持包、初始状态、编解码和路由不变。
+  - [ ] **权限复现**　先核对 `service list`、`cmd companiondevice help`、`dumpsys package com.android.shell` 的 granted 权限及 `cmd companiondevice list 0`。只在获准的临时测试环境用系统 CDM 测试入口新建本轮专用、可精确撤销的 `android.app.role.COMPANION_DEVICE_APP_STREAMING` 自管理关联。此 ROM 帮助列出命名选项但实测解析旧式位置参数，先核对该版本 `CompanionDeviceShellCommand`。保留操作前后集合差，若不能唯一归属则停测，禁止使用现有 ID、批量撤销或为日常环境自动提权。没有角色、关联或安全锁屏限制时记录拒绝并测试回退。`cmd virtualdevice create-device` 要求不安全锁屏，不为测试降低锁屏强度。
+  - [ ] **服务端复现**　使用独立 `scid` 和临时路径，`app_process / com.genymobile.scrcpy.Server 5.0.1`，配置 `tunnel_forward=true video=true audio=false control=true video_codec=h264 video_bit_rate=8000000 power_on=false new_display=640x1120/220 flex_display=true vd_system_decorations=false clipboard_autosync=false`。转发 `localabstract:scrcpy_<8位十六进制scid>`，先接视频哑字节再接控制，读设备名和 codec，按协议 §1 解包。测试 `cleanup=false` 时由测试方回收副本。直连使用 `scrcpy.StartADB` 和 `Session.WaitVirtualDisplayID`，A 调 `dex.StartAppGuard`，B–E、V 系列跳过该调用或注入受控变体。现有 `StartFromConns` 会抢先发包，验证新握手时必须显式拆出，勿发两次。临时测试用 `go test -overlay`，映射和输出全部在仓库外。
+  - [ ] **采证**　`go run ./tools/displayprobe -t <传输号>` 在启动前、建屏、第一帧、输入、缩放、息屏、唤醒、关闭和异常退出后各采一次。`dumpsys activity displays` 在本 ROM 返回未知命令，改用 `activity activities`。`SurfaceFlinger --display-id` 只辅助识别硬件，电源用完整 SF 转储。按物理 ID/类型和组配对，不以打印顺序推断。虚拟设备列表须包含目标显示。比较 `window policy`、`window displays`、`input`、按显示任务、`gfxinfo` 与实际解码统计。不在设备上留常驻采样器。
+  - [ ] **时间线**　启动前开限时 `adb logcat -T 1 -b system -b main -b events -v epoch -v usec`，限 `LogicalDisplayMapper`、`DisplayManagerService`、`DisplayDeviceRepository`、`VirtualDisplayAdapter`、`PowerManagerService`、`PowerGroup`、`SurfaceFlinger`、`WindowManager`、`ActivityTaskManager`、`wm_create_activity`、`wm_task_moved`、`wm_activity_launch_time`、`screen_toggled`。不清空用户日志。以同包同显示同任务首次创建或迁移为零，追踪 `setTransactionState with the first frame`、亮屏锁标签、组唤醒原因和各内置屏 ON。桌面用独立单调时钟记录收到 session、首个非配置包、首帧解码和实际绘制。若需跨端对齐，用往返时间上下界记录误差。人工按键、系统通知、折叠或传输切换污染的样本单列。
+  - [ ] **重放负载**　测试包用只绘制移动条纹的 `View`，`postInvalidateOnAnimation` 持续更新。计数键盘按下、鼠标悬停、滚轮、触摸与 `onDraw`，不记键值或文本。发类型 0、1、2、3、21、17，再发一次输入。逐帧只统计 `80×140` 灰度缩略图的变化数与空间标准差。由应用自行开启 `FLAG_SECURE`，确保画面不再泄露，允许纯色、阻止或停止送帧。关闭、断流及失败均在 `finally` 释放测试专属关联、ADB forward、JAR、测试 APK 和临时环境显示抑制令牌。常亮显示原本开启时保持 DOZE 另测，不能计作双 OFF。原始数据限仓库外，仓库仅留匿名独立实验汇总。
+
+#### 9.4.5 远程与验收清单
+
+- [ ] **本地模拟跨端**　复用 `internal/mesh/easytier.go` 和 `core/androfuse-core/src/mesh.rs`。临时测试在一个进程内启动相互隔离的 EasyTier 实例，共用本轮随机网络和密钥，`no_tun=true`，只监听环回。读取 `mesh.status.info.my_node_info.listeners[].url` 的 `ring://` 地址，直连让 PC 指向模拟手机，中继让两端仅指向第三节点并禁用 P2P。等待 DHCP 和路由稳定后把本地临时 TCP 端口转到模拟手机的 mesh IP 和伴侣监听端口。用 `Manager.Info` 检查目标 `Direct` 与 peers 数，不能仅看 `running`。此环境用 TCP/UDP 本机回环对等端未形成路由，进程内 ring 可复现。
+  - [ ] 通过真实 `companion.NewServer`、`Dial`、`OpenDaemonStream` 和 `scrcpy.StartFromConns` 测 TLS 视频与控制，测试适配器只把 `OnDaemonStream` 对接已选 ADB 目标的临时视频和控制套接字。先启动对应临时服务端，关闭反向自动重连。直连和中继各发送文本、缩放和删除键，断开核验资源。换成 AVD 也能复测传输，严格区分传输实验与手机端 Binder。已有测试 `TestEmbeddedMeshLifecycle`、`TestMeshPairEndToEndLoopback`、`TestDirectLANRoutesAndAdaptiveStreamProfile`、`TestScreenShareGatesDaemonAndAppsAndCtrlOwnership`、`TestDaemonStreamsAudioFileAndWirelessOff` 必须通过。
+- [ ] **真跨网**　独立测试设备上跑 `TestLiveEmulatorDaemon` 与适配后的 `TestLiveFold8EnhancedOverMesh`，后者会更新 APK、配对并关闭无线调试，先保留独立恢复通道。覆盖 USB、TLS ADB、伴侣 LAN、EasyTier 直连（延迟低于及不低于 35 ms）、中继、Wi-Fi↔5G、网络休眠、丢包、电脑睡眠、权限撤销及双电脑争用。确认无 ADB/LAN 偷跑。独立应用当前目标为 LAN 6、快直连 5、慢直连 2、中继 1 Mbit/s，慢直连和中继默认上限 30 fps、1080/960 像素，中继无音频。记录协商值、实测解码和渲染、输入延迟、丢帧与重连次数。独立验证 H.264/HEVC、声音和路由切换，不依赖外部 VPN、远程 ADB 端口或改动系统网络配置。
+- [ ] **实机放行**　折叠及展开分别重复冷启、已有后台任务、亮屏启动再按实键息屏、锁定后启动、主动唤醒并由本人解锁再锁定、双窗乱序关闭、与镜像/原生 DeX/虚拟桌面并行。另测休眠期间空闲超时、30 分钟离电、热降频与编码器耗尽。每轮标注系统版本、权限、原始面板模式、被测包类型、事件顺序、首帧和资源差。建议每个关键初始状态至少 10 次，按状态分别报告成功/失败/无效次数。
+  - [ ] **零闪亮**　从发请求前一直记录到最后一窗关闭后，保持用户原有 AOD 策略。双 OFF 组要求所有物理屏无非人工 ON、提交 ON 或 SF ON。同步高速摄像或光传感器覆盖内外屏，记录采样率、暗场基线、曝光、检出阈值和掉样。任何非预期发光失败，缺外部证据仍为未验收。手动唤醒不应被窗口反向熄灭。任何单次快照、全局 Awake、独立组、首缓冲或纯色编码帧均不能单独判定通过。
+  - [ ] **交互与安全**　实际绘制连续变化，键盘、鼠标悬停/滚轮/右键、触摸、英文与中文 IME、旋转和双向缩放正确，不串窗或影响物理焦点。锁屏和安全内容遵循系统，测试用户切换、撤权、认证弹窗、设备重启前后、工作资料、拒绝外屏及单实例任务。关闭及断线后虚拟屏、设备、锁、转发、守护子进程和租约恢复基线，原有合法关联和用户电源状态不变。补 x64、Android 14–17 原生及至少另一家 OEM，按实际结果登记支持范围。
 
 ## 10. 关键验收标准与风险控制
 

@@ -41,6 +41,7 @@
 | `tools/checkpe` | Verifies every `.exe` and `.dll` matches target native PE machine (`0xAA64` / `0x8664`, `INV-10`), and that `androfuse.exe` uses the Windows GUI subsystem |
 | `tools/icon` | Renders `resources/icon.svg` into desktop, UI, tray, and Android adaptive icon PNGs |
 | `tools/checkdocs` | Verifies 1:1 structural parity between `doc/en-us/` and `doc/zh-cn/` |
+| `tools/displayprobe` | One-shot read-only ADB diagnostics for logical displays, physical panel states, power groups, window and input focus, and virtual device membership. No control operations or raw dump files. |
 | `core/androfuse-core` | Rust 2024 `cdylib`/`rlib` core library: C ABI v6, host diagnostics, embedded EasyTier mesh (`mesh.rs` via upstream `easytier-ffi`), `scrcpy v5.0.1` wire framing, Media Foundation DXVA NV12 decode (`mf_video.rs`), WASAPI audio render & mic capture (`wasapi_audio.rs`), and hidden Miracast protocol module (`miracast.rs`) |
 
 ## Planned Runtime Modules (M2–M4)

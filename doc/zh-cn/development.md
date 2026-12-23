@@ -76,6 +76,12 @@ cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisorie
 go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 ```
 
+## 独立应用显示快照
+
+`go run ./tools/displayprobe` 对当前 ADB 目标做一次只读采样。多条传输并存时，在进程环境中设置 `ANDROID_SERIAL`，或用 `-t` 指定 `adb devices -l` 中的数字传输 ID。用 `-adb` 选择可执行文件。在启动前、首帧后、输入或缩放后以及关闭后分别采集。离线解析测试使用 `go test ./tools/displayprobe`。
+
+JSON 记录采集时间区间。各服务依次采集，期间可能发生状态切换。缺失字段表示未知。SurfaceFlinger 电源模式与适配器标志掩码分别列出，不按下标映射显示 ID。仅汇总能识别字段的活跃屏幕锁和 CPU 锁。应对照各物理屏的 `state` 与 `committedState`、每个电源组和实际解码帧变化。单次采样无法排除闪亮，需结合限时 logcat 与外部光传感器。原始数据和所有对照轨迹均保存在仓库外。
+
 ## 发布签名
 
 Android 伴侣 APK 使用固定的发布密钥库签名（PKCS12，别名 `androfuse`，RSA 4096，证书 SHA-256 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`）。`ci.yml` 与 `release.yml` 从仓库机密 `ANDROFUSE_ANDROID_KEYSTORE`（base64）、`ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`、`ANDROFUSE_ANDROID_KEY_ALIAS`、`ANDROFUSE_ANDROID_KEY_PASSWORD` 读取；密钥库与口令另存于维护者的私有数据仓库，永不提交到本仓库。切勿重新生成：Android 会拒绝用不同密钥签名的更新。本机构建（`go run ./tools/buildapk`）仍使用调试签名，安装发布版前需先卸载调试版。

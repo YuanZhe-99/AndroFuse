@@ -76,6 +76,12 @@ cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisorie
 go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 ```
 
+## Independent app display snapshots
+
+`go run ./tools/displayprobe` takes one read-only snapshot from the current ADB target. With multiple transports, set `ANDROID_SERIAL` in the process environment or use `-t` with the numeric transport ID from `adb devices -l`. Use `-adb` to select a specific executable. Run before launch, after first frame, after input/resize and after close. For offline parser tests use `go test ./tools/displayprobe`.
+
+The JSON reports the collection interval. Service dumps are sequential, so a state transition can split a sample. Missing fields are unknown. SurfaceFlinger modes and adapter flag masks are separate lists, with no positional mapping to display IDs. Only active screen/CPU locks with recognized fields are summarized. Compare physical `state` and `committedState`, each power group, and actual decoded frame changes. A sample cannot exclude a transient flash. Use a bounded logcat trace and an external light sensor for that test. Keep raw data and all comparison traces outside the repository.
+
 ## Release Signing
 
 The Android Companion APK is signed with a fixed release keystore (PKCS12, alias `androfuse`, RSA 4096, certificate SHA-256 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`). `ci.yml` and `release.yml` read it from the repository secrets `ANDROFUSE_ANDROID_KEYSTORE` (base64), `ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`, `ANDROFUSE_ANDROID_KEY_ALIAS` and `ANDROFUSE_ANDROID_KEY_PASSWORD`; the keystore and its password are kept in the maintainer's private data repository and never committed here. Never regenerate it: Android refuses updates signed with a different key. Local builds (`go run ./tools/buildapk`) stay debug-signed, so uninstall a debug build before installing a release one.

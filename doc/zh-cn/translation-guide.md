@@ -8,6 +8,9 @@ AndroFuse 文档（`doc/en-us/` → `doc/zh-cn/`）的权威英文→简体中�
 | Android Phone Mirroring | Android 手机镜像 | 主屏幕（`display 0`）投屏与控制 |
 | Independent App Windows | 独立 APP 窗口 | 基于虚拟显示的每应用独立 Windows 原生窗口 |
 | Virtual Display | 虚拟显示 | Android `DisplayManager` / `scrcpy --new-display` 虚拟屏幕 |
+| Display group | 显示组 | `DisplayInfo.displayGroupId` 的实际值，需与请求标志区分 |
+| Power group | 电源组 | 有独立唤醒状态的 `PowerGroup` |
+| Virtual device | 虚拟设备 | Android `VirtualDeviceManager` 中关联一个或多个显示的设备 |
 | Simulated Display | 模拟显示 | Android `overlay_display_devices` 回退显示方案 |
 | Native DeX Loopback | 原生 DeX 回环 | 基于 `SemWifiDisplayConfig` `127.0.0.1:7236` 的激活方案 |
 | Miracast Sink | Miracast 接收端 | Wi-Fi Direct + RTSP + RTP/MPEG-TS + UIBC 接收链路 |

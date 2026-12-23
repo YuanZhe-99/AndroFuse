@@ -4,7 +4,7 @@
 |---|---|---|
 | `cmd/androfuse` | 统一 MyGo 原生 UI 入口 | `main` |
 | `cmd/androfuse-svc` | 无头引擎命令行（`version`、`check`、`probe`、`run`） | `main`、`runFullProbe`、`runDaemon` |
-| `internal/version` | 全局唯一版本号（`0.2.5`） | `Version` |
+| `internal/version` | 全局唯一版本号（`0.2.6`） | `Version` |
 | `internal/core` | Rust 核心 C-ABI v6 加载器、零分配 NV12 环形缓冲与 WASAPI 播放/采集 | `Open`、`Lib.Start`、`Lib.SelfCheck`、`Lib.OpenDecoder`、`Lib.OpenAudioPlayer`、`Lib.OpenMicCapture`、`Decoder.PullInto`、`NV12Ring`、`AudioPlayer`、`MicCapturer` |
 | `internal/localapi` | 同用户 AF_UNIX NDJSON 服务（Windows SID 校验） | `Listen`、`Server.Serve`、`RecoverLeases`、`Call` |
 | `internal/vm` | 按需下载的轻量无头 Android 虚拟机管理器（`INV-03`、`INV-10`） | `NewManager`、`NativeABIForArch`、`DefaultVMRoot`、`ParseCmdlineToolsManifest`、`Manager.Status`、`Manager.Provision`、`Manager.Start`、`Manager.Stop`、`Manager.DeleteManaged` |
@@ -31,4 +31,5 @@
 | `tools/checkpe` | 原生 Windows PE 机器码（`0xAA64`/`0x8664`）与 GUI 子系统校验器（`INV-10`） | `CheckDir`、`ExpectedMachine` |
 | `tools/icon` | SVG 转 PNG 图标渲染器 | `main` |
 | `tools/checkdocs` | 校验 `doc/en-us` ↔ `doc/zh-cn` 文档 1:1 一致性 | `main` |
+| `tools/displayprobe` | 通过 ADB 只读采集显示组、电源组、焦点、锁屏、虚拟设备关联及屏幕唤醒锁快照 | `main`、`collect`、`parse` |
 | `core/androfuse-core` | Rust 核心库（C ABI v6、自检、`scrcpy`、Miracast 接收器、MF NV12、WASAPI 音频与麦克风采集） | `mesh::start`、`mesh::stop`、`mesh::status`、`androfuse_abi_version`、`androfuse_decoder_*`、`androfuse_audio_*`、`androfuse_mic_*`、`androfuse_miracast_*`、`wasapi_audio::WasapiAudioPlayer`、`wasapi_audio::WasapiMicCapturer`、`mf_video` |

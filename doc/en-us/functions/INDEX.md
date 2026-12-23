@@ -4,7 +4,7 @@
 |---|---|---|
 | `cmd/androfuse` | Unified MyGo native GUI entry point | `main` |
 | `cmd/androfuse-svc` | Headless engine CLI (`version`, `check`, `probe`, `run`) | `main`, `runFullProbe`, `runDaemon` |
-| `internal/version` | Single product version (`0.2.5`) | `Version` |
+| `internal/version` | Single product version (`0.2.6`) | `Version` |
 | `internal/core` | Rust core C-ABI v6 loader, zero-alloc NV12 ring, WASAPI audio player & mic capture | `Open`, `Lib.Start`, `Lib.SelfCheck`, `Lib.OpenDecoder`, `Lib.OpenAudioPlayer`, `Lib.OpenMicCapture`, `Decoder.PullInto`, `NV12Ring`, `AudioPlayer`, `MicCapturer` |
 | `internal/localapi` | Per-user AF_UNIX NDJSON server with Windows peer SID verification | `Listen`, `Server.Serve`, `RecoverLeases`, `Call` |
 | `internal/vm` | On-demand downloadable headless Android VM manager (`INV-03`, `INV-10`) | `NewManager`, `NativeABIForArch`, `DefaultVMRoot`, `ParseCmdlineToolsManifest`, `Manager.Status`, `Manager.Provision`, `Manager.Start`, `Manager.Stop`, `Manager.DeleteManaged` |
@@ -31,4 +31,5 @@
 | `tools/checkpe` | Native Windows PE `Machine` (`0xAA64`/`0x8664`) and GUI-subsystem verifier (`INV-10`) | `CheckDir`, `ExpectedMachine` |
 | `tools/icon` | SVG-to-PNG icon renderer | `main` |
 | `tools/checkdocs` | Enforces 1:1 `doc/en-us` ↔ `doc/zh-cn` parity | `main` |
+| `tools/displayprobe` | Read-only ADB snapshot of display and power groups, focus, keyguard, virtual device membership and screen locks | `main`, `collect`, `parse` |
 | `core/androfuse-core` | Rust core library (C ABI v6, diagnostics, `scrcpy`, Miracast sink, MF NV12, WASAPI audio & mic capture) | `mesh::start`, `mesh::stop`, `mesh::status`, `androfuse_abi_version`, `androfuse_decoder_*`, `androfuse_audio_*`, `androfuse_mic_*`, `androfuse_miracast_*`, `wasapi_audio::WasapiAudioPlayer`, `wasapi_audio::WasapiMicCapturer`, `mf_video` |

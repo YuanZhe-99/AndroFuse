@@ -176,6 +176,7 @@ non-contributing models.
 ## Remotes and secrets
 
 - `origin` → `<local_gitea_address>` (private Gitea)
+- `github` → `https://github.com/YuanZhe-99/AndroFuse.git`
 
 **Masking rule:** keep `origin` written as `<local_gitea_address>` in every committed file. Never
 write the underlying host, Tailscale domain, port, or machine-specific absolute paths anywhere in
@@ -185,5 +186,6 @@ the repository.
 built binaries under `resources/<goos>-<goarch>/`, or machine-specific state.
 
 License: `GPL-3.0-only` (`LICENSE`). Keep third-party notices in `THIRD_PARTY_NOTICES.md` and
-`doc/en-us/third-party.md`. Never copy proprietary code or assets from commercial apps (e.g.
-AndroMeld).
+`doc/en-us/third-party.md`. Never copy proprietary code or assets from commercial apps. Keep
+commercial comparison identifiers only in the root README acknowledgments and raw observations
+outside the repository. Preserve all required license and copyright notices.
