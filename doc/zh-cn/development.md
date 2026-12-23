@@ -27,11 +27,15 @@ go run ./tools/builddex
 go tool mygo generate
 
 # Build the Rust core library (debug/release); on Windows ARM64, put LLVM clang on PATH first
-# (for example Visual Studio's VCToolslvmarm64in) because the embedded mesh builds ring
+# Use the Visual Studio VC/Tools/Llvm/ARM64/bin directory for the native compiler.
 cargo build --manifest-path core/Cargo.toml --workspace
 
 # Build the Android core (embedded EasyTier) into the androidcore native module before building the APK
 bash scripts/build-android-core.sh arm64-v8a
+go run ./tools/buildapk
+
+# Package the native GUI, service, core, both device servers and the matching Companion.
+bash scripts/build.sh windows/amd64 windows/arm64
 
 # Build and launch the interactive desktop client into build/
 Copy-Item core/target/debug/androfuse_core.dll build/androfuse_core.dll
@@ -43,8 +47,11 @@ go run ./cmd/androfuse-svc probe --json
 # Start an Android Emulator (AVD) for offline ADB mirror, independent app windows, and fallback work
 emulator -avd Pixel_9a_API_36
 
-# Run live-device S1/S2/S4 spikes with a physical Samsung DeX phone attached (PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v ./internal/dex ./internal/scrcpy
+# Run the isolated display check on a dedicated authorized phone with all panels already off.
+$env:CGO_ENABLED="0"
+$env:ANDROFUSE_LIVE_DEVICE="1"
+go test -count=1 -v -run '^TestLiveAppWindowScreenOffAndBoundedBack$' ./internal/dex
+Remove-Item Env:ANDROFUSE_LIVE_DEVICE
 
 # Reproduce the USB↔Wi-Fi handoff path by dropping the phone's TLS Wi-Fi transport (PowerShell)
 $env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v -run TestLiveDeXSurvivesTransportDrop ./internal/dex
