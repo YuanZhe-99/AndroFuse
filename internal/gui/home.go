@@ -2,7 +2,6 @@ package gui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -54,6 +53,9 @@ func (a *App) homeHero(k tokens) {
 	scanning := a.scanningDevices
 	a.mu.Unlock()
 	offline := a.offlineRemembered(devs)
+	if onlineOnly {
+		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool { return !a.compHashConnected(r.HardwareHash) })
+	}
 	count := len(devs) + len(offline)
 	dot, netWords := a.networkSummary(k)
 
@@ -381,6 +383,9 @@ func (a *App) phonesSection(k tokens) {
 	notice := a.deviceNotice
 	a.mu.Unlock()
 	offline := a.offlineRemembered(devs)
+	if onlineOnly {
+		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool { return !a.compHashConnected(r.HardwareHash) })
+	}
 	count := len(devs) + len(offline)
 
 	a.usbAuthBanner(k, devs)
@@ -444,11 +449,8 @@ func (a *App) phonesSection(k tokens) {
 		d := d
 		cards = append(cards, func() { a.phoneCard(k, d) })
 	}
-	if !onlineOnly {
-		for _, r := range offline {
-			r := r
-			cards = append(cards, func() { a.offlineCard(k, r) })
-		}
+	for _, r := range offline {
+		cards = append(cards, func() { a.offlineCard(k, r) })
 	}
 	if len(cards) > 0 {
 		renderGrid("phones-row-", cards)
@@ -537,13 +539,15 @@ func (a *App) routeLine(d DiscoveredDevice) (string, bool) {
 	switch {
 	case isEmulator(d):
 		return L.RouteThisComputer(), false
+	case usb && wifi && a.mayUseWirelessADB(d.HardwareHash):
+		return L.RouteUSBWithWiFi(), false
 	case usb && a.hasCompanion(d.HardwareHash):
 		return L.RouteUSBWithEnhanced(), false
 	case usb && (wifi || a.hasWirelessMemory(d.HardwareHash)):
 		return L.RouteUSBWithWiFi(), false
 	case usb:
 		return L.RouteUSB(), false
-	case tunnel:
+	case tunnel || a.preferCompanion(d, d.HardwareHash):
 		return L.RouteCompanion(), true
 	case wifi:
 		return L.RouteWiFi(), false
@@ -801,9 +805,8 @@ func (a *App) phoneMenu(key string, d DiscoveredDevice) {
 	_, remembered := a.RememberedFor(hash)
 	moreBtn := iconBtn(key, iconMore, L.PaneMore(), false)
 	moreBtn.PopoverMenuButton(func(m *ui.Menu) {
-		if d.Target.Transport == adb.TransportUSB && d.Profile.SDKInt >= 34 {
-			m.Item(L.GrantDisplay()).OnClick(func() { go a.manageDisplay(d, false) })
-			m.Item(L.RevokeDisplay()).OnClick(func() { go a.manageDisplay(d, true) })
+		if (d.Target.Transport == adb.TransportUSB || d.Target.Transport == adb.TransportTLSWiFi) && d.Profile.SDKInt >= 34 && a.hasCompanion(hash) {
+			m.Item(L.RevokeDisplay()).OnClick(func() { go a.revokeDisplay(d) })
 		}
 		m.Item(L.KindDeXFallback()).OnClick(func() {
 			a.LaunchDeX(d, true, OpenDefault)
@@ -842,8 +845,7 @@ func (a *App) phoneMenu(key string, d DiscoveredDevice) {
 			m.Item(enhLabel).OnClick(func() {
 				a.PairCompanionOverADB(d.Target.Serial, a.phoneName(d), a.pairNetworkName() != "")
 			})
-			// A phone with Enhanced mode needs no Wireless debugging; one without can still set it up.
-			if r.Companion == nil {
+			if a.mayUseWirelessADB(hash) {
 				adbLabel := L.ActionMenuPairADB()
 				if a.hasWirelessADBPaired(hash, &d) {
 					adbLabel = L.ActionMenuRepairADB()
@@ -908,22 +910,29 @@ func isSamsungRemembered(r RememberedDevice) bool {
 	return false
 }
 
-// offlineCard is a remembered phone that is not connected: when it was last seen, Connect, and ⋯.
+// offlineCard renders a remembered phone without ADB, including an active LAN or mesh Companion.
 func (a *App) offlineCard(k tokens, r RememberedDevice) {
 	c := ui.Current()
 	key := "off-" + r.HardwareHash
 	name := r.displayName()
 	way, inNet := a.networkWay(r)
+	connected := r.Companion != nil && a.compHashConnected(r.HardwareHash)
+	if connected && !inNet {
+		way = L.RouteCompanion()
+	}
+	reachable := connected || inNet
 	isSamsung := isSamsungRemembered(r)
 	cachedApps := a.appsForDevice(r.HardwareHash)
 	st, hasSt := a.peerStatusFor(r.HardwareHash)
-	daemonAppsOK := hasSt && st.DaemonReady && st.DaemonTrustedDisplay
+	daemonAppsOK := hasSt && st.DaemonReady && st.DaemonTrustedDisplay && st.ScreenShareAllowed
 	hasApps := r.Companion != nil && (len(cachedApps) > 0 || daemonAppsOK)
-	phoneShell(key, false).Children(func() {
+	phoneShell(key, connected).Children(func() {
 		phoneHeader(k, key+"-h", func() {
 			phoneAvatar(avatarSize, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, name)
 		}, name, phoneDetail(name, r.Name, r.Android), func() {
-			if inNet {
+			if connected {
+				pill(key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
+			} else if inNet {
 				pill(key+"-state", L.StateInNetwork(), k.good.Alpha(0.14), k.goodText)
 			} else {
 				pill(key+"-state", L.StateOffline(), k.sunk, k.text2)
@@ -931,6 +940,11 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 		}, func() {
 			iconBtn(key+"-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
 				if r.Companion != nil {
+					if connected {
+						m.Item(L.ActionSendClipboard()).OnClick(func() { a.sendTextTo(r.HardwareHash, c.Clipboard().Text()) })
+						m.Item(L.ActionSendFileMenu()).OnClick(func() { a.chooseFiles(r.HardwareHash) })
+						m.Separator()
+					}
 					dexLabel := L.KindDeXFallback()
 					if isSamsung {
 						dexLabel = L.KindDeX()
@@ -1010,7 +1024,7 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 		})
 		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
 
-			if inNet {
+			if reachable {
 				statusDot(k.good)
 
 				ui.Text(way).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.MinWidth(0))
@@ -1022,7 +1036,7 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 			ui.Text(L.LastConnected(lastSeenWords(r.LastSeen))).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.MinWidth(0))
 		})
 
-		if inNet {
+		if reachable {
 			a.phoneFigures(k, key, r.HardwareHash)
 			if r.Companion != nil {
 				switch {
@@ -1057,7 +1071,7 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 			// active daemon gives DeX/Desktop + Apps + View screen; before activation, View screen
 			// is primary and DeX / Apps trigger guided one-time ADB bootstrap (`EnsureEnhancedAndRun`).
 
-			if inNet && r.Companion != nil {
+			if reachable && r.Companion != nil {
 				dexLabel := L.KindDeXFallback()
 				if isSamsung {
 					dexLabel = L.KindDeX()
@@ -1113,7 +1127,7 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 				}
 			}
 
-			if !inNet {
+			if !reachable {
 				ui.Button(L.ConnectGo()).Key(key + "-connect").Disabled(busy).OnClick(func() {
 					a.mu.Lock()
 					openAs := a.connect.OpenAs
@@ -1341,52 +1355,31 @@ func (a *App) sessionPhone(s *SessionWindow) string {
 	return name
 }
 
-// compHashConnected reports whether the connected Companion belongs to the phone hash.
+// compHashConnected reports whether this phone's Companion is currently reachable.
 func (a *App) compHashConnected(hash string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.compConnected && a.compHash == hash && hash != ""
+	return a.companionLiveLocked(hash)
 }
 
-// manageDisplay requests an explicit CDM approval on an unlocked phone or revokes only AndroFuse's association.
-func (a *App) manageDisplay(d DiscoveredDevice, revoke bool) {
-	if revoke {
-		res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.mainWindow(), Title: L.RevokeDisplay(), Message: L.ScreenGrantConfirm(), Buttons: []string{L.RevokeDisplay(), L.ActionCancel()}, CancelButton: 1, DestructiveButtons: []int{0}})
-		if err != nil || res.Button != 0 {
-			return
-		}
+// revokeDisplay removes only the phone's recorded AndroFuse streaming association.
+func (a *App) revokeDisplay(d DiscoveredDevice) {
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.mainWindow(), Title: L.RevokeDisplay(), Message: L.ScreenGrantConfirm(), Buttons: []string{L.RevokeDisplay(), L.ActionCancel()}, CancelButton: 1, DestructiveButtons: []int{0}})
+	if err != nil || res.Button != 0 {
+		return
 	}
-	a.setCardWork(d.HardwareHash, cardWork{Busy: L.AppGrantHint()})
-	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	client, _, err := a.ensureADBAndLeases()
 	if err == nil {
-		err = scrcpy.ManageGrant(ctx, client, d.Target.Serial, revoke)
+		err = scrcpy.ManageGrant(ctx, client, d.Target.Serial, true)
 	}
-	a.mu.Lock()
-	if errors.Is(err, scrcpy.ErrGrantUnsupported) {
-		if a.grantUnsupported == nil {
-			a.grantUnsupported = make(map[string]bool)
-		}
-		a.grantUnsupported[d.HardwareHash] = true
-	} else if err == nil {
-		delete(a.grantUnsupported, d.HardwareHash)
-	}
-	a.mu.Unlock()
-	note := L.ShareDone()
 	if err != nil {
-		note = L.IsolationUnavailable()
-		if errors.Is(err, scrcpy.ErrGrantUnsupported) {
-			note = L.DisplayUnsupported()
-		}
-		if errors.Is(err, scrcpy.ErrGrantLocked) {
-			note = L.AppGrantHint()
-		}
-		if errors.Is(err, scrcpy.ErrGrantStale) {
-			note = L.DisplayExpired()
-		}
+		a.setCardWork(d.HardwareHash, cardWork{Note: L.ShareUnavailable()})
+		return
 	}
-	a.setCardWork(d.HardwareHash, cardWork{Note: note})
+	a.setCardWork(d.HardwareHash, cardWork{})
+	a.toast(L.ShareDone())
 }
 
 // cameraFacing is the default phone camera (Settings › Camera and microphone).
@@ -1439,16 +1432,6 @@ func (a *App) cardWorkLine(k tokens, key, hash string) bool {
 	case w.Note != "":
 
 		ui.Text(w.Note).Key(key+"-note").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
-		if w.Note == L.DisplayUnsupported() && key != "launcher" {
-			ui.Button(L.AppMirror()).Key(key + "-mirror").OnClick(func() {
-				for _, p := range a.launcherPhones() {
-					if p.hash == hash {
-						a.mirrorPhone(p)
-						return
-					}
-				}
-			})
-		}
 	}
 	return false
 }

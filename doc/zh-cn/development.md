@@ -20,7 +20,7 @@ go run ./tools/fetchdeps
 # Report whether EasyTier has a newer release than the embedded pin (exit code 2 if so)
 go run ./tools/fetchdeps -check-upstream
 
-# Compile the helper and isolated app server into build/
+# Compile the helper and dedicated app server into build/
 go run ./tools/builddex
 
 # Regenerate i18n Go catalog accessors after editing locales/*.json
@@ -56,7 +56,7 @@ Remove-Item Env:ANDROFUSE_LIVE_DEVICE
 # Reproduce the USB↔Wi-Fi handoff path by dropping the phone's TLS Wi-Fi transport (PowerShell)
 $env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v -run TestLiveDeXSurvivesTransportDrop ./internal/dex
 
-# First pairing over adb + mesh hand-over against a phone or emulator (tap Allow when prompted; PowerShell)
+# First pairing and mesh hand-over on a phone or emulator (select the matching code on the phone)
 $env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_COMPANION="emulator-5554"; go test -v -run TestLiveCompanionPairAndMeshJoin ./internal/gui
 
 # A direct ADB session leaves the Enhanced mode daemon's scrcpy-server copy in place (PowerShell)

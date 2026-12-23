@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
-	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -101,6 +100,9 @@ func (h *Host) pairPrompt() {
 
 	card().Style(style.BorderWidth(2), style.BorderColor(style.Palette.Accent)).Children(func() {
 		ui.Text(L.PairPromptTitle()).Style(style.FontWeight(style.Bold), style.FontSize(16))
+		if req.ScreenOff {
+			ui.Text(L.PairScreenOff()).Style(style.FontSize(13))
+		}
 		ui.Text(L.PairPromptChoose(req.ClientName)).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 		ui.Row().Key("comp-pair-choices").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 
@@ -111,13 +113,13 @@ func (h *Host) pairPrompt() {
 					ui.Text(spaced(ch)).Style(style.FontWeight(style.Bold), style.FontSize(18), style.FontFeatures("tnum"))
 				})
 				b.OnClick(func() {
-					go h.AnswerPairChoice(ch)
+					go h.answerPrompt(req, ch)
 				})
 			}
 		})
 		ui.Row().Key("comp-pair-actions").Style(style.Gap(8)).Children(func() {
 			ui.Button(L.PairDecline()).Key("comp-pair-decline").OnClick(func() {
-				go h.AnswerPair(false)
+				go h.answerPrompt(req, "")
 			})
 		})
 	})
@@ -575,15 +577,14 @@ func (h *Host) daemonCard() {
 func (h *Host) adbCard() {
 	h.mu.Lock()
 	port, network, check := h.cfg.WirelessADBPort, h.network, h.beaconCheck
-	// With Enhanced mode running, Wireless debugging only widens what the phone exposes (`INV-07`).
-	canTurnOff := port > 0 && h.daemonReady && h.daemonProto >= companion.DaemonProtoAV
+	ready := h.daemonReady && h.daemonFDVerified && h.cfg.Permissions.ScreenShare
 	h.mu.Unlock()
 	title, sub := L.PhoneADBOff(), L.PhoneADBOffSub()
 	switch {
-	case canTurnOff:
-		title, sub = L.PhoneADBPort(port), L.PhoneADBNotNeeded()
 	case port > 0:
 		title, sub = L.PhoneADBPort(port), L.PhoneADBPortSub()
+	case ready:
+		sub = L.PhoneADBNotNeeded()
 	case network != "" && network != "wifi" && network != "ethernet":
 		title, sub = L.PhoneADBNoWifi(), L.PhoneADBNoWifiSub()
 	}
@@ -596,19 +597,6 @@ func (h *Host) adbCard() {
 				ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(14), style.FontFeatures("tnum"))
 				ui.Text(sub).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-
-			if canTurnOff {
-				ui.Button(L.PhoneADBTurnOff()).Key("comp-adb-off").OnClick(func() {
-					go func() {
-						if androidbridge.DaemonWirelessDebugOff() {
-							h.mu.Lock()
-							h.appendAuditLocked("uid=2000 daemon turned Wireless debugging off")
-							h.mu.Unlock()
-							h.notify()
-						}
-					}()
-				})
-			}
 		})
 
 		if check != "" && port > 0 {

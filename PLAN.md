@@ -48,7 +48,7 @@
 | **Samsung DeX 完整桌面（ADB 原生回环）** | USB / TLS Wi-Fi ADB（`SemWifiDisplayConfig` `127.0.0.1:7236`） | `[上游证实]` SDK 30+ 存在该 API（需确认旧版 One UI 多窗口/指针行为） | `[上游证实]` 替代停更官方 DeX for PC 的主力方案 | **`[本仓 Fold 8 真机已验证]`** One UI 9.0 / Android 17 有线 USB 与加密 TLS Wi-Fi ADB 均实测通过（1080p60、DXVA 硬解、鼠标悬停/右键/滚轮/动态缩放） | `[系统限制]` 不适用（检测非三星或无 `SemWifiDisplayConfig` 时拒绝并提示回退） | **`windows/arm64` 已真机验证通过**，`x64` 待 M4 真机验证（纯 TCP/ADB 转发，零未公开无线驱动崩溃风险） |
 | **DeX 桌面回退方案（虚拟/模拟显示）** | USB / TLS Wi-Fi ADB（`--new-display` 或 `overlay_display_devices`） | `[上游证实]` `overlay_display_devices` 可触发完整 DeX（手机端有悬浮窗） | `[上游证实]` `--new-display` 无任务栏/最近任务；`overlay_display_devices` 保留多窗口 | `[上游证实]` 仅作兼容回退，UI 明确标注“兼容/虚拟桌面模式，非完整原生 DeX” | `[可用]` 启动 AOSP 自由窗口桌面模式（非 DeX） | **x64 与原生 ARM64 均可用** |
 | **Android 手机主屏镜像（Display 0）** | USB / TLS Wi-Fi ADB（`scrcpy-server v5.0.1`） | `[上游证实]` 60+ FPS、音频、剪贴板、熄屏投屏均可用 | `[上游证实]` 同左 | `[上游证实]` 同左（DRM/`FLAG_SECURE` 应用呈黑屏提示） | `[上游证实]` 全面兼容 Android 11–17 | **x64 与原生 ARM64 原生支持**（Media Foundation DXVA NV12 硬解） |
-| **独立 APP 原生窗口** | USB / TLS Wi-Fi ADB / 伴侣协议 3，要求串流授权与 VDM 回执 | Android 13 不在当前范围，14 待实机验证 | 待实机验证 | Fold 8 的临时测试关联通过双窗和缩放，系统拒绝通过 shell 新建正式关联 | Android 14+ 逐系统验证授权与实际显示分组 | 原生 ARM64 已测，x64 待真机验证 |
+| **独立 APP 原生窗口** | USB / TLS Wi-Fi ADB / 伴侣协议 4 | 亮屏窗口与 Android 14 起的息屏授权需分开验证 | 待实机验证 | Fold 8 已验证亮屏免安装开窗、核码配对新建独立关联及三路缩放 | 仍需验证未持有应用串流角色的设备与其他厂商固件 | 原生 ARM64 已测，x64 待真机验证 |
 
 ### Windows 10 兼容性评估范围（M4 定论）
 - **Media Foundation + Direct3D 11 + ADB**：Windows 10 22H2 (`19045+`) 具备基础能力（MyGo 自动回退无 Mica 材质）；
@@ -68,7 +68,7 @@
 | `INV-04` | **零 JS 视频帧转发与零每帧分配** | 所有视频解码通过 Windows 原生 Media Foundation（硬解优先，软解显式回退）输出 NV12 平面直接送入 MyGo D3D11 `ui.Bitmap.UpdateYUV`，热路径零 `image.RGBA` 拷贝、零 GC 抖动、零 WebView/JS 转发 |
 | `INV-05` | **诚实性能遥测** | 界面严格区分「目标设置（如 1080p60 / 120 FPS）」与「实际协商分辨率、实测解码/渲染 FPS、解码耗时 ms、当前运行方案（Miracast / ADB Native DeX / Virtual Display Fallback）」 |
 | `INV-06` | **真伪 DeX 严格区分** | 激活 DeX 后必须校验桌面启动器包、任务栏、Freeform 多窗口能力与最近任务可用性；无法提供完整 DeX 时明确提示当前处于虚拟/模拟回退模式，绝不以普通虚拟桌面冒充完整 Samsung DeX |
-| `INV-07` | **加密无线优先与最小暴露面** | 无线 ADB 优先使用 Android 11+ TLS 配对（`_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp`）；旧式明文 `adb tcpip` **默认禁用**，启用需单独风险警告与二次确认，退出时提供一键切回 USB；已开启增强协同的手机不再自行使用无线调试，无线调试仅作一次性激活入口，激活后由 AndroFuse 关闭；远程访问与 MCP 控制**默认关闭** |
+| `INV-07` | **加密无线优先与最小暴露面** | 无线 ADB 优先使用 Android 11+ TLS 配对（`_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp`）。旧式明文 `adb tcpip` **默认禁用**，启用需单独风险警告与二次确认，退出时提供一键切回 USB。仅在用户开启「增强 Wi-Fi 安全性」、伴侣独立可用且无线任务空闲时自动关闭无线调试。远程访问与 MCP 控制**默认关闭**。 |
 | `INV-08` | **凭据本地加密与诊断脱敏** | 配对凭据与密钥仅存本地（Windows DPAPI / Android Keystore），绝不写入明文日志或随诊断包泄漏；日志导出默认脱敏设备序列号、局域网 IP、用户主目录与剪贴板内容 |
 | `INV-09` | **安全边界零妥协** | 不要求 Root，绝不绕过 `FLAG_SECURE`/DRM 或 Android 沙箱限制；遇到受保护画面显示明确的「受版权/安全策略保护（DRM）」提示；Companion 增强权限（通知、无障碍、Shizuku）采用分级显式授权且可随时关闭 |
 | `INV-10` | **原生 ARM64 硬门槛** | `windows/arm64` 构建中的所有 EXE、DLL、捆绑 `adb` / 工具链均须为纯原生 ARM64 PE，CI 自动校验并内置运行时 WOW64 转译告警 |
@@ -338,11 +338,11 @@ flowchart TB
 
 行为见 `doc/en-us/protocols.md` §8「Daemon feature level 2」与 `doc/en-us/architecture.md`，模拟器与 Fold 8（经 EasyTier）证据见 `doc/en-us/platform-notes.md`。仍待 Galaxy Z Fold 8 实测：下一个版本发布时，在 Fold 8 上经守护进程安装伴侣更新（模拟器上调试签名与发布签名均已通过）。
 
-### §9.4 独立应用息屏运行（2026-12-23，已集成，正式授权待验证）
+### §9.4 独立应用息屏运行（2026-12-23，首次取得系统角色与多机型验证待完成）
 
 **目标**　仅改变 `SessionModeApp`。手机已息屏时冷启或迁移已有任务，两块物理面板均不得闪亮。亮屏启动后按电源键，窗口应持续渲染并响应输入，可并行、多次缩放、重置、断线重连。手机仍可独立锁定、唤醒、解锁。关闭任一窗口只回收该会话，最后一窗关闭后尊重手机此刻的用户选择。遵守 `INV-01/03/04/05/07/08/09/10/12/13`。禁止全局唤醒、强制睡眠、先亮后关、调低亮度、遮罩、循环唤醒、代解锁或采集受保护内容。
 
-**决策**　0.3.0 的独立窗口只接受经系统授权、已核验显示归属和分组的 VDM 路径，详见[协议](doc/zh-cn/protocols.md)。Fold 8 的系统 shell 缺少首次申请所需的功能声明。仍需验证具备条件的发行环境和授权流程。无法授权时允许用户选择手机镜像，禁止自动发送电源命令。下文保留 0.2.6 研究对照，不能作为当前产品行为说明。
+**剩余验证**　亮屏窗口、随配对申请的息屏使用权限及两类回执见[协议](doc/zh-cn/protocols.md)。Fold 8 已有系统串流角色，需在无该角色的设备上验证首次授权、角色生效时序和撤销。下文保留 0.2.6 研究对照，当前产品行为以协议文档为准。
 
 #### 9.4.1 已定位的调用链和实机证据
 

@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
+	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/vm"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -224,12 +225,8 @@ func (a *App) trayItems() []*mygo.MenuItem {
 	found := a.update_.Found
 	a.mu.Unlock()
 
-	online := 0
-	for _, d := range devs {
-		if d.Target.State == "device" {
-			online++
-		}
-	}
+	phones := a.launcherPhones()
+	online := len(phones)
 	_, netWords := a.networkSummary(tokens{})
 	items := []*mygo.MenuItem{{Label: L.AppName(), Subtitle: L.TrayState(L.NetSidebar(netWords), online), Disabled: true}}
 	if mcpOn {
@@ -237,14 +234,13 @@ func (a *App) trayItems() []*mygo.MenuItem {
 	}
 	items = append(items, sep())
 
-	for _, d := range devs {
-		if d.Target.State != "device" {
-			continue
-		}
-		route, _ := a.routeLine(d)
-		items = append(items, &mygo.MenuItem{Label: a.phoneName(d), Badge: route, Submenu: a.phoneTrayItems(d)})
+	for _, p := range phones {
+		items = append(items, &mygo.MenuItem{Label: p.name, Badge: p.route, Submenu: a.phoneTrayItems(p)})
 	}
 	for _, r := range a.offlineRemembered(devs) {
+		if a.compHashConnected(r.HardwareHash) {
+			continue
+		}
 		sub := []*mygo.MenuItem{{Label: L.ConnectGo(), Click: click(func() { a.connectRemembered(r, openAsScreen) })}}
 		if r.Companion != nil {
 			sub = append(sub, &mygo.MenuItem{Label: L.ShareScreen(), Click: click(func() { a.LaunchCompanionMirror(r.HardwareHash, OpenDefault) })})
@@ -316,45 +312,48 @@ func (a *App) trayItems() []*mygo.MenuItem {
 
 // phoneTrayItems is one phone's tray submenu: its kinds, a few of its apps, the clipboard and
 // files, a screenshot, the phone's screen, and disconnecting.
-func (a *App) phoneTrayItems(d DiscoveredDevice) []*mygo.MenuItem {
+func (a *App) phoneTrayItems(p launcherPhone) []*mygo.MenuItem {
 	click := func(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 		return func(*mygo.MenuItem, *mygo.Window) { fn() }
 	}
 	var out []*mygo.MenuItem
-	if genuineDeX(d) {
-		out = append(out, &mygo.MenuItem{Label: L.KindDeX(), Click: click(func() { a.LaunchDeX(d, false, OpenDefault) })})
+	if p.desktop {
+		out = append(out, &mygo.MenuItem{Label: L.KindDeX(), Click: click(func() { a.desktopPhone(p, true) })})
 	}
-	out = append(out, &mygo.MenuItem{Label: L.KindScreen(), Click: click(func() { a.LaunchMirror(d, OpenDefault) })})
-	if len(d.Apps) > 0 {
+	out = append(out, &mygo.MenuItem{Label: L.VirtualDesktop(), Click: click(func() { a.desktopPhone(p, false) })}, &mygo.MenuItem{Label: L.KindScreen(), Click: click(func() { a.mirrorPhone(p) })})
+	if inventory := a.appsForDevice(p.hash); len(inventory) > 0 {
 		var apps []*mygo.MenuItem
-		pinned := orderedApps(d.Apps, a.library(d.HardwareHash).Favorites)
+		pinned := orderedApps(inventory, a.library(p.hash).Favorites)
 		if len(pinned) == 0 {
-			pinned = someApps(d.Apps, 6)
+			pinned = someApps(inventory, 6)
 		}
 		for _, ap := range pinned[:min(len(pinned), 8)] {
-			apps = append(apps, &mygo.MenuItem{Label: ap.Label, Click: click(func() { a.launchSelected(launcherPhone{hash: d.HardwareHash, device: d}, ap, OpenDefault) })})
+			apps = append(apps, &mygo.MenuItem{Label: ap.Label, Click: click(func() { a.launchSelected(p, ap, OpenDefault) })})
 		}
-		apps = append(apps, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Label: L.TrayAllApps(), Click: click(func() { a.openPicker(openAsApp, d.HardwareHash) })})
+		apps = append(apps, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Label: L.TrayAllApps(), Click: click(func() { a.openPicker(openAsApp, p.hash) })})
 		out = append(out, &mygo.MenuItem{Label: L.KindApp(), Submenu: apps})
 	}
-	if !isEmulator(d) {
-		out = append(out, &mygo.MenuItem{Label: L.KindCamera(), Click: click(func() { a.LaunchPhoneCamera(d, a.cameraFacing(), OpenDefault) })})
+	if p.camera {
+		out = append(out, &mygo.MenuItem{Label: L.KindCamera(), Click: click(func() { a.cameraPhone(p) })})
 	}
 	out = append(out, &mygo.MenuItem{Type: mygo.MenuItemSeparator})
-	if a.compHashConnected(d.HardwareHash) {
+	if a.compHashConnected(p.hash) {
 		out = append(out,
 			&mygo.MenuItem{Label: L.ActionSendClipboard(), Click: click(func() {
 				if b, err := mygo.Clipboard.ReadFormat(transfer.Text); err == nil {
-					a.sendTextTo(d.HardwareHash, string(b))
+					a.sendTextTo(p.hash, string(b))
 				}
 			})},
-			&mygo.MenuItem{Label: L.ActionSendFileMenu(), Click: click(func() { a.chooseFiles(d.HardwareHash) })})
+			&mygo.MenuItem{Label: L.ActionSendFileMenu(), Click: click(func() { a.chooseFiles(p.hash) })})
 	}
-	out = append(out,
-		&mygo.MenuItem{Label: L.ActionScreenshot(), Badge: L.TraySavedToPictures(), Click: click(func() { go a.ScreenshotPhone(d) })},
-		&mygo.MenuItem{Label: L.TrayScreenOff(), Click: click(func() { go a.PhoneScreenOff(d) })},
-	)
-	for _, tr := range d.Transports {
+	st, _ := a.peerStatusFor(p.hash)
+	if !p.remote || st.ScreenShareAllowed && st.DaemonReady && st.DaemonProto >= companion.DaemonProtoWindows {
+		out = append(out,
+			&mygo.MenuItem{Label: L.ActionScreenshot(), Badge: L.TraySavedToPictures(), Click: click(func() { go a.ScreenshotPhone(p) })},
+			&mygo.MenuItem{Label: L.TrayScreenOff(), Click: click(func() { go a.PhoneScreenOff(p) })},
+		)
+	}
+	for _, tr := range p.device.Transports {
 		if tr.State == "device" && (tr.Transport == adb.TransportTLSWiFi || tr.Transport == adb.TransportTCP) {
 			out = append(out, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Label: L.ActionDisconnectWireless(), Click: click(func() { a.DisconnectWireless(tr.Serial) })})
 			break

@@ -54,11 +54,28 @@ type launcherPhone struct {
 	remote, desktop, camera bool
 }
 
+// companionLiveLocked includes other paired phones with a recent authenticated status response.
+func (a *App) companionLiveLocked(hash string) bool {
+	return hash != "" && (a.compConnected && hash == a.compHash || time.Since(a.companionSeen[hash]) < 45*time.Second)
+}
+
 // launcherPhones includes Companion-only devices without synthesizing an ADB serial.
 func (a *App) launcherPhones() []launcherPhone {
 	a.mu.Lock()
 	devs := slices.Clone(a.devices)
-	hash, online, st := a.compHash, a.compConnected, a.compStatus
+	var peers []launcherPhone
+	for _, r := range a.remembered {
+		id := r.HardwareHash
+		st := a.peerStatus[id]
+		if r.Companion == nil || !a.companionLiveLocked(id) {
+			continue
+		}
+		if a.compConnected && id == a.compHash {
+			st = a.compStatus
+		}
+		allowed := st.DaemonReady && st.ScreenShareAllowed
+		peers = append(peers, launcherPhone{hash: id, name: r.displayName(), route: L.RouteCompanion(), remote: true, desktop: allowed && isSamsungRemembered(r) && st.DaemonTrustedDisplay, camera: allowed && st.DaemonProto >= companion.DaemonProtoAV})
+	}
 	a.mu.Unlock()
 	seen := map[string]bool{}
 	var phones []launcherPhone
@@ -74,14 +91,17 @@ func (a *App) launcherPhones() []launcherPhone {
 		route, _ := a.routeLine(d)
 		if d.Target.Transport == adb.TransportUSB {
 			route = L.RouteUSB()
+		} else if a.preferCompanion(d, id) {
+			route = L.RouteCompanion()
 		} else if d.Target.Transport == adb.TransportTLSWiFi {
 			route = L.RouteWiFi()
 		}
-		phones = append(phones, launcherPhone{id, a.phoneName(d), route, d, false, genuineDeX(d), !isEmulator(d)})
+		phones = append(phones, launcherPhone{id, a.phoneName(d), route, d, a.preferCompanion(d, id), genuineDeX(d), !isEmulator(d)})
 	}
-	if online && hash != "" && !seen[hash] {
-		if r, ok := a.RememberedFor(hash); ok {
-			phones = append(phones, launcherPhone{hash: hash, name: r.displayName(), route: L.RouteCompanion(), remote: true, desktop: isSamsungRemembered(r) && st.DaemonTrustedDisplay, camera: st.DaemonReady && st.DaemonProto >= companion.DaemonProtoAV})
+	for _, p := range peers {
+		if p.hash != "" && !seen[p.hash] {
+			phones = append(phones, p)
+			seen[p.hash] = true
 		}
 	}
 	return phones
@@ -277,30 +297,28 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64]) {
 					rev.Get()
 					a.mu.Lock()
 					name, notice, toast := a.renaming, a.deviceNotice, a.toastMsg
-					unsupported := a.grantUnsupported[hash]
 					work := a.cardWork[hash]
 					a.mu.Unlock()
 					if name == hash {
 						a.renameEditor(tok(), name)
 					}
-					if notice == "" && (work.Note == L.DisplayUnsupported() || work.Note == L.IsolationUnavailable()) {
+					if notice == "" && (work.Note == L.AppNeedsUnlock() || work.Note == L.IsolationUnavailable()) {
 						notice = work.Note
-						if unsupported {
-							notice = L.DisplayUnsupported()
-						}
 					}
 					if notice == "" {
 						a.cardWorkLine(tok(), "launcher", hash)
 					}
 					if notice != "" {
 						ui.Text(notice).Style(s.TextColor(tok().warnText), s.FontSize(sizeSmall))
-						if notice == L.IsolationUnavailable() || notice == L.DisplayUnsupported() {
+						if notice == L.IsolationUnavailable() || notice == L.AppNeedsUnlock() {
 							ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
 								if p, ok := a.currentPhone(); ok && p.hash == hash {
-									if !unsupported && p.device.Target.Transport == adb.TransportUSB && p.device.Profile.SDKInt >= 34 {
-										ui.Button(L.GrantDisplay()).Key("grant-display").OnClick(func() { a.update(func() { a.deviceNotice = "" }); go a.manageDisplay(p.device, false) })
+									if notice == L.AppNeedsUnlock() && !p.remote && (p.device.Target.Transport == adb.TransportUSB || p.device.Target.Transport == adb.TransportTLSWiFi) && p.device.Profile.SDKInt >= 34 {
+										ui.Button(L.ActionPairOnlyCompanion()).Key("pair-apps").OnClick(func() { a.setCardWork(hash, cardWork{}); a.PairCompanionOverADB(p.device.Target.Serial, p.name, false) })
 									}
-									ui.Button(L.AppMirror()).Key("fallback-mirror").OnClick(func() { a.mirrorPhone(p) })
+									if notice == L.IsolationUnavailable() {
+										ui.Button(L.AppMirror()).Key("fallback-mirror").OnClick(func() { a.mirrorPhone(p) })
+									}
 								}
 								ui.Button(L.HomeMyPhones()).OnClick(func() { a.choosePage(pagePhones) })
 							})
@@ -391,11 +409,9 @@ func libraryApps(apps []adb.AppEntry, q string, byName bool) []adb.AppEntry {
 // phoneSelector shows the route and battery only when known for the selected phone.
 func (a *App) phoneSelector(p launcherPhone, closePanel func()) {
 	label := p.name
-	a.mu.Lock()
-	if a.compConnected && a.compHash == p.hash && a.compStatus.BatteryPct >= 0 {
-		label += fmt.Sprintf("  %d%%", a.compStatus.BatteryPct)
+	if st, ok := a.peerStatusFor(p.hash); ok && a.compHashConnected(p.hash) && st.BatteryPct >= 0 {
+		label += fmt.Sprintf("  %d%%", st.BatteryPct)
 	}
-	a.mu.Unlock()
 	btn := ui.ButtonBase().Key("phone-choice").Label(L.PickDevice()).Tooltip(label).Style(s.Height(26), s.MaxWidth(178), s.Shrink(1), s.MinWidth(0), s.Radius(radiusSM), s.Hover(s.Background(tok().brandSoft)))
 	btn.Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Height(s.Fill)).Children(func() {
@@ -434,6 +450,24 @@ func (a *App) mirrorPhone(p launcherPhone) {
 	}
 }
 
+// desktopPhone opens the selected desktop through the same route as the phone's app library.
+func (a *App) desktopPhone(p launcherPhone, native bool) {
+	if p.remote {
+		a.launchRemoteDesktop(p.hash, OpenDefault, native)
+	} else {
+		a.LaunchDeX(p.device, !native, OpenDefault)
+	}
+}
+
+// cameraPhone opens the selected phone camera over its current route.
+func (a *App) cameraPhone(p launcherPhone) {
+	if p.remote {
+		a.LaunchDaemonCamera(p.hash, a.cameraFacing(), OpenDefault)
+	} else {
+		a.LaunchPhoneCamera(p.device, a.cameraFacing(), OpenDefault)
+	}
+}
+
 // quickModes keeps explicit desktop choices separate from the automatic route preference.
 func (a *App) quickModes(p launcherPhone, closePanel func()) {
 	k := tok()
@@ -469,29 +503,11 @@ func (a *App) quickModes(p launcherPhone, closePanel func()) {
 		}
 		mode("mirror", L.KindScreen(), func() { a.mirrorPhone(p) })
 		if p.desktop {
-			mode("dex", L.KindDeX(), func() {
-				if p.remote {
-					a.LaunchDaemonDesktop(p.hash, OpenDefault)
-				} else {
-					a.LaunchDeX(p.device, false, OpenDefault)
-				}
-			})
+			mode("dex", L.KindDeX(), func() { a.desktopPhone(p, true) })
 		}
-		mode("virtual", L.VirtualDesktop(), func() {
-			if p.remote {
-				a.launchRemoteDesktop(p.hash, OpenDefault, false)
-			} else {
-				a.LaunchDeX(p.device, true, OpenDefault)
-			}
-		})
+		mode("virtual", L.VirtualDesktop(), func() { a.desktopPhone(p, false) })
 		if p.camera {
-			mode("camera", L.KindCamera(), func() {
-				if p.remote {
-					a.LaunchDaemonCamera(p.hash, a.cameraFacing(), OpenDefault)
-				} else {
-					a.LaunchPhoneCamera(p.device, a.cameraFacing(), OpenDefault)
-				}
-			})
+			mode("camera", L.KindCamera(), func() { a.cameraPhone(p) })
 		}
 	})
 }

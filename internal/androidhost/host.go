@@ -51,6 +51,8 @@ type Config struct {
 	Stopped bool `json:"stopped,omitempty"`
 	// Computers are the computers paired with this phone, each with a token of its own.
 	Computers []PairedComputer `json:"computers,omitempty"`
+	// RevokeWindows survives a service outage so an offline revocation can finish on the next verified attachment.
+	RevokeWindows bool `json:"revoke_windows,omitempty"`
 	// MeshID is the random id in the phone's EasyTier hostname (mesh.Hostname), drawn on first use.
 	MeshID string `json:"mesh_id,omitempty"`
 	// PermDefaultsV2 records whether the phone has initialized v0.2+ consumer-friendly default
@@ -81,6 +83,9 @@ type Host struct {
 	wirelessADBPairPort  int       // temporary _adb-tls-pairing._tcp port discovered by NsdManager
 	wirelessADBPairAt    time.Time // timestamp of the latest NsdManager advertisement
 	pair                 *pairPrompt
+	windowConsent        string // Token digest for a freshly confirmed pairing awaiting the phone service.
+	windowConsentUntil   time.Time
+	windowMu             sync.Mutex
 	tab                  string // Companion tab shown on phones (tabHome when "")
 	beaconCheck          string // outcome of the last wireless debugging port check
 	daemonReady          bool
@@ -224,6 +229,8 @@ func (h *Host) StartServer() error {
 		GetStatus: func() companion.DeviceStatus {
 			return h.Status()
 		},
+		CaptureScreen: androidbridge.CaptureScreen,
+		SleepScreen:   androidbridge.SleepScreen,
 		OnListApps: func(req companion.AppListRequest) ([]companion.DaemonAppEntry, error) {
 			raw, err := androidbridge.ListDaemonApps(strings.Join(req.KnownIcons, ","))
 			if err != nil {
@@ -240,7 +247,7 @@ func (h *Host) StartServer() error {
 			h.mu.Lock()
 			proto := h.daemonProto
 			h.mu.Unlock()
-			if req.StartApp != "" && (proto < companion.DaemonProtoApp || req.AppDisplayPolicy != "isolated" || req.Generation == "") {
+			if req.StartApp != "" && (proto < companion.DaemonProtoApp || req.AppDisplayPolicy != "isolated" && (proto < companion.DaemonProtoWindows || req.AppDisplayPolicy != "auto") || req.Generation == "") {
 				return companion.DaemonStream{}, errors.New("app_display_v2 unavailable")
 			}
 			if proto < companion.DaemonProtoAV {
@@ -309,6 +316,12 @@ func (h *Host) StartServer() error {
 			androidbridge.DropDaemonDeX(token)
 		},
 		OnWirelessDebugOff: func() bool {
+			h.mu.Lock()
+			ready := h.daemonReady && h.daemonFDVerified && h.cfg.Permissions.ScreenShare && h.activeWirelessADBPairPortLocked() == 0
+			h.mu.Unlock()
+			if !ready {
+				return false
+			}
 			off := androidbridge.DaemonWirelessDebugOff()
 			if off {
 				h.mu.Lock()
@@ -551,6 +564,7 @@ func (h *Host) StartServer() error {
 		if h.srv == srv {
 			h.running = false
 			h.srv = nil
+			h.windowConsent = ""
 		}
 		h.mu.Unlock()
 		androidbridge.SyncCompanionWidget(false, 0, readDeviceTelemetry().BatteryPct)
@@ -569,6 +583,11 @@ func (h *Host) StopServer() error {
 	h.srv = nil
 	h.cancelSrv = nil
 	h.running = false
+	h.windowConsent = ""
+	if h.pair != nil {
+		h.pair.answer <- false
+		h.pair = nil
+	}
 	wPort := h.cfg.WirelessADBPort
 	if srv != nil {
 		h.appendAuditLocked("companion server stopped")
@@ -671,11 +690,15 @@ func (h *Host) LastError() string {
 
 // Status reads current device battery/thermal telemetry and attaches any live ADB and Enhanced mode state.
 func (h *Host) Status() companion.DeviceStatus {
-	st := readDeviceTelemetry()
-	st.Timestamp = time.Now().Unix()
-	usbDbg, wifiDbg := readADBSettings()
-	st.USBDebugOn = usbDbg
-	st.WirelessDebugOn = wifiDbg
+	h.mu.Lock()
+	telemetry := h.cfg.Permissions.Telemetry
+	h.mu.Unlock()
+	st := companion.DeviceStatus{BatteryPct: -1}
+	if telemetry {
+		st = readDeviceTelemetry()
+		st.Timestamp = time.Now().Unix()
+		st.USBDebugOn, st.WirelessDebugOn, st.WifiIPv4 = androidbridge.ADBSettings()
+	}
 	h.mu.Lock()
 	if h.cfg.WirelessADBPort > 0 {
 		st.WirelessADBPort = h.cfg.WirelessADBPort
@@ -698,48 +721,8 @@ func (h *Host) Status() companion.DeviceStatus {
 	st.CompanionPort = h.ListenPortLocked()
 	st.StandbyRunning = h.cfg.Standby
 	h.mu.Unlock()
-	if st.NetworkType == "wifi" {
-		st.WifiIPv4 = localWifiIPv4()
-	}
 	st.MeshNetwork, st.MeshRunning, _ = h.MeshState()
 	return st
-}
-
-// localWifiIPv4 returns the device's non-loopback LAN IPv4 address when connected over Wi-Fi,
-// skipping EasyTier virtual mesh and CGNAT ranges (`10.126.126.*`, `100.64.0.0/10`) when a
-// local private IPv4 address is present.
-func localWifiIPv4() string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return ""
-	}
-	fallback := ""
-	for _, a := range addrs {
-		ipn, ok := a.(*net.IPNet)
-		if !ok || ipn.IP.IsLoopback() {
-			continue
-		}
-		v4 := ipn.IP.To4()
-		if v4 == nil {
-			continue
-		}
-		if v4[0] == 10 && v4[1] == 126 && v4[2] == 126 {
-			continue
-		}
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-			if fallback == "" {
-				fallback = v4.String()
-			}
-			continue
-		}
-		if v4.IsPrivate() {
-			return v4.String()
-		}
-		if fallback == "" {
-			fallback = v4.String()
-		}
-	}
-	return fallback
 }
 
 // sendDaemonFile spools a `daemon.file` transfer into the Companion's own storage and streams it
@@ -783,9 +766,11 @@ func (h *Host) sendDaemonFile(req companion.DaemonFileRequest, r io.Reader) erro
 	return nil
 }
 
+// updateDaemonStatus verifies descriptor transport again when the local service process changes.
 func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 	h.mu.Lock()
 	wasReady := h.daemonReady
+	sameDaemon := wasReady && h.daemonPID == st.PID
 	h.daemonReady = st.Ready
 	h.daemonPID = st.PID
 	h.daemonTrustedDisplay = st.HasTrustedDisplay
@@ -793,12 +778,13 @@ func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 	if st.Ready {
 		h.daemonProto = max(st.Proto, 1)
 	}
-	if !st.Ready {
+	if !st.Ready || !sameDaemon {
 		h.daemonFDVerified = false
-	} else if st.FDVerified {
+	}
+	if st.Ready && st.FDVerified {
 		h.daemonFDVerified = true
 	}
-	verifyNow := !wasReady && st.Ready
+	verifyNow := !sameDaemon && st.Ready
 	if verifyNow {
 		h.appendAuditLocked(fmt.Sprintf("uid=2000 daemon attached (pid=%d, trusted_display=%v)", st.PID, st.HasTrustedDisplay))
 	} else if wasReady && !st.Ready {
@@ -822,6 +808,10 @@ func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 				}
 			}
 			h.mu.Unlock()
+			if ok {
+				h.revokeWindowConsent()
+				h.applyWindowConsent()
+			}
 			h.notify()
 		}()
 	}
@@ -849,6 +839,10 @@ func (h *Host) SetPermission(name string, enabled bool) {
 		h.cfg.Permissions.MediaBridge = enabled
 	case "screen_share":
 		h.cfg.Permissions.ScreenShare = enabled
+		if !enabled {
+			h.windowConsent = ""
+			h.cfg.RevokeWindows = true
+		}
 	}
 	h.appendAuditLocked(fmt.Sprintf("permission %s=%v", name, enabled))
 	srv := h.srv
@@ -856,6 +850,9 @@ func (h *Host) SetPermission(name string, enabled bool) {
 	h.mu.Unlock()
 	if srv != nil && name == "screen_share" && !enabled {
 		srv.StopStreams()
+	}
+	if name == "screen_share" && !enabled {
+		go h.revokeWindowConsent()
 	}
 	if srv != nil && name == "file_transfer" && !enabled {
 		srv.DiscardUploads()

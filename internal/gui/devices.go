@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/dex"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
 )
 
 // RememberedDevice is a phone AndroFuse has connected to, kept in `<stateDir>/devices.json` keyed
@@ -50,6 +52,7 @@ type CompanionBinding struct {
 	Fingerprint string `json:"fingerprint"`
 	SealedToken []byte `json:"sealed_token"`
 	MeshHost    string `json:"mesh_host,omitempty"`
+	LANHost     string `json:"lan_host,omitempty"` // Last address that passed pinned Companion authentication.
 }
 
 // devicesFile is the device memory's path, or "" without a state directory.
@@ -78,19 +81,14 @@ func (a *App) loadDevices() {
 }
 
 // saveDevicesLocked writes a.remembered atomically; the caller holds a.mu.
-func (a *App) saveDevicesLocked() {
+func (a *App) saveDevicesLocked() bool {
 	p := a.devicesFile()
 	if p == "" {
-		return
+		return false
 	}
 	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	raw, err := json.MarshalIndent(a.remembered, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.WriteFile(p+".tmp", raw, 0o600); err == nil {
-		_ = os.Rename(p+".tmp", p)
-	}
+	return err == nil && fsutil.WriteFileAtomic(p, raw, 0600) == nil
 }
 
 // rememberedIndexLocked returns the index of hash in a.remembered, or -1.
@@ -202,7 +200,13 @@ func (a *App) ForgetDevice(hash string) (RememberedDevice, bool) {
 			st.stopRequest()
 		}
 		delete(a.sharing, hash)
-		delete(a.grantUnsupported, hash)
+		delete(a.independent, hash)
+		delete(a.companionSeen, hash)
+		if a.compHash == hash {
+			a.compHash = ""
+			a.compStatus = companion.DeviceStatus{}
+			a.compConnected = false
+		}
 		delete(a.cardWork, hash)
 		delete(a.peerStatus, hash)
 		if lib, ok := a.prefs.Libraries[hash]; ok {
@@ -258,6 +262,7 @@ func (a *App) bindCompanion(hash string, port int, fingerprint, token, meshHost 
 	a.update(func() {
 		a.mergeMeshRememberedLocked(hash, fingerprint, meshHost)
 		if i := a.rememberedIndexLocked(hash); i >= 0 {
+			delete(a.independent, hash)
 			a.remembered[i].Companion = &CompanionBinding{Port: port, Fingerprint: fingerprint, SealedToken: sealed, MeshHost: meshHost}
 			a.saveDevicesLocked()
 		}
@@ -333,6 +338,8 @@ func (a *App) rememberMeshPhone(devID, fallbackName string, res companion.PairRe
 			MeshHost:    meshHost,
 		}
 		finalHash = r.HardwareHash
+		delete(a.independent, finalHash)
+		delete(a.companionSeen, finalHash)
 		if res.Status != nil {
 			if a.peerStatus == nil {
 				a.peerStatus = make(map[string]companion.DeviceStatus)
@@ -401,11 +408,16 @@ func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, meshHost string) 
 		if dst.Companion == nil {
 			dst.Companion = prov.Companion
 		} else if prov.Companion != nil {
+			binding := *dst.Companion
+			dst.Companion = &binding
 			if dst.Companion.Port == 0 {
 				dst.Companion.Port = prov.Companion.Port
 			}
 			if dst.Companion.MeshHost == "" {
 				dst.Companion.MeshHost = prov.Companion.MeshHost
+			}
+			if dst.Companion.LANHost == "" && dst.Companion.Fingerprint == prov.Companion.Fingerprint {
+				dst.Companion.LANHost = prov.Companion.LANHost
 			}
 		}
 		a.remembered = slices.Delete(a.remembered, meshIdx, meshIdx+1)
@@ -449,19 +461,48 @@ func mergeAppIDs(dst, src []string) []string {
 	return merged
 }
 
-// noteMeshHost keeps the EasyTier hostname hash's Companion reported on connecting, so the desktop
-// finds the phone in a network after it was renamed or updated.
-// Side effects: saves devices.json when it changed.
-func (a *App) noteMeshHost(hash, host string) {
-	if host == "" {
-		return
+// samePairingLocked rejects late data from a forgotten or replaced pairing.
+func (a *App) samePairingLocked(hash string, paired CompanionBinding) bool {
+	i := a.rememberedIndexLocked(hash)
+	if i < 0 {
+		return false
 	}
-	a.update(func() {
-		if i := a.rememberedIndexLocked(hash); i >= 0 && a.remembered[i].Companion != nil && a.remembered[i].Companion.MeshHost != host {
-			a.remembered[i].Companion.MeshHost = host
-			a.saveDevicesLocked()
+	current := a.remembered[i].Companion
+	return current != nil && paired.Fingerprint != "" && current.Fingerprint == paired.Fingerprint && bytes.Equal(current.SealedToken, paired.SealedToken)
+}
+
+// noteCompanionRoute saves an authenticated route only while the same pairing is current.
+// Side effects: replaces the binding snapshot in devices.json when a host or port changes.
+func (a *App) noteCompanionRoute(hash string, paired CompanionBinding, route companionRoute, meshHost string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.samePairingLocked(hash, paired) {
+		return false
+	}
+	i := a.rememberedIndexLocked(hash)
+	current := a.remembered[i].Companion
+	next := *current
+	if route.directLAN {
+		host, _, err := net.SplitHostPort(route.addr)
+		if ip := net.ParseIP(host); err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
+			return false
 		}
-	})
+		next.LANHost = host
+	}
+	if meshHost != "" {
+		next.MeshHost = meshHost
+	}
+	if route.port > 0 {
+		next.Port = route.port
+	}
+	if next.MeshHost != current.MeshHost || next.Port != current.Port || next.LANHost != current.LANHost {
+		a.remembered[i].Companion = &next
+		if !a.saveDevicesLocked() {
+			a.remembered[i].Companion = current
+			return false
+		}
+	}
+	return true
 }
 
 // reconnectRemembered asks adb to reconnect remembered phones with automatic reconnect on that
@@ -472,8 +513,7 @@ func (a *App) reconnectRemembered(ctx context.Context, client *adb.Client, onlin
 	a.mu.Lock()
 	var want []RememberedDevice
 	for _, r := range a.remembered {
-		// A phone with Enhanced mode reconnects through its Companion, not Wireless debugging.
-		if r.AutoReconnect && !online[r.HardwareHash] && r.Companion == nil {
+		if r.AutoReconnect && !online[r.HardwareHash] && !a.secureRouteLocked(r.HardwareHash) {
 			want = append(want, r)
 		}
 	}
@@ -492,10 +532,6 @@ func (a *App) reconnectRemembered(ctx context.Context, client *adb.Client, onlin
 		if !done && r.Endpoint != "" {
 			_, err := client.ConnectTLS(ctx, r.Endpoint, false)
 			done = err == nil
-		}
-		// Last, dynamically discover any changed port via Companion (wifi_ipv4 + port or port scan / tunnel).
-		if !done && r.Companion != nil && a.tunnelDue(r.HardwareHash) {
-			_, done = a.discoverAndConnectADB(ctx, r.HardwareHash, true)
 		}
 		connected = connected || done
 	}
@@ -655,18 +691,6 @@ func dropDeadWireless(ctx context.Context, client *adb.Client, devs []adb.Device
 		out = append(out, d)
 	}
 	return out
-}
-
-// noteCompanionPort saves the Companion port that answered for hash, after the phone moved to
-// another of its ports (companion.DevicePorts).
-// Side effects: saves devices.json.
-func (a *App) noteCompanionPort(hash string, port int) {
-	a.update(func() {
-		if i := a.rememberedIndexLocked(hash); i >= 0 && a.remembered[i].Companion != nil {
-			a.remembered[i].Companion.Port = port
-			a.saveDevicesLocked()
-		}
-	})
 }
 
 // noteWirelessEndpoint saves the latest verified TLS Wireless debugging `host:port` for hash.
@@ -895,7 +919,7 @@ func (a *App) fetchApps(hash string, force bool) {
 	a.update(func() {})
 
 	err := errNoAppSource
-	if d, ok := a.adbOnline(hash); ok && force {
+	if d, ok := a.adbOnline(hash); ok && force && !a.preferCompanion(d, hash) {
 		err = a.refreshADBApps(hash, d.Target.Serial)
 	}
 	if err != nil && paired {

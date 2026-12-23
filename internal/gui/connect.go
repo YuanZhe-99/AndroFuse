@@ -611,7 +611,7 @@ func (a *App) discoverAndConnectADB(ctx context.Context, hash string, allowPortS
 			return cand, true
 		}
 		if !wirelessOK {
-			// A phone with Enhanced mode uses its daemon, not Wireless debugging.
+			// The user opted into the already verified independent route.
 			return adb.Device{}, false
 		}
 		pctx, pcancel := context.WithTimeout(ctx, 1500*time.Millisecond)

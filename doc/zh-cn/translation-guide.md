@@ -47,6 +47,9 @@ AndroFuse 文档（`doc/en-us/` → `doc/zh-cn/`）的权威英文→简体中�
 | Quick panel | 快捷面板 | 原生状态栏弹出窗口 |
 | Companion inbox | 伴侣收件箱 | 用于传输的应用私有存储 |
 | Isolated display | 隔离显示 | 已校验虚拟设备与独立显示组 |
+| Interactive window | 亮屏窗口 | 需要手机保持亮屏并解锁 |
+| Screen-off access | 息屏使用权限 | 在符合条件的手机上随伴侣配对授权 |
+| Enhance Wi-Fi security | 增强 Wi-Fi 安全性 | 可选的自动关闭无线调试功能 |
 | Shared folder | 共享文件夹 | 用户通过 Android 系统选择器指定的只读目录 |
 | Resumable upload | 断点续传 | 从手机已确认的最后偏移继续上传 |
 | Inline reply | 内联回复 | 通过通知的 Android `RemoteInput` 操作回复 |

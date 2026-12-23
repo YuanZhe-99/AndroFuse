@@ -63,6 +63,7 @@ final class AppGuard {
     private volatile boolean everHadTask;
     enum Isolation { UNKNOWN, SHARED, ISOLATED }
     private volatile int groupId = -1;
+    private String basicName;
     private final Runnable checkTasksRunnable = this::checkDisplayTasks;
     private AppGuard(Context sysCtx, int displayId, String targetPackage, Listener listener) {
         this.sysCtx = sysCtx;
@@ -82,7 +83,7 @@ final class AppGuard {
      * and optional root-Back listener.
      * Stops on loss of the display or its isolated group.
      */
-    static AppGuard start(Context sysCtx, int displayId, String targetPackage, Listener listener) {
+    static AppGuard start(Context sysCtx, int displayId, String targetPackage, Listener listener, String basicGeneration) {
         if (sysCtx == null) {
             throw new IllegalArgumentException("system context is required");
         }
@@ -96,13 +97,15 @@ final class AppGuard {
         if (pkg.isEmpty()) {
             throw new IllegalArgumentException("targetPackage is required");
         }
+        if (basicGeneration != null && !basicGeneration.matches("[0-9a-f]{16}")) throw new IllegalArgumentException("invalid generation");
         AppGuard guard = new AppGuard(sysCtx, displayId, pkg, listener);
+        if (basicGeneration != null) guard.basicName = "AndroFuse-" + basicGeneration;
         try { guard.init(); } catch (RuntimeException e) { guard.close(); throw e; }
         return guard;
     }
 
     private void init() {
-        if (isolation() != Isolation.ISOLATED) throw new SecurityException("display not isolated");
+        if (!validDisplay()) throw new SecurityException("display unavailable");
         groupId = queryDisplayGroupId(displayManager.getDisplay(displayId));
         try {
             Class<?> smCls = Class.forName("android.os.ServiceManager");
@@ -140,7 +143,7 @@ final class AppGuard {
 
     /** Reject Back if the display was detached, reassigned or is at the task root. */
     boolean shouldAllowBack() {
-        if (closed.get() || isolation() != Isolation.ISOLATED) {
+        if (closed.get() || !validDisplay()) {
             return false;
         }
         TaskState ts = queryDisplayTaskState();
@@ -183,6 +186,20 @@ final class AppGuard {
         return downOk && upOk;
     }
 
+    /** Ordinary windows require an exact session name and the unlocked phone, even for Back. */
+    private boolean validDisplay() {
+        if (basicName == null) return isolation() == Isolation.ISOLATED;
+        Display target = displayManager.getDisplay(displayId);
+        if (target == null || !target.isValid() || !basicName.equals(target.getName()) || isolation() == Isolation.UNKNOWN) return false;
+        try {
+            Display physical = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+            if (physical == null || physical.getState() != Display.STATE_ON) return false;
+            IBinder binder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
+            Object wm = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, binder);
+            return Boolean.FALSE.equals(Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(wm));
+        } catch (Exception e) { return false; }
+    }
+
     /** A missing display, unknown type or incomplete topology cannot authorize input. */
     Isolation isolation() {
         try {
@@ -190,8 +207,8 @@ final class AppGuard {
             Method type = Display.class.getMethod("getType");
             int group = queryDisplayGroupId(target);
             if (group < 0 || (int) type.invoke(target) != 5) return Isolation.UNKNOWN;
-            if (group == 0) return Isolation.SHARED;
             if (groupId >= 0 && groupId != group) return Isolation.UNKNOWN;
+            if (group == 0) return Isolation.SHARED;
             boolean physical = false;
             for (Display d : displayManager.getDisplays()) {
                 if (d.getDisplayId() != 0 && (int) type.invoke(d) != 1) continue;
@@ -327,7 +344,7 @@ final class AppGuard {
 
     private void checkDisplayTasks() {
         if (closed.get()) return;
-        if (isolation() != Isolation.ISOLATED) { close(); return; }
+        if (!validDisplay()) { close(); return; }
         if (queryDisplayTaskState().totalActivities > 0) everHadTask = true;
     }
 

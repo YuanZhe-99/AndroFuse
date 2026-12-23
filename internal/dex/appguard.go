@@ -46,6 +46,14 @@ func StartAppGuard(
 	pkg string,
 	onRootBack func(),
 ) (*AppGuardSession, error) {
+	return StartWindowGuard(ctx, client, serial, displayID, pkg, "", onRootBack)
+}
+
+// StartWindowGuard checks an isolated display or the exact generation of a live interactive window.
+func StartWindowGuard(ctx context.Context, client *adb.Client, serial string, displayID int, pkg, generation string, onRootBack func()) (*AppGuardSession, error) {
+	if generation != "" && !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(generation) {
+		return nil, errors.New("invalid display generation")
+	}
 	if client == nil {
 		return nil, errors.New("adb client is required")
 	}
@@ -68,6 +76,11 @@ func StartAppGuard(
 
 	shellCmd := fmt.Sprintf("CLASSPATH=%s app_process / com.androfuse.dexhelper.Main appguard %d %s",
 		RemoteToolPath, displayID, pkg)
+	ready := fmt.Sprintf("AFAPP1|READY|%d|isolation=ISOLATED", displayID)
+	if generation != "" {
+		shellCmd += " " + generation
+		ready = fmt.Sprintf("AFAPP1|READY|%d|interactive=%s", displayID, generation)
+	}
 	cmd := exec.Command(client.Path, "-s", serial, "shell", shellCmd)
 	sysproc.HideConsole(cmd)
 
@@ -105,7 +118,7 @@ func StartAppGuard(
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
-			if line == fmt.Sprintf("AFAPP1|READY|%d|isolation=ISOLATED", displayID) {
+			if line == ready {
 				if !readySent {
 					readySent = true
 					readyCh <- nil

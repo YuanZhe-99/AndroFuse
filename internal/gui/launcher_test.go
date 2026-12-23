@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
@@ -109,29 +110,114 @@ func TestReplySurvivesDiscovery(t *testing.T) {
 	}
 }
 
-// TestUnsupportedEnrollment offers a manual fallback only on the affected device.
-func TestUnsupportedEnrollment(t *testing.T) {
+// TestTransportParity preserves the app shelf when the same phone moves between local and Companion routes.
+func TestTransportParity(t *testing.T) {
 	a := testApp(t)
-	hash := a.devices[0].HardwareHash
-	a.devices[0].Profile.SDKInt = 37
-	a.setCardWork(hash, cardWork{Note: L.IsolationUnavailable()})
+	d := a.devices[0]
+	hash := d.HardwareHash
+	a.devices = []DiscoveredDevice{d}
+	a.compHash = hash
+	a.compConnected = true
+	a.compStatus = companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, ScreenShareAllowed: true, DaemonProto: companion.DaemonProtoWindows}
+	a.toggleFavorite(hash, "fixture.one")
+	for _, transport := range []adb.Transport{adb.TransportUSB, adb.TransportTLSWiFi, ""} {
+		if transport == "" {
+			a.devices = nil
+		} else {
+			a.devices[0].Target.Transport = transport
+		}
+		phones := a.launcherPhones()
+		if len(phones) != 1 || phones[0].hash != hash || phones[0].remote != (transport == "") || !phones[0].camera || !slices.Equal(a.library(hash).Favorites, []string{"fixture.one"}) {
+			t.Fatal("inconsistent launcher", transport)
+		}
+	}
+}
+
+// TestCompanionOnlySurfaces checks the device filter and tray when a phone is reachable only on LAN.
+func TestCompanionOnlySurfaces(t *testing.T) {
+	a := testApp(t)
+	hash := a.compHash
+	a.compConnected = false
+	a.devices = nil
+	a.netViews = nil
+	a.prefs.HomeOnlineOnly = true
+	a.companionSeen = map[string]time.Time{hash: time.Now()}
+	a.peerStatus[hash] = companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, DaemonProto: companion.DaemonProtoWindows, ScreenShareAllowed: true}
+	a.saveDeviceApps(hash, []adb.AppEntry{{Label: "Gallery", Package: "fixture.gallery"}})
+	view := ui.NewTester(func() { a.phonesSection(tok()) }, 1100, 780)
+	defer view.Close()
+	view.Frame()
+	view.Frame()
+	if !view.HasText(L.StateConnected()) || !view.HasText(L.RouteCompanion()) || view.HasText(L.StateOffline()) || len(view.Untracked()) > 0 || len(view.StaticEffects()) > 0 {
+		t.Fatal("inconsistent device card", view.Texts())
+	}
+	var labels []string
+	for _, item := range a.trayItems() {
+		if item.Label == a.remembered[0].displayName() {
+			if item.Badge != L.RouteCompanion() {
+				t.Fatal("incorrect tray status")
+			}
+			for _, sub := range item.Submenu {
+				labels = append(labels, sub.Label)
+			}
+		}
+	}
+	for _, label := range []string{L.KindDeX(), L.VirtualDesktop(), L.KindScreen(), L.KindCamera(), L.KindApp(), L.ActionSendFileMenu(), L.ActionSendClipboard(), L.TrayScreenOff(), L.ActionScreenshot()} {
+		if !slices.Contains(labels, label) {
+			t.Fatalf("missing %q in %v", label, labels)
+		}
+	}
+	a.companionSeen[hash] = time.Now().Add(-time.Minute)
+	if a.compHashConnected(hash) || len(a.launcherPhones()) != 0 {
+		t.Fatal("stale LAN status kept phone online")
+	}
+}
+
+// TestWiFiSecuritySwitch checks that only the explicit desktop setting changes the connection policy.
+func TestWiFiSecuritySwitch(t *testing.T) {
+	a := testApp(t)
+	a.settingsOpen = true
+	a.settingsPage = setSecurity
 	tt := ui.NewTester(a.view, 1180, 760)
 	defer tt.Close()
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(L.GrantDisplay()) {
-		t.Fatal("missing explicit grant action")
+	if !tt.HasText(L.SecureWiFiSub()) || !tt.HasText(L.AuditStopped()) || a.prefs.SecureWiFi {
+		t.Fatal("security preference default")
 	}
-	a.update(func() { a.grantUnsupported = map[string]bool{hash: true} })
+	if err := tt.Click(L.SecureWiFi()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText(L.GrantDisplay()) || !tt.HasText(L.AppMirror()) || !tt.HasText(L.DisplayUnsupported()) || len(a.sessions) != 0 {
+	if !New("fixture", a.stateDir).prefs.SecureWiFi {
+		t.Fatal("security preference not saved")
+	}
+}
+
+// TestUnsupportedEnrollment offers pairing only when the affected phone needs it.
+func TestUnsupportedEnrollment(t *testing.T) {
+	a := testApp(t)
+	hash := a.devices[0].HardwareHash
+	a.devices[0].Profile.SDKInt = 37
+	a.setCardWork(hash, cardWork{Note: L.AppNeedsUnlock()})
+	tt := ui.NewTester(a.view, 1180, 760)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(L.ActionPairOnlyCompanion()) {
+		t.Fatal("missing companion pairing action")
+	}
+	a.setCardWork(hash, cardWork{Note: L.IsolationUnavailable()})
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(L.ActionPairOnlyCompanion()) || !tt.HasText(L.AppMirror()) || !tt.HasText(L.IsolationUnavailable()) || len(a.sessions) != 0 {
 		t.Fatal("unavailable action or unintended mirror", tt.Texts())
 	}
 	a.selectPhone(a.devices[1].HardwareHash)
 	tt.Frame()
 	tt.Frame()
-	if tt.HasText(L.DisplayUnsupported()) {
+	if tt.HasText(L.IsolationUnavailable()) {
 		t.Fatal("approval error followed another phone")
 	}
 }

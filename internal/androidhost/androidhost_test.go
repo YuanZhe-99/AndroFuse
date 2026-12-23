@@ -430,6 +430,70 @@ func TestPairingPortTunnelAndStatusFields(t *testing.T) {
 	}
 }
 
+// TestOfflineRevocation retains a pending removal through restart without storing any approval.
+func TestOfflineRevocation(t *testing.T) {
+	dir := t.TempDir()
+	h := New(dir, nil)
+	if _, err := h.issueToken(companion.PairRequest{ComputerID: "fixture-pc", UseSAS: true, ScreenOff: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.ForgetComputer("fixture-pc")
+	restored := New(dir, nil)
+	if !restored.Config().RevokeWindows || restored.windowConsent != "" {
+		t.Fatal("offline revocation lost or approval persisted")
+	}
+	restored.SetPermission("screen_share", true)
+	if !restored.Config().RevokeWindows {
+		t.Fatal("permission toggle approved setup")
+	}
+	if _, err := restored.issueToken(companion.PairRequest{ComputerID: "fixture-pc", UseSAS: true, ScreenOff: true}); err != nil {
+		t.Fatal(err)
+	}
+	if restored.Config().RevokeWindows {
+		t.Fatal("new confirmation ignored")
+	}
+}
+
+// TestWindowConsent checks a single local decision across both daemon startup orders.
+func TestWindowConsent(t *testing.T) {
+	for _, reason := range []string{"success", "unverified", "expired", "forgotten", "revoked", "old-service", "legacy"} {
+		t.Run(reason, func(t *testing.T) {
+			h := New(t.TempDir(), nil)
+			req := companion.PairRequest{ClientName: "fixture-pc", ComputerID: "fixture-pc", UseSAS: reason != "legacy", ScreenOff: true}
+			if _, err := h.issueToken(req); err != nil {
+				t.Fatal(err)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			now := time.Now()
+			if h.takeWindowConsentLocked(now) {
+				t.Fatal("approval used before service startup")
+			}
+			h.running, h.daemonReady, h.daemonFDVerified = true, true, true
+			h.daemonProto = companion.DaemonProtoWindows
+			switch reason {
+			case "unverified":
+				h.daemonFDVerified = false
+			case "expired":
+				now = now.Add(3 * time.Minute)
+			case "forgotten":
+				h.cfg.Computers = nil
+			case "revoked":
+				h.cfg.Permissions.ScreenShare = false
+			case "old-service":
+				h.daemonProto = companion.DaemonProtoApp
+			}
+			if got := h.takeWindowConsentLocked(now); got != (reason == "success") {
+				t.Fatalf("approval=%t", got)
+			}
+			if h.takeWindowConsentLocked(now) {
+				t.Fatal("approval consumed twice")
+			}
+		})
+	}
+}
+
+// TestPairPromptChoicesAndMeshOverwriteGuard checks that the visible choice is the one that authorizes pairing.
 func TestPairPromptChoicesAndMeshOverwriteGuard(t *testing.T) {
 	h := New(t.TempDir(), nil)
 	if got := h.Config().Token; got == "ANDROFUS" || len(got) != 32 {
@@ -439,7 +503,7 @@ func TestPairPromptChoicesAndMeshOverwriteGuard(t *testing.T) {
 	// Correct 3-choice confirmation succeeds and renders cleanly across locales and themes.
 	resCh := make(chan bool, 1)
 	go func() {
-		resCh <- h.askPair(companion.PairRequest{ClientName: "STUDIO-PC", Code: "428193"})
+		resCh <- h.askPair(companion.PairRequest{ClientName: "STUDIO-PC", Code: "428193", UseSAS: true, ScreenOff: true})
 	}()
 	var choices [3]string
 	var ok bool
@@ -461,7 +525,15 @@ func TestPairPromptChoicesAndMeshOverwriteGuard(t *testing.T) {
 			}, 360, 780)
 			tt.SetDark(dark)
 			tt.Frame()
+			if !tt.HasText(L.PairScreenOff()) || len(tt.Untracked()) > 0 {
+				t.Fatal("missing permission scope", tt.Untracked())
+			}
+			tt.Close()
 		}
+	}
+	h.answerPrompt(companion.PairRequest{ClientName: "stale", Code: "428193"}, "428193")
+	if _, ok := h.PendingPair(); !ok {
+		t.Fatal("stale prompt completed a new request")
 	}
 	h.AnswerPairChoice("428193")
 	if !<-resCh {

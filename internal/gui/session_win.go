@@ -413,6 +413,17 @@ func (sw *SessionWindow) watchScrcpyEnd(s *scrcpy.Session) {
 			guard.Stop()
 		}
 		s.Close()
+		if s.BasicGeneration() != "" {
+			sw.mu.Lock()
+			if sw.closing || sw.scrcpySess != s {
+				sw.mu.Unlock()
+				return
+			}
+			sw.canReconnect = true
+			sw.mu.Unlock()
+			sw.setStatusNote(L.AppResumeUnlocked())
+			return
+		}
 		if s.Stats().FramesDecoded == 0 {
 			sw.mu.Lock()
 			sw.canReconnect = true
@@ -479,20 +490,22 @@ func (sw *SessionWindow) attemptFastReconnect(failedSess *scrcpy.Session) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		// adb first: a USB cable for a phone with Enhanced mode (mayUseWirelessADB keeps it off
-		// Wireless debugging), any adb route for one without; then Enhanced mode.
+		// Reuse a healthy USB or permitted Wi-Fi link before trying the phone service.
 		if newSess, newDex, tLbl, ser, err := sw.openADBReplacement(ctx, true); err == nil {
 			cancel()
 			sw.replaceSession(failedSess, newSess, newDex, tLbl, ser, L.SessionSwitchedADB(tLbl))
 			app.RefreshDevices()
 			return
 		}
-		if newSess, err := sw.openCompanionReplacement(ctx); err == nil {
-			cancel()
+		cancel()
+		// A slow ADB failure must not consume the Companion's dial and handshake budget.
+		peer, done := context.WithTimeout(context.Background(), min(time.Until(deadline), 8*time.Second))
+		if newSess, err := sw.openCompanionReplacement(peer); err == nil {
+			done()
 			sw.replaceSession(failedSess, newSess, nil, "Companion", "", L.SessionReconnectedCompanion())
 			return
 		}
-		cancel()
+		done()
 		time.Sleep(1500 * time.Millisecond)
 	}
 
@@ -506,8 +519,7 @@ func (sw *SessionWindow) attemptFastReconnect(failedSess *scrcpy.Session) {
 	sw.setStatusNote(L.SessionEnded())
 }
 
-// watchAutoUpgrade monitors a Companion session and moves it to adb once the phone is plugged in
-// over USB (mayUseWirelessADB keeps a phone with Enhanced mode off Wireless debugging).
+// watchAutoUpgrade moves a Companion stream to an available faster local route.
 func (sw *SessionWindow) watchAutoUpgrade(compSess *scrcpy.Session) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -570,8 +582,12 @@ func (sw *SessionWindow) adbHealthyForUpgrade(ctx context.Context) bool {
 	if app == nil || sw.spec.DeviceKey == "" {
 		return false
 	}
-	_, ok := app.discoverAndConnectADB(ctx, sw.spec.DeviceKey, true)
-	return ok
+	client, _, err := app.ensureADBAndLeases()
+	if err != nil {
+		return false
+	}
+	cand, ok := app.findLiveTransportFor(ctx, client, sw.spec.DeviceKey, "")
+	return ok && (cand.Transport == adb.TransportUSB || cand.Transport == adb.TransportTLSWiFi && !strings.HasPrefix(cand.Serial, "127.") && app.mayUseWirelessADB(sw.spec.DeviceKey))
 }
 
 func (sw *SessionWindow) replaceSession(oldSess, newSess *scrcpy.Session, newDex *dex.LoopbackSession, transport, serial, banner string) {
@@ -678,7 +694,7 @@ func (sw *SessionWindow) startADBAppGuardAsync(serial string, vSess *scrcpy.Sess
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		guard, err := dex.StartAppGuard(ctx, adbClient, serial, vdID, pkg, func() {
+		guard, err := dex.StartWindowGuard(ctx, adbClient, serial, vdID, pkg, vSess.BasicGeneration(), func() {
 			sw.flashNote(L.AppAtMainScreen())
 		})
 		if err != nil {
@@ -785,6 +801,7 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			FlexDisplay:           true,
 			HideSystemDecorations: true,
 			StartAppPackage:       startArg,
+			AllowInteractive:      true,
 			MaxFPS:                sp.fps,
 			CodecID:               sp.codec,
 			VideoBitRate:          8_000_000,
@@ -945,12 +962,15 @@ func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
 
 		qCtx, qCancel := context.WithTimeout(context.Background(), 8*time.Second)
 		cand, ok := app.findLiveTransportFor(qCtx, client, devKey, prevSerial)
+		if ok && cand.Transport != adb.TransportUSB && !app.mayUseWirelessADB(devKey) {
+			ok = false
+		}
 		if !ok && app.connectWirelessFor(qCtx, client, devKey) {
 			cand, ok = app.findLiveTransportFor(qCtx, client, devKey, prevSerial)
 		}
 		qCancel()
 		if !ok && !triedDaemon {
-			// A phone with Enhanced mode continues through its daemon, not Wireless debugging.
+			// A parked desktop can also continue through its Companion.
 			triedDaemon = true
 			if sw.handoffDeXToDaemon(failedSess, dSess) {
 				return

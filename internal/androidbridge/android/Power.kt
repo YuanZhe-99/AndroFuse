@@ -32,6 +32,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import java.io.File
 import java.io.FileInputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.security.MessageDigest
@@ -113,7 +114,8 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 } catch (_: Exception) { false }
                 reply.success(JSONObject()
                     .put("usbDebug", usbDebug)
-                    .put("wirelessDebug", wirelessDebug))
+                    .put("wirelessDebug", wirelessDebug)
+                    .put("wifiIPv4", wifiIPv4(ctx)))
             }
             "battery" -> {
                 // The sticky ACTION_BATTERY_CHANGED broadcast: no receiver is registered.
@@ -152,6 +154,10 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 reply.success(true)
             }
             "daemonStatus" -> reply.success(AndroFuseDaemon.status())
+            "windowAccess" -> {
+                val enable = args.getBoolean("enable")
+                Thread { reply.success(AndroFuseDaemon.windowAccess(enable)) }.apply { isDaemon = true; start() }
+            }
             "daemonTestFD" -> reply.success(AndroFuseDaemon.testSocketPair())
             "daemonStop" -> reply.success(AndroFuseDaemon.stopDaemon())
             "daemonOpenSession" -> reply.success(AndroFuseDaemon.openSession(
@@ -177,6 +183,11 @@ class AndroFusePowerPlugin : MyGoPlugin {
             "daemonCloseSession" -> reply.success(AndroFuseDaemon.closeSession(args.optString("sessionId", "")))
             "daemonDropDeX" -> reply.success(AndroFuseDaemon.dropDeX(args.optString("token", "")))
             "daemonWirelessDebugOff" -> reply.success(AndroFuseDaemon.wirelessDebugOff())
+            "captureScreen" -> reply.success(AndroFuseDaemon.captureScreen())
+            "sleepScreen" -> Thread { reply.success(AndroFuseDaemon.sleepScreen()) }.apply {
+                isDaemon = true
+                start()
+            }
             "daemonSendFile" -> {
                 // Restoring a copy or installing an update streams megabytes: keep it off the caller's thread.
                 val kind = args.optString("kind", "")
@@ -398,6 +409,22 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
         }
         md.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) { "" }
+
+    /** Android restricts interface enumeration in app processes. Use the actual Wi-Fi link, excluding VPN addresses. */
+    @Suppress("DEPRECATION")
+    private fun wifiIPv4(ctx: Context): String = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = cm.activeNetwork
+        cm.allNetworks.sortedByDescending { it == active }.firstNotNullOfOrNull { network ->
+            val caps = cm.getNetworkCapabilities(network) ?: return@firstNotNullOfOrNull null
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return@firstNotNullOfOrNull null
+            }
+            cm.getLinkProperties(network)?.linkAddresses?.firstOrNull {
+                it.address is Inet4Address && !it.address.isLoopbackAddress && !it.address.isLinkLocalAddress
+            }?.address?.hostAddress
+        }.orEmpty()
     } catch (_: Exception) { "" }
 
     private fun currentNetwork(ctx: Context): String {

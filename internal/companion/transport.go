@@ -42,6 +42,8 @@ type Handler struct {
 	// AuthResponse and PairResponse so mesh-first pairings render proper device metadata at once.
 	GetIdentity         func() (deviceName, manufacturer, brand string)
 	GetStatus           func() DeviceStatus
+	CaptureScreen       func() ([]byte, error)
+	SleepScreen         func() bool
 	OnClipboard         func(ClipboardMessage) error
 	ReadClipboard       func() (string, error)
 	ListNotifications   func() ([]NotificationEvent, error)
@@ -632,12 +634,14 @@ func (s *Server) dispatch(env Envelope) Envelope {
 	case "file.list", "file.read", "folder.list", "folder.read", "clipboard.get", "notification.list":
 		return s.readShared(env, perms)
 	case "status.get":
-		if !perms.Telemetry {
-			return Envelope{ID: env.ID, Type: "status.res", Error: "telemetry permission disabled"}
-		}
 		var st DeviceStatus
-		if s.handler.GetStatus != nil {
+		if (perms.Telemetry || perms.ScreenShare) && s.handler.GetStatus != nil {
 			st = s.handler.GetStatus()
+		}
+		if !perms.Telemetry {
+			// Preserve only screen capabilities. A battery permission must not decide whether a window opens.
+			st = DeviceStatus{BatteryPct: -1, ScreenShareAllowed: perms.ScreenShare && st.ScreenShareAllowed,
+				DaemonReady: st.DaemonReady, DaemonProto: st.DaemonProto, DaemonTrustedDisplay: st.DaemonTrustedDisplay, DaemonFDVerified: st.DaemonFDVerified}
 		}
 		st.Permissions = &perms
 		if !perms.ADBBeacon {
@@ -647,6 +651,21 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		}
 		return mustEnvelope(env.ID, "status.res", st)
 
+	case "screen.capture":
+		failure := Envelope{ID: env.ID, Type: "screen.capture.res", Error: "screen capture unavailable"}
+		if !perms.ScreenShare || s.handler.CaptureScreen == nil {
+			return failure
+		}
+		png, err := s.handler.CaptureScreen()
+		if err != nil || !validScreenPNG(png) || !s.permissions().ScreenShare {
+			return failure
+		}
+		return mustEnvelope(env.ID, "screen.capture.res", png)
+	case "screen.sleep":
+		if !perms.ScreenShare || s.handler.SleepScreen == nil || !s.handler.SleepScreen() {
+			return Envelope{ID: env.ID, Type: "screen.sleep.res", Error: "screen control unavailable"}
+		}
+		return mustEnvelope(env.ID, "screen.sleep.res", true)
 	case "apps.list":
 		if !perms.ScreenShare {
 			return Envelope{ID: env.ID, Type: "apps.list.res", Error: "screen sharing permission disabled"}
@@ -819,9 +838,8 @@ func (s *Server) dispatch(env Envelope) Envelope {
 		return mustEnvelope(env.ID, "daemon.dex.drop.res", map[string]any{"ok": true})
 
 	case "adb.wireless_off":
-		// Turning Wireless debugging off only narrows what the phone exposes, so any paired
-		// computer may ask (`INV-07`).
-		if s.handler.OnWirelessDebugOff == nil {
+		// Recheck screen access on the phone in case it changed since the desktop's probe.
+		if !perms.ScreenShare || s.handler.OnWirelessDebugOff == nil {
 			return Envelope{ID: env.ID, Type: "adb.wireless_off.res", Error: "uid=2000 daemon is unavailable"}
 		}
 		return mustEnvelope(env.ID, "adb.wireless_off.res", map[string]bool{"off": s.handler.OnWirelessDebugOff()})
@@ -917,6 +935,35 @@ func (c *Client) Close() error {
 		return nil
 	}
 	return c.conn.Close()
+}
+
+// validScreenPNG bounds the screenshot and rejects truncated pipes before storage or transmission.
+func validScreenPNG(p []byte) bool {
+	return len(p) <= 16<<20 && bytes.HasPrefix(p, []byte("\x89PNG\r\n\x1a\n")) && bytes.HasSuffix(p, []byte("\x00\x00\x00\x00IEND\xaeB`\x82"))
+}
+
+// CaptureScreen requests the Android primary screen through the paired screen-sharing service.
+func (c *Client) CaptureScreen(ctx context.Context) ([]byte, error) {
+	var png []byte
+	if err := c.call(ctx, "screen.capture", struct{}{}, &png); err != nil {
+		return nil, err
+	}
+	if !validScreenPNG(png) {
+		return nil, errors.New("invalid screenshot")
+	}
+	return png, nil
+}
+
+// SleepScreen requests the same non-toggling sleep key as the ADB tray action.
+func (c *Client) SleepScreen(ctx context.Context) error {
+	var ok bool
+	if err := c.call(ctx, "screen.sleep", struct{}{}, &ok); err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("screen sleep unavailable")
+	}
+	return nil
 }
 
 // GetStatus queries live battery, thermal, foreground package, and wireless ADB port beacon.
@@ -1072,11 +1119,27 @@ func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope) {
 		return
 	}
 
+	_, secured := conn.(*tls.Conn)
+	req.ScreenOff = secured && req.UseSAS && s.sdkInt >= 34 && s.permissions().ScreenShare
 	_ = conn.SetDeadline(time.Now().Add(PairWait + 10*time.Second))
+	// Pairing has exactly one request. EOF or another frame cancels the prompt. The caller
+	// closes the connection after writing the reply, which also releases this reader.
+	disconnected := make(chan struct{})
+	req.Disconnected = disconnected
+	go func() {
+		var b [1]byte
+		_, _ = conn.Read(b[:])
+		close(disconnected)
+	}()
 	if !s.handler.OnPairRequest(req) {
 		recordPairFailure()
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "pairing was declined on the phone"})
 		return
+	}
+	select {
+	case <-disconnected:
+		return
+	default:
 	}
 	s.mu.Lock()
 	s.pairFails = 0
@@ -1147,6 +1210,8 @@ func RequestPairingSAS(ctx context.Context, addr, clientName string, onCode func
 	}
 	conn := raw.(*tls.Conn)
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	code, err := DerivePairSAS(conn.ConnectionState(), peerDER)
 	if err != nil {
 		return PairResponse{}, err
@@ -1475,7 +1540,7 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 		return
 	}
 	var req DaemonStreamRequest
-	if json.Unmarshal(env.Payload, &req) != nil || req.StartApp != "" && (req.Generation == "" || req.AppDisplayPolicy != "isolated" || req.NewDisplay == "" || !req.Control) {
+	if json.Unmarshal(env.Payload, &req) != nil || req.StartApp != "" && (req.Generation == "" || (req.AppDisplayPolicy != "isolated" && req.AppDisplayPolicy != "auto") || req.NewDisplay == "" || !req.Control) {
 		_ = enc.Encode(Envelope{ID: env.ID, Type: "daemon.open.res", Error: "invalid stream or app display policy"})
 		return
 	}

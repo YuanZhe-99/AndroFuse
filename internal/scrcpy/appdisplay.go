@@ -21,7 +21,7 @@ import (
 const RemoteAppServer = "/data/local/tmp/androfuse-app-server.jar"
 
 // AppServerDigest pins the SDK 36 / Build Tools 36.0.0 result checked by the device daemon.
-const AppServerDigest = "b284df76f1d06b783cb215492a60f330e236f1664b3fe1fde22a6df74b9e350e"
+const AppServerDigest = "9c49cbe2a293ed234af87673b20da219edda298f3e7e6215748c0a2123a9566b"
 
 // ErrIsolation means the app was never authorized for this virtual display.
 var ErrIsolation = errors.New("isolated app display unavailable")
@@ -37,6 +37,7 @@ var ErrGrantStale = errors.New("Android streaming approval expired")
 
 var packageName = regexp.MustCompile(`^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$`)
 var receiptLine = regexp.MustCompile(`^AFAPP2\|([0-9a-f]{16})\|vdm\|([1-9][0-9]{0,8})\|([1-9][0-9]{0,8})\|isolated\|stream\|ok$`)
+var interactiveLine = regexp.MustCompile(`^AFAPP2\|([0-9a-f]{16})\|basic\|([1-9][0-9]{0,8})\|(0|[1-9][0-9]{0,8})\|interactive\|stream\|ok$`)
 
 // NewGeneration names exactly one child process and one receipt, including on reconnect.
 func NewGeneration() string { var b [8]byte; rand.Read(b[:]); return fmt.Sprintf("%x", b) }
@@ -59,7 +60,7 @@ func FindAppServer() (string, error) {
 	return "", errors.New("app server unavailable, run go run ./tools/builddex")
 }
 
-// ManageGrant asks Android to show its own confirmation or revoke the exact receipt it granted.
+// ManageGrant checks or revokes the exact existing receipt. Only the phone's pairing callback can enroll.
 func ManageGrant(ctx context.Context, client *adb.Client, serial string, revoke bool) error {
 	jar, err := FindAppServer()
 	if err != nil {
@@ -70,7 +71,7 @@ func ManageGrant(ctx context.Context, client *adb.Client, serial string, revoke 
 		return err
 	}
 	defer removeAppJar(client, serial, remote)
-	action, want := "approve", "AFGRANT1|READY"
+	action, want := "check", "AFGRANT1|READY"
 	if revoke {
 		action, want = "revoke", "AFGRANT1|REVOKED"
 	}
@@ -116,7 +117,12 @@ func removeAppJar(client *adb.Client, serial, remote string) {
 
 // verifiedDisplay accepts only the current generation's exact, positive, isolated VDM display and group.
 func verifiedDisplay(line, generation string, expected int) (int, error) {
-	m := receiptLine.FindStringSubmatch(line)
+	return matchDisplay(receiptLine, line, generation, expected)
+}
+
+// matchDisplay ties a single typed receipt to this child and its expected display.
+func matchDisplay(pattern *regexp.Regexp, line, generation string, expected int) (int, error) {
+	m := pattern.FindStringSubmatch(line)
 	if m == nil || m[1] != generation {
 		return 0, ErrIsolation
 	}
@@ -126,6 +132,9 @@ func verifiedDisplay(line, generation string, expected int) (int, error) {
 	}
 	return id, nil
 }
+
+// BasicGeneration returns the identifier needed to guard an interactive-only display, empty for VDM.
+func (s *Session) BasicGeneration() string { return s.basicGeneration }
 
 // launchApp starts the requested package exactly once after video draining and display verification.
 func (s *Session) launchApp() error {
@@ -146,6 +155,15 @@ func (s *Session) launchApp() error {
 		return ErrIsolation
 	}
 	id, err := verifiedDisplay(line, cfg.Generation, cfg.DisplayID)
+	if err != nil && cfg.AllowInteractive {
+		if line == "AFAPP2|"+cfg.Generation+"|locked" {
+			return ErrGrantLocked
+		}
+		id, err = matchDisplay(interactiveLine, line, cfg.Generation, cfg.DisplayID)
+		if err == nil {
+			s.basicGeneration = cfg.Generation
+		}
+	}
 	if err != nil {
 		return err
 	}

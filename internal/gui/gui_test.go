@@ -32,7 +32,6 @@ import (
 func testApp(t *testing.T) *App {
 	t.Helper()
 	a := New("test", t.TempDir())
-	a.compAddr = "100.64.0.2:38412"
 	a.compConnected = true
 	a.compStatus = companion.DeviceStatus{
 		BatteryPct:        88,
@@ -635,20 +634,24 @@ func TestWirelessADBPolicyAndDeviceAppsCache(t *testing.T) {
 		{HardwareHash: "hw-plain", Name: "Plain"},
 		{HardwareHash: "hw-enh", Name: "Enhanced", Companion: &CompanionBinding{Fingerprint: "fake-fp"}},
 	}
-	// A phone without Enhanced mode may use Wireless debugging; one with it only during an activation.
+	// A paired phone keeps its fast local path until the user opts into a verified replacement.
 	if !b.mayUseWirelessADB("hw-plain") || !b.mayUseWirelessADB("hw-unknown") {
 		t.Fatal("phones without Enhanced mode must keep Wireless debugging")
 	}
-	if b.mayUseWirelessADB("hw-enh") {
-		t.Fatal("a phone with Enhanced mode must not use Wireless debugging by itself")
+	if !b.mayUseWirelessADB("hw-enh") || b.canRetireWireless("hw-enh") {
+		t.Fatal("pairing changed wireless policy")
 	}
-	b.allowWirelessOnce("hw-enh", time.Minute)
+	b.prefs.SecureWiFi = true
 	if !b.mayUseWirelessADB("hw-enh") {
-		t.Fatal("an activation must allow Wireless debugging once")
+		t.Fatal("unverified replacement suppressed ADB")
 	}
-	b.allowWirelessOnce("hw-enh", 0)
-	if b.mayUseWirelessADB("hw-enh") {
-		t.Fatal("ending the activation must take Wireless debugging away again")
+	b.independent = map[string]time.Time{"hw-enh": time.Now()}
+	if b.mayUseWirelessADB("hw-enh") || !b.mayUseWirelessADB("hw-plain") {
+		t.Fatal("security preference leaked across phones")
+	}
+	b.independent["hw-enh"] = time.Now().Add(-time.Minute)
+	if !b.mayUseWirelessADB("hw-enh") {
+		t.Fatal("stale link suppressed ADB")
 	}
 	apps := []adb.AppEntry{
 		{Package: "com.whatsapp", Label: "WhatsApp", Resizeable: true},

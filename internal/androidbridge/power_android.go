@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"time"
@@ -16,6 +17,33 @@ import (
 
 // power is the Kotlin half in android/Power.kt (mygo-plugin.json id "androfusePower").
 var power = mygo.Native("androfusePower")
+
+// CaptureScreen reads one bounded Android PNG from the daemon's pipe and closes the adopted descriptor.
+func CaptureScreen() ([]byte, error) {
+	fd := -1
+	if err := SharedContent("captureScreen", nil, &fd); err != nil || fd < 0 {
+		return nil, errors.New("screen capture unavailable")
+	}
+	f := os.NewFile(uintptr(fd), "screen capture")
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, (16<<20)+1))
+}
+
+// SleepScreen asks Android to sleep only on a user's explicit tray action.
+func SleepScreen() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cancel()
+	var ok bool
+	return power.Call(ctx, "sleepScreen", nil, &ok) == nil && ok
+}
+
+// ManageWindowAccess asks the local shell service to apply a confirmation made on this phone.
+func ManageWindowAccess(enable bool) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	var ok bool
+	return power.Call(ctx, "windowAccess", map[string]bool{"enable": enable}, &ok) == nil && ok
+}
 
 // SharedContent sends a user-requested sharing operation to the Android main thread.
 func SharedContent(method string, args, out any) error {
@@ -55,7 +83,12 @@ func WatchNetwork(fn func(kind string)) (stop func()) {
 			fn(kind)
 		}
 	})
-	_ = callPower("watchNetwork", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var kind string
+	if err := power.Call(ctx, "watchNetwork", nil, &kind); err == nil && kind != "" {
+		fn(kind)
+	}
 	return off
 }
 
@@ -113,16 +146,17 @@ func DeviceDetails() (name, manufacturer, brand, model, release string, sdk int)
 	return r.Name, r.Manufacturer, r.Brand, r.Model, r.Release, r.SDK
 }
 
-// ADBSettings reads Android's global ADB developer option toggles (`adb_enabled` and `adb_wifi_enabled`).
-func ADBSettings() (usbDebug, wirelessDebug bool) {
+// ADBSettings reads the developer settings and the phone's Wi-Fi link address in a single plugin call.
+func ADBSettings() (usbDebug, wirelessDebug bool, wifiIPv4 string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var r struct {
-		USBDebug      bool `json:"usbDebug"`
-		WirelessDebug bool `json:"wirelessDebug"`
+		USBDebug      bool   `json:"usbDebug"`
+		WirelessDebug bool   `json:"wirelessDebug"`
+		WiFiIPv4      string `json:"wifiIPv4"`
 	}
 	_ = power.Call(ctx, "adbSettings", nil, &r)
-	return r.USBDebug, r.WirelessDebug
+	return r.USBDebug, r.WirelessDebug, r.WiFiIPv4
 }
 
 // Battery is the phone's charge in percent (-1 when unknown), whether it charges, and its battery

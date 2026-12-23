@@ -142,28 +142,52 @@ func (msgs Messages) AppDesktop() string {
 	return Catalog.Format(msgs.locale, "AppDesktop", nil)
 }
 
-// AppGrantHint says "Independent windows require Android app streaming approval. Unlock the phone and approve the system prompt if offered…"
+// PairScreenOff says "Pairing lets this computer use apps while your phone screen is off."
 // in the language the app shows.
-func AppGrantHint() string {
-	return Catalog.Say("AppGrantHint", nil)
+func PairScreenOff() string {
+	return Catalog.Say("PairScreenOff", nil)
 }
 
-// AppGrantHint says "Independent windows require Android app streaming approval. Unlock the phone and approve the system prompt if offered…"
+// PairScreenOff says "Pairing lets this computer use apps while your phone screen is off."
 // in the language of msgs.
-func (msgs Messages) AppGrantHint() string {
-	return Catalog.Format(msgs.locale, "AppGrantHint", nil)
+func (msgs Messages) PairScreenOff() string {
+	return Catalog.Format(msgs.locale, "PairScreenOff", nil)
 }
 
-// ScreenGrantConfirm says "Revoke permission for independent windows on this phone? Open app windows will close."
+// ScreenGrantConfirm says "Revoke screen-off access? App windows using it will close."
 // in the language the app shows.
 func ScreenGrantConfirm() string {
 	return Catalog.Say("ScreenGrantConfirm", nil)
 }
 
-// ScreenGrantConfirm says "Revoke permission for independent windows on this phone? Open app windows will close."
+// ScreenGrantConfirm says "Revoke screen-off access? App windows using it will close."
 // in the language of msgs.
 func (msgs Messages) ScreenGrantConfirm() string {
 	return Catalog.Format(msgs.locale, "ScreenGrantConfirm", nil)
+}
+
+// SecureWiFi says "Enhance Wi-Fi security"
+// in the language the app shows.
+func SecureWiFi() string {
+	return Catalog.Say("SecureWiFi", nil)
+}
+
+// SecureWiFi says "Enhance Wi-Fi security"
+// in the language of msgs.
+func (msgs Messages) SecureWiFi() string {
+	return Catalog.Format(msgs.locale, "SecureWiFi", nil)
+}
+
+// SecureWiFiSub says "Automatically turn off Wireless debugging when the Companion can connect on its own."
+// in the language the app shows.
+func SecureWiFiSub() string {
+	return Catalog.Say("SecureWiFiSub", nil)
+}
+
+// SecureWiFiSub says "Automatically turn off Wireless debugging when the Companion can connect on its own."
+// in the language of msgs.
+func (msgs Messages) SecureWiFiSub() string {
+	return Catalog.Format(msgs.locale, "SecureWiFiSub", nil)
 }
 
 // PicturePreset says "Picture preset"
@@ -214,52 +238,40 @@ func (msgs Messages) PictureCustom() string {
 	return Catalog.Format(msgs.locale, "PictureCustom", nil)
 }
 
-// GrantDisplay says "Authorize independent windows on phone…"
-// in the language the app shows.
-func GrantDisplay() string {
-	return Catalog.Say("GrantDisplay", nil)
-}
-
-// GrantDisplay says "Authorize independent windows on phone…"
-// in the language of msgs.
-func (msgs Messages) GrantDisplay() string {
-	return Catalog.Format(msgs.locale, "GrantDisplay", nil)
-}
-
-// DisplayUnsupported says "Android can’t grant independent windows on this phone through USB. You can still use Mirror."
-// in the language the app shows.
-func DisplayUnsupported() string {
-	return Catalog.Say("DisplayUnsupported", nil)
-}
-
-// DisplayUnsupported says "Android can’t grant independent windows on this phone through USB. You can still use Mirror."
-// in the language of msgs.
-func (msgs Messages) DisplayUnsupported() string {
-	return Catalog.Format(msgs.locale, "DisplayUnsupported", nil)
-}
-
-// DisplayExpired says "Android removed the previous approval. Choose Revoke independent windows to clear the old record, then authorize again."
-// in the language the app shows.
-func DisplayExpired() string {
-	return Catalog.Say("DisplayExpired", nil)
-}
-
-// DisplayExpired says "Android removed the previous approval. Choose Revoke independent windows to clear the old record, then authorize again."
-// in the language of msgs.
-func (msgs Messages) DisplayExpired() string {
-	return Catalog.Format(msgs.locale, "DisplayExpired", nil)
-}
-
-// RevokeDisplay says "Revoke independent windows"
+// RevokeDisplay says "Revoke screen-off access"
 // in the language the app shows.
 func RevokeDisplay() string {
 	return Catalog.Say("RevokeDisplay", nil)
 }
 
-// RevokeDisplay says "Revoke independent windows"
+// RevokeDisplay says "Revoke screen-off access"
 // in the language of msgs.
 func (msgs Messages) RevokeDisplay() string {
 	return Catalog.Format(msgs.locale, "RevokeDisplay", nil)
+}
+
+// AppNeedsUnlock says "Unlock your phone to open this app. Pair with the Companion to use it with the screen off."
+// in the language the app shows.
+func AppNeedsUnlock() string {
+	return Catalog.Say("AppNeedsUnlock", nil)
+}
+
+// AppNeedsUnlock says "Unlock your phone to open this app. Pair with the Companion to use it with the screen off."
+// in the language of msgs.
+func (msgs Messages) AppNeedsUnlock() string {
+	return Catalog.Format(msgs.locale, "AppNeedsUnlock", nil)
+}
+
+// AppResumeUnlocked says "Unlock your phone, then reconnect."
+// in the language the app shows.
+func AppResumeUnlocked() string {
+	return Catalog.Say("AppResumeUnlocked", nil)
+}
+
+// AppResumeUnlocked says "Unlock your phone, then reconnect."
+// in the language of msgs.
+func (msgs Messages) AppResumeUnlocked() string {
+	return Catalog.Format(msgs.locale, "AppResumeUnlocked", nil)
 }
 
 // LauncherFind says "Search apps or packages"
@@ -766,13 +778,13 @@ func (msgs Messages) LinkRequired() string {
 	return Catalog.Format(msgs.locale, "LinkRequired", nil)
 }
 
-// IsolationUnavailable says "This phone could not authorize an isolated display. Check the phone’s permissions or choose screen mirroring."
+// IsolationUnavailable says "Couldn’t open this app in a window. Try mirroring your phone."
 // in the language the app shows.
 func IsolationUnavailable() string {
 	return Catalog.Say("IsolationUnavailable", nil)
 }
 
-// IsolationUnavailable says "This phone could not authorize an isolated display. Check the phone’s permissions or choose screen mirroring."
+// IsolationUnavailable says "Couldn’t open this app in a window. Try mirroring your phone."
 // in the language of msgs.
 func (msgs Messages) IsolationUnavailable() string {
 	return Catalog.Format(msgs.locale, "IsolationUnavailable", nil)
@@ -1846,13 +1858,13 @@ func (msgs Messages) CompanionNotPaired() string {
 	return Catalog.Format(msgs.locale, "CompanionNotPaired", nil)
 }
 
-// CompanionNoRoute says "The phone isn't on adb or in the mesh right now."
+// CompanionNoRoute says "Can't reach your phone. Check the network or connect via USB."
 // in the language the app shows.
 func CompanionNoRoute() string {
 	return Catalog.Say("CompanionNoRoute", nil)
 }
 
-// CompanionNoRoute says "The phone isn't on adb or in the mesh right now."
+// CompanionNoRoute says "Can't reach your phone. Check the network or connect via USB."
 // in the language of msgs.
 func (msgs Messages) CompanionNoRoute() string {
 	return Catalog.Format(msgs.locale, "CompanionNoRoute", nil)
@@ -2804,6 +2816,42 @@ func AuditDenied(what string) string {
 // in the language of msgs.
 func (msgs Messages) AuditDenied(what string) string {
 	return Catalog.Format(msgs.locale, "AuditDenied", map[string]any{"what": what})
+}
+
+// AuditEnabled says "Local assistant started"
+// in the language the app shows.
+func AuditEnabled() string {
+	return Catalog.Say("AuditEnabled", nil)
+}
+
+// AuditEnabled says "Local assistant started"
+// in the language of msgs.
+func (msgs Messages) AuditEnabled() string {
+	return Catalog.Format(msgs.locale, "AuditEnabled", nil)
+}
+
+// AuditStopped says "Local assistant stopped"
+// in the language the app shows.
+func AuditStopped() string {
+	return Catalog.Say("AuditStopped", nil)
+}
+
+// AuditStopped says "Local assistant stopped"
+// in the language of msgs.
+func (msgs Messages) AuditStopped() string {
+	return Catalog.Format(msgs.locale, "AuditStopped", nil)
+}
+
+// AuditFailed says "{what} · failed"
+// in the language the app shows.
+func AuditFailed(what string) string {
+	return Catalog.Say("AuditFailed", map[string]any{"what": what})
+}
+
+// AuditFailed says "{what} · failed"
+// in the language of msgs.
+func (msgs Messages) AuditFailed(what string) string {
+	return Catalog.Format(msgs.locale, "AuditFailed", map[string]any{"what": what})
 }
 
 // CheckAttention says "Needs attention"
@@ -4030,13 +4078,13 @@ func (msgs Messages) PairNotYet() string {
 	return Catalog.Format(msgs.locale, "PairNotYet", nil)
 }
 
-// PairOnPhoneSub says "Open the notification or AndroFuse Companion on the phone and tap the matching code."
+// PairOnPhoneSub says "Tap the matching code in the Companion on your phone."
 // in the language the app shows.
 func PairOnPhoneSub() string {
 	return Catalog.Say("PairOnPhoneSub", nil)
 }
 
-// PairOnPhoneSub says "Open the notification or AndroFuse Companion on the phone and tap the matching code."
+// PairOnPhoneSub says "Tap the matching code in the Companion on your phone."
 // in the language of msgs.
 func (msgs Messages) PairOnPhoneSub() string {
 	return Catalog.Format(msgs.locale, "PairOnPhoneSub", nil)
@@ -4546,13 +4594,13 @@ func (msgs Messages) SetAssistantOn() string {
 	return Catalog.Format(msgs.locale, "SetAssistantOn", nil)
 }
 
-// SetAssistantOnSub says "Only programs on this computer; turns off after 30 minutes; the tray can stop it at any time"
+// SetAssistantOnSub says "Local access only. Stops after 30 minutes or from the tray."
 // in the language the app shows.
 func SetAssistantOnSub() string {
 	return Catalog.Say("SetAssistantOnSub", nil)
 }
 
-// SetAssistantOnSub says "Only programs on this computer; turns off after 30 minutes; the tray can stop it at any time"
+// SetAssistantOnSub says "Local access only. Stops after 30 minutes or from the tray."
 // in the language of msgs.
 func (msgs Messages) SetAssistantOnSub() string {
 	return Catalog.Format(msgs.locale, "SetAssistantOnSub", nil)
@@ -4798,13 +4846,13 @@ func (msgs Messages) SetHandoff() string {
 	return Catalog.Format(msgs.locale, "SetHandoff", nil)
 }
 
-// SetHandoffSub says "Samsung DeX and open windows continue through Enhanced mode (phones without it: Wireless debugging)"
+// SetHandoffSub says "Keep windows open over Wi-Fi or the Companion."
 // in the language the app shows.
 func SetHandoffSub() string {
 	return Catalog.Say("SetHandoffSub", nil)
 }
 
-// SetHandoffSub says "Samsung DeX and open windows continue through Enhanced mode (phones without it: Wireless debugging)"
+// SetHandoffSub says "Keep windows open over Wi-Fi or the Companion."
 // in the language of msgs.
 func (msgs Messages) SetHandoffSub() string {
 	return Catalog.Format(msgs.locale, "SetHandoffSub", nil)
@@ -5194,13 +5242,13 @@ func (msgs Messages) SetSecurity() string {
 	return Catalog.Format(msgs.locale, "SetSecurity", nil)
 }
 
-// SetSecurityLead says "What the local assistant may do, and what logs keep."
+// SetSecurityLead says "Connections, assistant permissions and logs."
 // in the language the app shows.
 func SetSecurityLead() string {
 	return Catalog.Say("SetSecurityLead", nil)
 }
 
-// SetSecurityLead says "What the local assistant may do, and what logs keep."
+// SetSecurityLead says "Connections, assistant permissions and logs."
 // in the language of msgs.
 func (msgs Messages) SetSecurityLead() string {
 	return Catalog.Format(msgs.locale, "SetSecurityLead", nil)
@@ -5530,13 +5578,13 @@ func (msgs Messages) ToolLaunch() string {
 	return Catalog.Format(msgs.locale, "ToolLaunch", nil)
 }
 
-// ToolSession says "Turned on or off"
+// ToolSession says "Assistant request"
 // in the language the app shows.
 func ToolSession() string {
 	return Catalog.Say("ToolSession", nil)
 }
 
-// ToolSession says "Turned on or off"
+// ToolSession says "Assistant request"
 // in the language of msgs.
 func (msgs Messages) ToolSession() string {
 	return Catalog.Format(msgs.locale, "ToolSession", nil)
@@ -6106,13 +6154,13 @@ func (msgs Messages) PhoneADBPort(port int) string {
 	return Catalog.Format(msgs.locale, "PhoneADBPort", map[string]any{"port": port})
 }
 
-// PhoneADBPortSub says "Found automatically; the paired computer can use it"
+// PhoneADBPortSub says "Available to paired computers on this network."
 // in the language the app shows.
 func PhoneADBPortSub() string {
 	return Catalog.Say("PhoneADBPortSub", nil)
 }
 
-// PhoneADBPortSub says "Found automatically; the paired computer can use it"
+// PhoneADBPortSub says "Available to paired computers on this network."
 // in the language of msgs.
 func (msgs Messages) PhoneADBPortSub() string {
 	return Catalog.Format(msgs.locale, "PhoneADBPortSub", nil)
@@ -6130,13 +6178,13 @@ func (msgs Messages) PhoneADBNoWifi() string {
 	return Catalog.Format(msgs.locale, "PhoneADBNoWifi", nil)
 }
 
-// PhoneADBNoWifiSub says "On mobile data, the computer can still show this phone with Share screen while both are in the same network"
+// PhoneADBNoWifiSub says "Use the Companion over a shared network."
 // in the language the app shows.
 func PhoneADBNoWifiSub() string {
 	return Catalog.Say("PhoneADBNoWifiSub", nil)
 }
 
-// PhoneADBNoWifiSub says "On mobile data, the computer can still show this phone with Share screen while both are in the same network"
+// PhoneADBNoWifiSub says "Use the Companion over a shared network."
 // in the language of msgs.
 func (msgs Messages) PhoneADBNoWifiSub() string {
 	return Catalog.Format(msgs.locale, "PhoneADBNoWifiSub", nil)
@@ -6826,13 +6874,13 @@ func (msgs Messages) PhoneDaemonReady() string {
 	return Catalog.Format(msgs.locale, "PhoneDaemonReady", nil)
 }
 
-// PhoneDaemonReadySub says "Samsung DeX, App windows, and phone screen work over both Wi-Fi and 5G until the phone restarts"
+// PhoneDaemonReadySub says "Available until you restart your phone."
 // in the language the app shows.
 func PhoneDaemonReadySub() string {
 	return Catalog.Say("PhoneDaemonReadySub", nil)
 }
 
-// PhoneDaemonReadySub says "Samsung DeX, App windows, and phone screen work over both Wi-Fi and 5G until the phone restarts"
+// PhoneDaemonReadySub says "Available until you restart your phone."
 // in the language of msgs.
 func (msgs Messages) PhoneDaemonReadySub() string {
 	return Catalog.Format(msgs.locale, "PhoneDaemonReadySub", nil)
@@ -6850,13 +6898,13 @@ func (msgs Messages) PhoneDaemonOff() string {
 	return Catalog.Format(msgs.locale, "PhoneDaemonOff", nil)
 }
 
-// PhoneDaemonOffSub says "Plug this phone into the computer with USB once to start it. After a restart it needs that once more; Wireless debugg…"
+// PhoneDaemonOffSub says "Connect via USB or Wireless debugging after restarting your phone."
 // in the language the app shows.
 func PhoneDaemonOffSub() string {
 	return Catalog.Say("PhoneDaemonOffSub", nil)
 }
 
-// PhoneDaemonOffSub says "Plug this phone into the computer with USB once to start it. After a restart it needs that once more; Wireless debugg…"
+// PhoneDaemonOffSub says "Connect via USB or Wireless debugging after restarting your phone."
 // in the language of msgs.
 func (msgs Messages) PhoneDaemonOffSub() string {
 	return Catalog.Format(msgs.locale, "PhoneDaemonOffSub", nil)
@@ -7270,25 +7318,25 @@ func (msgs Messages) CardEnhancedReady() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedReady", nil)
 }
 
-// CardEnhancedWifiHint says "Wireless debugging is on · AndroFuse starts Enhanced mode over it once, then turns it off"
+// CardEnhancedWifiHint says "Wireless debugging is on. You can connect over Wi-Fi."
 // in the language the app shows.
 func CardEnhancedWifiHint() string {
 	return Catalog.Say("CardEnhancedWifiHint", nil)
 }
 
-// CardEnhancedWifiHint says "Wireless debugging is on · AndroFuse starts Enhanced mode over it once, then turns it off"
+// CardEnhancedWifiHint says "Wireless debugging is on. You can connect over Wi-Fi."
 // in the language of msgs.
 func (msgs Messages) CardEnhancedWifiHint() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedWifiHint", nil)
 }
 
-// CardEnhancedNeedsSetup says "Enhanced mode stopped (the phone restarted) · plug it in with USB once to start it again"
+// CardEnhancedNeedsSetup says "Reconnect once via USB or Wireless debugging to resume."
 // in the language the app shows.
 func CardEnhancedNeedsSetup() string {
 	return Catalog.Say("CardEnhancedNeedsSetup", nil)
 }
 
-// CardEnhancedNeedsSetup says "Enhanced mode stopped (the phone restarted) · plug it in with USB once to start it again"
+// CardEnhancedNeedsSetup says "Reconnect once via USB or Wireless debugging to resume."
 // in the language of msgs.
 func (msgs Messages) CardEnhancedNeedsSetup() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedNeedsSetup", nil)
@@ -7654,13 +7702,13 @@ func (msgs Messages) ActivateTitle(name string) string {
 	return Catalog.Format(msgs.locale, "ActivateTitle", map[string]any{"name": name})
 }
 
-// ActivateSub says "Unlocks Samsung DeX, App windows, and full control over both Wi-Fi and 5G until the phone restarts."
+// ActivateSub says "Use your phone through the Companion, even away from home."
 // in the language the app shows.
 func ActivateSub() string {
 	return Catalog.Say("ActivateSub", nil)
 }
 
-// ActivateSub says "Unlocks Samsung DeX, App windows, and full control over both Wi-Fi and 5G until the phone restarts."
+// ActivateSub says "Use your phone through the Companion, even away from home."
 // in the language of msgs.
 func (msgs Messages) ActivateSub() string {
 	return Catalog.Format(msgs.locale, "ActivateSub", nil)
@@ -7678,13 +7726,13 @@ func (msgs Messages) ActivateDoneTitle() string {
 	return Catalog.Format(msgs.locale, "ActivateDoneTitle", nil)
 }
 
-// ActivateDoneSub says "Samsung DeX and App windows are now unlocked."
+// ActivateDoneSub says "Your phone is ready."
 // in the language the app shows.
 func ActivateDoneSub() string {
 	return Catalog.Say("ActivateDoneSub", nil)
 }
 
-// ActivateDoneSub says "Samsung DeX and App windows are now unlocked."
+// ActivateDoneSub says "Your phone is ready."
 // in the language of msgs.
 func (msgs Messages) ActivateDoneSub() string {
 	return Catalog.Format(msgs.locale, "ActivateDoneSub", nil)
@@ -7834,25 +7882,25 @@ func (msgs Messages) ActivateWifiPairBtn() string {
 	return Catalog.Format(msgs.locale, "ActivateWifiPairBtn", nil)
 }
 
-// ActivateWifiOffOptionA says "Or turn on Wireless debugging for a moment"
+// ActivateWifiOffOptionA says "Or use Wireless debugging"
 // in the language the app shows.
 func ActivateWifiOffOptionA() string {
 	return Catalog.Say("ActivateWifiOffOptionA", nil)
 }
 
-// ActivateWifiOffOptionA says "Or turn on Wireless debugging for a moment"
+// ActivateWifiOffOptionA says "Or use Wireless debugging"
 // in the language of msgs.
 func (msgs Messages) ActivateWifiOffOptionA() string {
 	return Catalog.Format(msgs.locale, "ActivateWifiOffOptionA", nil)
 }
 
-// ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging. Once Enhanced mode runs, AndroFuse turns it off again."
+// ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging"
 // in the language the app shows.
 func ActivateWifiOffOptionASub() string {
 	return Catalog.Say("ActivateWifiOffOptionASub", nil)
 }
 
-// ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging. Once Enhanced mode runs, AndroFuse turns it off again."
+// ActivateWifiOffOptionASub says "Settings › Developer options › Wireless debugging"
 // in the language of msgs.
 func (msgs Messages) ActivateWifiOffOptionASub() string {
 	return Catalog.Format(msgs.locale, "ActivateWifiOffOptionASub", nil)
@@ -7894,13 +7942,13 @@ func (msgs Messages) ActivateCellularTitle() string {
 	return Catalog.Format(msgs.locale, "ActivateCellularTitle", nil)
 }
 
-// ActivateCellularBody says "Android lets an app start Enhanced mode only over adb, so after each phone restart it needs a USB cable once (or Wire…"
+// ActivateCellularBody says "After a restart, connect via USB or Wireless debugging once to resume remote access."
 // in the language the app shows.
 func ActivateCellularBody() string {
 	return Catalog.Say("ActivateCellularBody", nil)
 }
 
-// ActivateCellularBody says "Android lets an app start Enhanced mode only over adb, so after each phone restart it needs a USB cable once (or Wire…"
+// ActivateCellularBody says "After a restart, connect via USB or Wireless debugging once to resume remote access."
 // in the language of msgs.
 func (msgs Messages) ActivateCellularBody() string {
 	return Catalog.Format(msgs.locale, "ActivateCellularBody", nil)
@@ -7918,25 +7966,25 @@ func (msgs Messages) AppAtMainScreen() string {
 	return Catalog.Format(msgs.locale, "AppAtMainScreen", nil)
 }
 
-// CardSuggestCompanion says "Wireless ADB is ready. Pair Enhanced mode to unlock 5G DeX and App windows."
+// CardSuggestCompanion says "Pair the Companion to connect across networks."
 // in the language the app shows.
 func CardSuggestCompanion() string {
 	return Catalog.Say("CardSuggestCompanion", nil)
 }
 
-// CardSuggestCompanion says "Wireless ADB is ready. Pair Enhanced mode to unlock 5G DeX and App windows."
+// CardSuggestCompanion says "Pair the Companion to connect across networks."
 // in the language of msgs.
 func (msgs Messages) CardSuggestCompanion() string {
 	return Catalog.Format(msgs.locale, "CardSuggestCompanion", nil)
 }
 
-// CardOfflineSuggestCompanion says "Wireless ADB was used before. Connect once over USB or Wi-Fi to pair Enhanced mode."
+// CardOfflineSuggestCompanion says "Connect via USB or Wi-Fi to pair the Companion."
 // in the language the app shows.
 func CardOfflineSuggestCompanion() string {
 	return Catalog.Say("CardOfflineSuggestCompanion", nil)
 }
 
-// CardOfflineSuggestCompanion says "Wireless ADB was used before. Connect once over USB or Wi-Fi to pair Enhanced mode."
+// CardOfflineSuggestCompanion says "Connect via USB or Wi-Fi to pair the Companion."
 // in the language of msgs.
 func (msgs Messages) CardOfflineSuggestCompanion() string {
 	return Catalog.Format(msgs.locale, "CardOfflineSuggestCompanion", nil)
@@ -8074,13 +8122,13 @@ func (msgs Messages) ActionDone() string {
 	return Catalog.Format(msgs.locale, "ActionDone", nil)
 }
 
-// EnhancedNeedsUSB says "Plug {name} in with USB once to bring its Enhanced mode up to date."
+// EnhancedNeedsUSB says "Connect {name} via USB or Wireless debugging to update the Companion."
 // in the language the app shows.
 func EnhancedNeedsUSB(name string) string {
 	return Catalog.Say("EnhancedNeedsUSB", map[string]any{"name": name})
 }
 
-// EnhancedNeedsUSB says "Plug {name} in with USB once to bring its Enhanced mode up to date."
+// EnhancedNeedsUSB says "Connect {name} via USB or Wireless debugging to update the Companion."
 // in the language of msgs.
 func (msgs Messages) EnhancedNeedsUSB(name string) string {
 	return Catalog.Format(msgs.locale, "EnhancedNeedsUSB", map[string]any{"name": name})
@@ -8098,40 +8146,16 @@ func (msgs Messages) EnhancedModeLabel() string {
 	return Catalog.Format(msgs.locale, "EnhancedModeLabel", nil)
 }
 
-// WirelessDebugTurnedOff says "Enhanced mode runs on {name}, so AndroFuse turned Wireless debugging off again."
-// in the language the app shows.
-func WirelessDebugTurnedOff(name string) string {
-	return Catalog.Say("WirelessDebugTurnedOff", map[string]any{"name": name})
-}
-
-// WirelessDebugTurnedOff says "Enhanced mode runs on {name}, so AndroFuse turned Wireless debugging off again."
-// in the language of msgs.
-func (msgs Messages) WirelessDebugTurnedOff(name string) string {
-	return Catalog.Format(msgs.locale, "WirelessDebugTurnedOff", map[string]any{"name": name})
-}
-
-// PhoneADBNotNeeded says "Enhanced mode runs, so this phone does not need Wireless debugging"
+// PhoneADBNotNeeded says "The Companion can connect on its own."
 // in the language the app shows.
 func PhoneADBNotNeeded() string {
 	return Catalog.Say("PhoneADBNotNeeded", nil)
 }
 
-// PhoneADBNotNeeded says "Enhanced mode runs, so this phone does not need Wireless debugging"
+// PhoneADBNotNeeded says "The Companion can connect on its own."
 // in the language of msgs.
 func (msgs Messages) PhoneADBNotNeeded() string {
 	return Catalog.Format(msgs.locale, "PhoneADBNotNeeded", nil)
-}
-
-// PhoneADBTurnOff says "Turn off"
-// in the language the app shows.
-func PhoneADBTurnOff() string {
-	return Catalog.Say("PhoneADBTurnOff", nil)
-}
-
-// PhoneADBTurnOff says "Turn off"
-// in the language of msgs.
-func (msgs Messages) PhoneADBTurnOff() string {
-	return Catalog.Format(msgs.locale, "PhoneADBTurnOff", nil)
 }
 
 // RouteUSBWithEnhanced says "USB · continues through Enhanced mode when unplugged"

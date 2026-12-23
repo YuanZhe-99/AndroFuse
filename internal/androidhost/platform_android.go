@@ -42,10 +42,6 @@ func deviceDetails() (name, manufacturer, brand, model, release string, sdk int)
 	return identity.name, identity.manufacturer, identity.brand, identity.model, identity.release, identity.sdk
 }
 
-func readADBSettings() (usbDebug, wirelessDebug bool) {
-	return androidbridge.ADBSettings()
-}
-
 // readDeviceTelemetry reads the battery from Android's BatteryManager, and from sysfs only on phones
 // that still let apps read it; the network type comes from the Host's network callback.
 func readDeviceTelemetry() companion.DeviceStatus {

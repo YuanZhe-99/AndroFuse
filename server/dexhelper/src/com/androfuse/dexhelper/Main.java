@@ -115,11 +115,11 @@ public final class Main {
                 return;
             }
             if ("appguard".equals(args[0])) {
-                if (args.length != 3) {
-                    throw new IllegalArgumentException("appguard expects <display_id> <package>");
+                if (args.length != 3 && args.length != 4) {
+                    throw new IllegalArgumentException("appguard expects <display_id> <package> [generation]");
                 }
                 int displayId = Integer.parseInt(args[1]);
-                runAppGuard(displayId, args[2]);
+                runAppGuard(displayId, args[2], args.length == 4 ? args[3] : null);
                 return;
             }
             bootstrapWorkarounds();
@@ -445,13 +445,13 @@ public final class Main {
     }
 
     /**
-     * Supervises an Independent App Window virtual display under UID 2000 for wakefulness and Bounded Back.
+     * Supervises the app display under UID 2000 for Bounded Back without changing power.
      *
      * <p>Inputs: virtual {@code displayId > 0} and {@code pkg} (package name).
      * <p>Side effects: emits {@code AFAPP1|READY|<displayId>} and services {@code BACK}, {@code PING},
      * and {@code STOP} lines on stdin while emitting {@code AFAPP1|ROOT_BACK|1} when root Back is guarded.
      */
-    private static void runAppGuard(int displayId, String pkg) throws Exception {
+    private static void runAppGuard(int displayId, String pkg, String generation) throws Exception {
         Context sysCtx = getSystemContextWorkaround();
         final Object outLock = new Object();
         AppGuard guard = AppGuard.start(sysCtx, displayId, pkg, () -> {
@@ -459,11 +459,11 @@ public final class Main {
                 System.out.println("AFAPP1|ROOT_BACK|1");
                 System.out.flush();
             }
-        });
+        }, generation);
         Runtime.getRuntime().addShutdownHook(new Thread(guard::close, "AndroFuse-AppGuard-Shutdown"));
 
         synchronized (outLock) {
-            System.out.println("AFAPP1|READY|" + displayId + "|isolation=" + guard.isolation());
+            System.out.println("AFAPP1|READY|" + displayId + "|" + (generation == null ? "isolation=" + guard.isolation() : "interactive=" + generation));
             System.out.flush();
         }
 

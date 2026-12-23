@@ -32,6 +32,36 @@ func TestShortStream(t *testing.T) {
 	}
 }
 
+// TestWindowReceiptPolicy keeps the two backends distinct even if a transport sends stale data.
+func TestWindowReceiptPolicy(t *testing.T) {
+	const gen = "0123456789abcdef"
+	const basic = "AFAPP2|" + gen + "|basic|44|0|interactive|stream|ok"
+	for _, tc := range []struct {
+		line  string
+		allow bool
+		want  error
+	}{
+		{basic, false, ErrIsolation}, {basic, true, nil}, {"AFAPP2|" + gen + "|locked", true, ErrGrantLocked},
+		{"AFAPP2|" + gen + "|vdm|44|0|isolated|stream|ok", true, ErrIsolation},
+		{"AFAPP2|" + gen + "|basic|44|0|isolated|stream|ok", true, ErrIsolation},
+		{"AFAPP2|" + gen + "|basic|43|0|interactive|stream|ok", true, ErrIsolation},
+		{"AFAPP2|0123456789abcdee|basic|44|0|interactive|stream|ok", true, ErrIsolation},
+	} {
+		client, server := net.Pipe()
+		cfg := LaunchConfig{Generation: gen, AppReceipt: tc.line, DisplayID: 44, AllowInteractive: tc.allow, NewDisplay: "640x1120/220", StartAppPackage: "fixture.test"}
+		s := &Session{cfg: cfg, ctrlConn: client, doneCh: make(chan struct{}), vdReadyCh: make(chan struct{})}
+		got := make(chan []byte, 1)
+		go func() { b, _ := io.ReadAll(server); got <- b }()
+		err := s.launchApp()
+		client.Close()
+		data := <-got
+		server.Close()
+		if err != tc.want || (len(data) > 0) != (tc.want == nil) || (s.BasicGeneration() == gen) != (tc.want == nil) {
+			t.Fatalf("bad disposition %q %v", tc.line, err)
+		}
+	}
+}
+
 // TestLaunchRequiresReceipt verifies no control bytes precede the authoritative child receipt.
 func TestLaunchRequiresReceipt(t *testing.T) {
 	for _, ok := range []bool{false, true} {

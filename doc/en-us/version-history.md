@@ -3,7 +3,8 @@
 ## v0.3.0 (local build, 2026-12-23)
 
 - The native launcher and quick panel share device selection, favorites, recent apps and open windows. New profiles open independent apps in separate windows. Existing preferences are preserved. Go 1.27.5, MyGo `v1.0.0-beta.15`, MyGo-UI `v0.1.1` and MyGo-Helper `v0.1.0` are pinned.
-- Isolated windows require an Android streaming grant and verified VDM membership. USB authorization is available from the phone menu where Android permits it. An incompatible deployment refuses the launch. AppGuard no longer requests screen power. Daemon protocol 3 adds an isolated display receipt.
+- Ordinary app windows can use an awake, unlocked phone without a Companion. On compatible Android 14+ phones the Companion includes screen-off consent in the pairing confirmation. Protocol 4 adds local enrollment and a common app window policy for USB, encrypted Wi-Fi ADB and Companion connections. Pairing leaves Wireless debugging unchanged. AppGuard never requests screen power.
+- **Enhance Wi-Fi security** can turn off Wireless debugging when the Companion has verified an independent route and wireless work has finished. The launcher, device page and tray share phone status. The tray also supports screenshots and sleep through the Companion with screen permission.
 - The Companion adds authorized clipboard text, notification snapshots and inline replies, two-way inbox transfers and batch controls. Rust ABI stays at 6. The dependency lock updates `snow` to 0.10.3 and `serde_json` to 1.0.157. See [platform notes](platform-notes.md) for verification limits.
 - Windows shortcuts address a single device and application. The phone can select a read-only folder. Inbox uploads resume at the acknowledged offset within the five-minute in-memory retention window. Notification refresh is explicitly enabled for the current session.
 

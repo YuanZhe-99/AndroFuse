@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 )
 
@@ -63,6 +64,11 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 		return false
 	})
 	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, Name: strings.TrimSpace(req.ClientName), Alias: alias, TokenHash: tokenHash(tok), PairedAt: now, LastSeen: now})
+	if req.ScreenOff && req.UseSAS && h.cfg.Permissions.ScreenShare {
+		h.cfg.RevokeWindows = false
+		h.windowConsent = tokenHash(tok)
+		h.windowConsentUntil = now.Add(2 * time.Minute)
+	}
 	srv := h.srv
 	shared := retired != "" && retired == tokenHash(h.cfg.Token)
 	if shared {
@@ -77,8 +83,59 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 	if srv != nil && retired != "" {
 		srv.DisconnectComputer(retired)
 	}
+	if req.ScreenOff && req.UseSAS {
+		go h.applyWindowConsent()
+	}
 	h.notify()
 	return tok, nil
+}
+
+// takeWindowConsentLocked consumes one recent, still-paired phone approval after verified Binder attachment.
+func (h *Host) takeWindowConsentLocked(now time.Time) bool {
+	if h.windowConsent == "" {
+		return false
+	}
+	if !h.cfg.Permissions.ScreenShare || !now.Before(h.windowConsentUntil) || !slices.ContainsFunc(h.cfg.Computers, func(c PairedComputer) bool { return c.TokenHash == h.windowConsent }) {
+		h.windowConsent = ""
+		return false
+	}
+	if !h.running || !h.daemonReady || !h.daemonFDVerified || h.daemonProto < companion.DaemonProtoWindows {
+		return false
+	}
+	h.windowConsent = ""
+	return true
+}
+
+// applyWindowConsent handles both orders of pairing and local daemon startup, without a remote grant RPC.
+func (h *Host) applyWindowConsent() {
+	h.windowMu.Lock()
+	defer h.windowMu.Unlock()
+	h.mu.Lock()
+	approved := h.takeWindowConsentLocked(time.Now())
+	h.mu.Unlock()
+	if !approved {
+		return
+	}
+	ok := androidbridge.ManageWindowAccess(true)
+	h.mu.Lock()
+	h.appendAuditLocked(fmt.Sprintf("screen-off setup completed=%v", ok))
+	h.mu.Unlock()
+	h.notify()
+}
+
+// revokeWindowConsent retires only this app's receipt when sharing ends or its last computer is forgotten.
+func (h *Host) revokeWindowConsent() {
+	h.windowMu.Lock()
+	defer h.windowMu.Unlock()
+	h.mu.Lock()
+	revoke := h.cfg.RevokeWindows && h.daemonReady && h.daemonFDVerified && h.daemonProto >= companion.DaemonProtoWindows
+	h.mu.Unlock()
+	if revoke && androidbridge.ManageWindowAccess(false) {
+		h.mu.Lock()
+		h.cfg.RevokeWindows = false
+		h.saveConfigLocked()
+		h.mu.Unlock()
+	}
 }
 
 // checkToken reports whether an auth request's token is a paired computer's, and records that it
@@ -156,6 +213,13 @@ func (h *Host) ForgetComputer(id string) {
 		return false
 	})
 	shared := h.cfg.Token != "" && gone.TokenHash == tokenHash(h.cfg.Token)
+	if gone.TokenHash == h.windowConsent {
+		h.windowConsent = ""
+	}
+	last := gone.TokenHash != "" && len(h.cfg.Computers) == 0
+	if last {
+		h.cfg.RevokeWindows = true
+	}
 	if shared {
 		h.cfg.Token = ""
 	}
@@ -168,6 +232,9 @@ func (h *Host) ForgetComputer(id string) {
 	}
 	if srv != nil {
 		srv.DisconnectComputer(gone.TokenHash)
+	}
+	if last {
+		go h.revokeWindowConsent()
 	}
 	h.notify()
 }

@@ -183,6 +183,9 @@ const DaemonProtoAV = 2
 // DaemonProtoApp requires app_display_v2 policy negotiation with a per-launch receipt.
 const DaemonProtoApp = 3
 
+// DaemonProtoWindows adds phone-local pairing approval and interactive app displays.
+const DaemonProtoWindows = 4
+
 // DaemonStreamResponse returns the session ID whose control and audio streams attach via
 // `daemon.ctrl`, the display shown and, for Native DeX, whether a desktop kept from an earlier
 // stream was resumed and the token that ends it (`daemon.dex.drop`).
@@ -301,10 +304,14 @@ type MediaFrameResponse struct {
 // cannot raise prompts; when UseSAS is true, Code is bound to the TLS 1.3 ExportKeyingMaterial
 // SAS (`INV-07`, `INV-09`).
 type PairRequest struct {
-	ClientName string `json:"client_name"`
-	Code       string `json:"code"`
-	ComputerID string `json:"computer_id,omitempty"`
-	UseSAS     bool   `json:"use_sas,omitempty"`
+	// ScreenOff is set by the phone before displaying the code. It is never supplied by a peer.
+	ScreenOff bool `json:"-"`
+	// Disconnected closes when the requester abandons its one-shot pairing socket.
+	Disconnected <-chan struct{} `json:"-"`
+	ClientName   string          `json:"client_name"`
+	Code         string          `json:"code"`
+	ComputerID   string          `json:"computer_id,omitempty"`
+	UseSAS       bool            `json:"use_sas,omitempty"`
 }
 
 // PairResponse carries the pairing token, identity metadata, and optional initial status after the

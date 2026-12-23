@@ -30,8 +30,10 @@ import (
 type LaunchConfig struct {
 	// Generation binds one app-only server receipt to this connection, including on reconnect.
 	Generation, AppReceipt string
-	receipt                chan string
-	OnDecoded              func(*Session, core.NV12Frame, SessionStats)
+	// AllowInteractive permits an ordinary window only on an awake, unlocked phone without a grant.
+	AllowInteractive bool
+	receipt          chan string
+	OnDecoded        func(*Session, core.NV12Frame, SessionStats)
 
 	SessionID             string
 	Serial                string
@@ -107,6 +109,7 @@ type Session struct {
 	doneCh           chan struct{}
 	closed           bool
 	virtualDisplayID int
+	basicGeneration  string
 	vdReadyCh        chan struct{}
 }
 
@@ -254,6 +257,9 @@ func StartADB(ctx context.Context, client *adb.Client, lib *core.Lib, store *lea
 	prefix := ""
 	if cfg.StartAppPackage != "" {
 		prefix = "AF_GENERATION=" + cfg.Generation + " AF_PACKAGE=" + cfg.StartAppPackage + " "
+		if cfg.AllowInteractive {
+			prefix += "AF_DISPLAY_POLICY=auto "
+		}
 	}
 
 	shellCmd := prefix + fmt.Sprintf("CLASSPATH=%s app_process / com.genymobile.scrcpy.Server %s",
@@ -331,6 +337,9 @@ func StartADB(ctx context.Context, client *adb.Client, lib *core.Lib, store *lea
 			}
 		}
 		if cfg.StartAppPackage != "" {
+			if errors.Is(err, ErrGrantLocked) || outBuf.locked(cfg.Generation) {
+				return nil, ErrGrantLocked
+			}
 			return nil, fmt.Errorf("%w: %w", ErrIsolation, err)
 		}
 		return nil, err
@@ -990,6 +999,16 @@ type serverLogWriter struct {
 	lineBuf bytes.Buffer
 	dispID  int
 	sess    *Session
+}
+
+// locked handles a child which exits before the desktop can finish the video handshake.
+func (w *serverLogWriter) locked(generation string) bool {
+	for line := range strings.SplitSeq(w.String(), "\n") {
+		if strings.TrimSpace(line) == "AFAPP2|"+generation+"|locked" {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *serverLogWriter) Write(p []byte) (int, error) {

@@ -19,7 +19,7 @@
 
 > **0.3.0 development build**  The native launcher opens on the connected phone's app library. Search by name or package, right-click to pin an app or create a desktop shortcut, and switch phones from the sidebar. Click the Windows tray icon once for the quick panel, twice for the main window, or right-click for the menu.
 >
-> **Independent windows require Android approval.** The tested Fold 8 firmware cannot grant a new app-streaming association through its system shell. Independent windows on that device were exercised with a temporary test association. The desktop offers phone mirroring when enrollment is unavailable. See [platform notes](doc/en-us/platform-notes.md) for the exact test conditions and [PLAN.md](PLAN.md) for outstanding validation.
+> **App windows** work over USB or encrypted Wi-Fi ADB while the phone is awake and unlocked. On eligible Android 14+ devices, confirming the Companion pairing code on the phone also sets up screen-off access. The tested Fold 8 already had Android's app-streaming role. See [platform notes](doc/en-us/platform-notes.md) for the test conditions.
 
 [Project Plan (中文)](PLAN.md) · [Documentation (English)](doc/en-us/README.md) · [中文文档](doc/zh-cn/README.md)
 
@@ -31,11 +31,12 @@
 2. **Android Phone Mirroring (`Display 0`)**:
    - Direct Windows Media Foundation DXVA/D3D11 NV12 decoding straight into `ui.Bitmap.UpdateYUV` (`INV-04`, zero per-frame allocations), shared-mode WASAPI audio, bidirectional clipboard sync (`Ctrl+V` pre-sync), screen-off streaming (`SET_DISPLAY_POWER`), PNG screenshot (`SaveNV12AsPNG`), and zero-reencode fragmented MP4 recording (`MP4Recorder`).
 3. **Independent App Windows (`vd_system_decorations=false` + `--flex-display`)**:
-   - Uses localized app names and icons from the selected phone. On eligible Android 14+ devices, open the phone menu over USB and authorize streaming on the unlocked phone. Each app window verifies its virtual device and display group before launch. Windows can be docked, split or opened separately. Closing an app window does not change phone screen power.
+   - Dock, split or pop out apps from the same library over USB, Wi-Fi ADB or the authenticated Companion. Ordinary windows close when the phone locks or sleeps. Screen-off windows require a verified virtual device and a display group separate from every built-in panel. Closing a window leaves the phone's screen power alone.
 4. **Built-in Downloadable Headless Android VM (`internal/vm`)**:
    - Optional on-demand provisioning under `%LOCALAPPDATA%\AndroFuse\vm\` using the host ABI (`arm64-v8a` on Windows ARM64, `x86_64` on Windows x64). The same streaming approval and display checks apply to a virtual phone.
 5. **Optional Android Companion APK & Cross-Network (`internal/companion`, `internal/androidhost`, `internal/mesh`)**:
    - USB and Wi-Fi mirroring and DeX work without an APK (`INV-11`). The optional ARM64 Companion uses authenticated TLS 1.3 over LAN, VPN or an opt-in EasyTier network. Enable additional access on the phone for clipboard text, notification snapshots and inline replies, resumable inbox uploads or read-only folder access. The per-file limit is 16 MiB.
+   - The desktop prefers USB, then local encrypted Wi-Fi ADB, then the Companion. **Enhance Wi-Fi security** is off by default. Turn it on to close Wireless debugging once the Companion can connect independently and wireless work is idle.
 6. **Native ARM64 & x64 Verification & Release Signing**:
    - Enforces native PE `Machine` headers (`0xAA64` / `0x8664`) via `tools/checkpe`, Ed25519 helper bundle signing via `internal/bundlesig` + `tools/sign`, and same-user AF_UNIX NDJSON IPC via `androfuse-svc run` + `internal/localapi`.
 

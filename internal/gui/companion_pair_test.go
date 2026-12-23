@@ -2,9 +2,12 @@ package gui
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +18,129 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
+
+// TestSecureWiFiRetiresOnlyIdleVerifiedLink uses the real TLS transport with an in-memory phone switch.
+func TestSecureWiFiRetiresOnlyIdleVerifiedLink(t *testing.T) {
+	var retired atomic.Int32
+	var ready atomic.Bool
+	var version atomic.Int32
+	var blocked atomic.Bool
+	var alreadyOff atomic.Bool
+	version.Store(companion.DaemonProtoWindows)
+	srv, err := companion.NewServer("fixture-network", "fixture", "17", 37, companion.Handler{
+		GetPermissions: func() companion.Permissions {
+			return companion.Permissions{Telemetry: true, ScreenShare: !blocked.Load()}
+		},
+		GetStatus: func() companion.DeviceStatus {
+			return companion.DeviceStatus{WirelessDebugOn: !alreadyOff.Load(), ScreenShareAllowed: true, DaemonReady: true, DaemonTrustedDisplay: true, DaemonFDVerified: ready.Load(), DaemonProto: int(version.Load())}
+		},
+		OnWirelessDebugOff: func() bool { retired.Add(1); return false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go srv.Serve(ctx)
+	defer srv.Close()
+	_, p, _ := net.SplitHostPort(srv.Addr())
+	port, _ := strconv.Atoi(p)
+	a := New("fixture", t.TempDir())
+	r := RememberedDevice{HardwareHash: "fixture-phone", Companion: &CompanionBinding{Fingerprint: srv.Fingerprint(), Port: port}}
+	a.remembered = []RememberedDevice{r}
+	route := companionRoute{addr: srv.Addr()}
+	probe := func() { a.verifyWirelessReplacement(ctx, r, "fixture-network", []companionRoute{route}) }
+	ready.Store(true)
+	probe()
+	if retired.Load() != 0 {
+		t.Fatal("used ADB forward as independent route")
+	}
+	route.isMesh = true
+	probe()
+	if retired.Load() != 0 {
+		t.Fatal("changed debugging with setting disabled")
+	}
+	a.prefs.SecureWiFi = true
+	ready.Store(false)
+	probe()
+	if retired.Load() != 0 {
+		t.Fatal("unverified daemon was sufficient")
+	}
+	ready.Store(true)
+	version.Store(companion.DaemonProtoApp)
+	probe()
+	version.Store(companion.DaemonProtoWindows)
+	blocked.Store(true)
+	probe()
+	blocked.Store(false)
+	a.remembered = nil
+	probe()
+	a.remembered = []RememberedDevice{r}
+	if retired.Load() != 0 {
+		t.Fatal("old daemon, revoked access or forgotten computer closed debugging")
+	}
+	a.sessions["w"] = newSessionWindow(a, SessionSpec{DeviceKey: r.HardwareHash, Transport: transportLabel(adb.TransportTLSWiFi)})
+	probe()
+	if retired.Load() != 0 {
+		t.Fatal("interrupted active Wi-Fi session")
+	}
+	delete(a.sessions, "w")
+	a.changeShare(r.HardwareHash, func(v *sharingState) { v.Busy = true })
+	probe()
+	if retired.Load() != 0 {
+		t.Fatal("interrupted transfer")
+	}
+	a.changeShare(r.HardwareHash, func(v *sharingState) { v.Busy = false })
+	probe()
+	if retired.Load() != 1 || !a.mayUseWirelessADB(r.HardwareHash) {
+		t.Fatal("a failed shutdown suppressed the working route")
+	}
+	alreadyOff.Store(true)
+	probe()
+	if retired.Load() != 1 || a.mayUseWirelessADB(r.HardwareHash) {
+		t.Fatal("verified link did not take over")
+	}
+	if a.preferCompanion(DiscoveredDevice{Target: adb.Device{Transport: adb.TransportUSB}}, r.HardwareHash) {
+		t.Fatal("USB displaced")
+	}
+	if !a.preferCompanion(DiscoveredDevice{Target: adb.Device{Transport: adb.TransportTLSWiFi}}, r.HardwareHash) {
+		t.Fatal("wireless route was not replaced")
+	}
+	a.verifyWirelessReplacement(ctx, r, "fixture-incorrect", []companionRoute{route})
+	if !a.mayUseWirelessADB(r.HardwareHash) || retired.Load() != 1 {
+		t.Fatal("failed authentication suppressed fallback")
+	}
+}
+
+// TestRememberedCompanionLAN checks restart after a wireless ADB address disappears and rejection of stale peers.
+func TestRememberedCompanionLAN(t *testing.T) {
+	dir := t.TempDir()
+	a := New("fixture", dir)
+	const hash = "fixture-phone"
+	b := CompanionBinding{Port: 32301, Fingerprint: "fixture-fingerprint", SealedToken: []byte("fixture-secret")}
+	a.remembered = []RememberedDevice{{HardwareHash: hash, AutoReconnect: true, Companion: &b}}
+	route := companionRoute{addr: "192.168.24.7:32302", port: 32302, directLAN: true}
+	stale := b
+	stale.SealedToken = []byte("fixture-retired")
+	if a.noteCompanionRoute(hash, stale, route, "") || a.noteCompanionRoute(hash, b, companionRoute{directLAN: true, addr: "127.0.0.1:32302"}, "") {
+		t.Fatal("invalid address or retired credential persisted")
+	}
+	if !a.noteCompanionRoute(hash, b, route, "") || b.LANHost != "" {
+		t.Fatal("route was lost or an old snapshot changed")
+	}
+	boot := New("fixture", dir)
+	r, ok := boot.RememberedFor(hash)
+	if !ok || r.Companion == nil || r.Endpoint != "" {
+		t.Fatal("missing LAN-only phone")
+	}
+	routes, err := boot.companionRoutes(t.Context(), hash, *r.Companion)
+	if err != nil || len(routes) != 1 || routes[0] != route {
+		t.Fatal("could not reconnect without ADB", err)
+	}
+}
 
 // TestPeersForPhone checks that relays pass through and a wildcard listener becomes one dialable
 // address per LAN IPv4 of this computer, never the wildcard itself.

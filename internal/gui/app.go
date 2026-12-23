@@ -62,6 +62,7 @@ type Prefs struct {
 	// Wireless debugging) when USB is unplugged; NoCompanionOffer stops asking
 	// to install the Companion on a first USB connection.
 	NoUSBHandoff     bool `json:"no_usb_handoff,omitempty"`
+	SecureWiFi       bool `json:"secure_wifi,omitempty"`
 	NoCompanionOffer bool `json:"no_companion_offer,omitempty"`
 	FrontCamera      bool `json:"front_camera,omitempty"`
 	// Updates: NoDailyCheck stops the daily check; AutoInstall is "", "idle" or "night".
@@ -123,8 +124,6 @@ type App struct {
 	dexRoutes       map[string]dex.RoutePreference
 	vmStatus        vm.Status
 
-	compAddr        string
-	compToken       string
 	compConnected   bool
 	compHash        string // HardwareHash of the phone whose Companion is connected
 	compStatus      companion.DeviceStatus
@@ -151,20 +150,21 @@ type App struct {
 	adbInstallErr string          // user-facing error if download failed
 	adbAuthNeeded map[string]bool // paired phones needing Wireless debugging pairing before silent bootstrap
 
-	sessions         map[string]*SessionWindow
-	openingApps      map[appLaunch]bool
-	grantUnsupported map[string]bool    // Only for phones that explicitly rejected USB enrollment this run.
-	remembered       []RememberedDevice // devices.json
-	split            *paneSplit         // two docked sessions shown together (pageSplit)
-	connect          connectFlow        // manual / advanced wireless address flow
-	addWizard        addWizardState     // "+ Add a phone" guided modal state
-	activate         activateState      // "Activate Enhanced mode" guided modal state
-	pendingOpen      *pendingOpen
-	netViews         map[string]netView // joined networks' state, by network ID
-	netForm          *netForm           // Settings › Network's Add / Edit form while open
-	netFormErr       string
-	renaming         string // HardwareHash whose Rename editor is open
-	renameText       string
+	sessions      map[string]*SessionWindow
+	openingApps   map[appLaunch]bool
+	companionSeen map[string]time.Time // Last authenticated health response, including LAN-only phones.
+	independent   map[string]time.Time // Last verified screen service reached without ADB.
+	remembered    []RememberedDevice   // devices.json
+	split         *paneSplit           // two docked sessions shown together (pageSplit)
+	connect       connectFlow          // manual / advanced wireless address flow
+	addWizard     addWizardState       // "+ Add a phone" guided modal state
+	activate      activateState        // "Activate Enhanced mode" guided modal state
+	pendingOpen   *pendingOpen
+	netViews      map[string]netView // joined networks' state, by network ID
+	netForm       *netForm           // Settings › Network's Add / Edit form while open
+	netFormErr    string
+	renaming      string // HardwareHash whose Rename editor is open
+	renameText    string
 
 	settingsOpen  bool
 	settingsPage  string

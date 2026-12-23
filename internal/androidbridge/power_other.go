@@ -9,6 +9,15 @@ import (
 
 // Outside Android there are no wake locks, standby services or network callbacks.
 
+// CaptureScreen is unavailable outside Android.
+func CaptureScreen() ([]byte, error) { return nil, errors.New("Android screen capture unavailable") }
+
+// SleepScreen is unavailable outside Android.
+func SleepScreen() bool { return false }
+
+// ManageWindowAccess is unavailable outside Android.
+func ManageWindowAccess(bool) bool { return false }
+
 // SharedContent reports that this process has no Android content provider.
 func SharedContent(string, any, any) error { return errors.New("Android sharing unavailable") }
 
@@ -36,8 +45,8 @@ func DeviceDetails() (name, manufacturer, brand, model, release string, sdk int)
 	return "", "", "", "", "", 0
 }
 
-// ADBSettings is false outside Android.
-func ADBSettings() (usbDebug, wirelessDebug bool) { return false, false }
+// ADBSettings returns no Android debugging settings or Wi-Fi link outside Android.
+func ADBSettings() (usbDebug, wirelessDebug bool, wifiIPv4 string) { return false, false, "" }
 
 // Battery is unknown outside Android.
 func Battery() (pct int, charging bool, tempC float64, ok bool) { return -1, false, 0, false }

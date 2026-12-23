@@ -86,7 +86,6 @@ type guiRuntime struct {
 	leaseStore      *lease.Store
 	vmMgr           *vm.Manager
 	androidHost     *androidhost.Host
-	compClient      *companion.Client
 	mcpServer       *mcp.Server
 	meshMgr         *mesh.Manager
 	meshCfgs        map[string]mesh.Config        // the running networks by instance, with secrets and forwards, for handing one to a paired phone
@@ -95,7 +94,6 @@ type guiRuntime struct {
 	tunnelAddrs     map[string]string             // each tunnel's loopback adb address, by HardwareHash
 	portScanTried   map[string]time.Time          // last Wireless debugging port-range scan per phone
 	maintTried      map[string]time.Time          // last automatic APK/daemon self-heal attempt per phone
-	wirelessOnce    map[string]time.Time          // until when an Enhanced mode phone may use Wireless debugging (activation)
 	localAPKPath    string
 	localAPKHash    string
 	synced          map[string]bool // phones whose Companion was checked since they came online (syncCompanions)
@@ -167,36 +165,22 @@ func (a *App) HandleURL(u string) {
 	go func() { _ = a.ensureAndroidHost().StartServer() }()
 }
 
-// DisconnectCompanion closes any active TLS 1.3 connection to the Android Companion APK.
-func (a *App) DisconnectCompanion() {
-	go func() {
-		a.rt.coreMu.Lock()
-		c := a.rt.compClient
-		a.rt.compClient = nil
-		a.rt.coreMu.Unlock()
-		if c != nil {
-			_ = c.Close()
-		}
-		a.update(func() {
-			a.compConnected = false
-			a.compStatus = companion.DeviceStatus{}
-			a.compNotice = ""
-		})
-	}()
-}
-
 // ContinueCompanionApp asks Companion for the active foreground app and launches it in an Independent App Window.
 func (a *App) ContinueCompanionApp() {
-	a.rt.coreMu.Lock()
-	c := a.rt.compClient
-	a.rt.coreMu.Unlock()
-	if c == nil {
+	phone, ok := a.currentPhone()
+	if !ok {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		res, err := c.RequestContinuity(ctx, "handoff_to_pc", "")
-		cancel()
+		defer cancel()
+		d, err := a.reachDaemon(ctx, phone.hash)
+		if err != nil {
+			a.update(func() { a.compNotice = a.failed(L.FailCompanion(), err) })
+			return
+		}
+		defer d.close()
+		res, err := d.c.RequestContinuity(ctx, "handoff_to_pc", "")
 		if err != nil {
 			a.update(func() { a.compNotice = a.failed(L.FailCompanion(), err) })
 			return
@@ -204,35 +188,30 @@ func (a *App) ContinueCompanionApp() {
 		if res.Package == "" {
 			return
 		}
-		a.mu.Lock()
-		var target *DiscoveredDevice
-		if len(a.devices) > 0 && a.devices[0].Target.State == "device" {
-			cp := a.devices[0]
-			target = &cp
+		ap := adb.AppEntry{Package: res.Package, Label: res.Package, Resizeable: true}
+		if cached, ok := a.findCachedApp(phone.hash, res.Package); ok {
+			ap = cached
 		}
-		a.mu.Unlock()
-		if target != nil {
-			ap := adb.AppEntry{Package: res.Package, Label: res.Package, Resizeable: true}
-			if cached, ok := a.findCachedApp(target.HardwareHash, res.Package); ok {
-				ap = cached
-			}
-			a.LaunchAppWindow(*target, ap, OpenDefault)
-		}
+		a.runOnMain(func() { a.launchSelected(phone, ap, OpenDefault) })
 	}()
 }
 
 // RunCompanionDisplayGuard invokes orphan display cleanup on the connected Companion APK (`INV-03`).
 func (a *App) RunCompanionDisplayGuard() {
-	a.rt.coreMu.Lock()
-	c := a.rt.compClient
-	a.rt.coreMu.Unlock()
-	if c == nil {
+	phone, ok := a.currentPhone()
+	if !ok {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		res, err := c.RunDisplayGuard(ctx)
-		cancel()
+		defer cancel()
+		d, err := a.reachDaemon(ctx, phone.hash)
+		if err != nil {
+			a.update(func() { a.compNotice = a.failed(L.FailCompanion(), err) })
+			return
+		}
+		defer d.close()
+		res, err := d.c.RunDisplayGuard(ctx)
 		if err != nil {
 			a.update(func() { a.compNotice = a.failed(L.FailCompanion(), err) })
 			return
@@ -739,7 +718,7 @@ func (a *App) RefreshDevices() {
 			a.devices = inspected
 			// A phone that is online again drops the last failure its card showed.
 			for _, d := range inspected {
-				if w, ok := a.cardWork[d.HardwareHash]; ok && d.Target.State == "device" && w.Busy == "" && w.Note != L.DisplayUnsupported() && w.Note != L.IsolationUnavailable() {
+				if w, ok := a.cardWork[d.HardwareHash]; ok && d.Target.State == "device" && w.Busy == "" && w.Note != L.AppNeedsUnlock() && w.Note != L.IsolationUnavailable() {
 					delete(a.cardWork, d.HardwareHash)
 				}
 			}
@@ -787,12 +766,9 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 	pref := a.dexRoutePref(devKey)
 	route := dex.SelectRoute(d.Profile, d.DexProbe, d.Target.Transport, pref)
 	useNative := !forceFallback && route.Backend == dex.BackendADBLoopback && route.IsGenuineDeX
-	wirelessADB := d.Target.Transport != adb.TransportUSB && d.Target.Transport != adb.TransportEmulator
-	if wirelessADB {
-		if r, ok := a.RememberedFor(devKey); ok && r.Companion != nil {
-			a.launchRemoteDesktop(devKey, open, !forceFallback)
-			return
-		}
+	if a.preferCompanion(d, devKey) {
+		a.launchRemoteDesktop(devKey, open, useNative)
+		return
 	}
 
 	a.update(func() { a.deviceNotice = "" })
@@ -818,7 +794,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 		if useNative {
 			dexSess, err := dex.StartNativeLoopback(ctx, client, store, d.Target.Serial, 1920, 1080, 160, 30)
 			if err != nil {
-				if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, true, open) {
+				if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, SessionModeDeX, open) {
 					return
 				}
 				a.update(func() { a.deviceNotice = a.failed(L.FailDeX(), err) })
@@ -862,7 +838,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 					ap.Close()
 				}
 				dexSess.Stop()
-				if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, true, open) {
+				if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, SessionModeDeX, open) {
 					return
 				}
 				a.update(func() { a.deviceNotice = a.failed(L.FailDeX(), err) })
@@ -912,7 +888,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 			if ap != nil {
 				ap.Close()
 			}
-			if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, true, open) {
+			if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, SessionModeDeXFallback, open) {
 				return
 			}
 			a.update(func() { a.deviceNotice = a.failed(L.FailDeX(), err) })
@@ -934,12 +910,9 @@ func (a *App) LaunchMirror(d DiscoveredDevice, open OpenIn) {
 		a.update(func() { a.deviceNotice = L.EncoderLimitReached(used, limit) })
 		return
 	}
-	wirelessADB := d.Target.Transport != adb.TransportUSB && d.Target.Transport != adb.TransportEmulator
-	if wirelessADB {
-		if r, ok := a.RememberedFor(devKey); ok && r.Companion != nil {
-			a.LaunchCompanionMirror(devKey, open)
-			return
-		}
+	if a.preferCompanion(d, devKey) {
+		a.LaunchCompanionMirror(devKey, open)
+		return
 	}
 	a.update(func() { a.deviceNotice = "" })
 	go func() {
@@ -997,7 +970,7 @@ func (a *App) LaunchMirror(d DiscoveredDevice, open OpenIn) {
 			if ap != nil {
 				ap.Close()
 			}
-			if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, false, open) {
+			if wirelessADB && a.fallbackToCompanion(devKey, d.Target.Serial, SessionModeMirror, open) {
 				return
 			}
 			a.update(func() { a.deviceNotice = a.failed(L.FailScreen(), err) })
@@ -1008,7 +981,7 @@ func (a *App) LaunchMirror(d DiscoveredDevice, open OpenIn) {
 	}()
 }
 
-// LaunchAppWindow opens an isolated chromeless flex-display native window running app on the target device.
+// LaunchAppWindow opens a verified, resizable app display using the phone's current access level.
 func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn) {
 	sp := a.streamPrefs()
 	pkg := strings.TrimSpace(app.Package)
@@ -1023,12 +996,9 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 		a.update(func() { a.deviceNotice = L.EncoderLimitReached(used, limit) })
 		return
 	}
-	wirelessADB := d.Target.Transport != adb.TransportUSB && d.Target.Transport != adb.TransportEmulator
-	if wirelessADB {
-		if r, ok := a.RememberedFor(devKey); ok && r.Companion != nil {
-			a.LaunchDaemonAppWindow(devKey, app, open)
-			return
-		}
+	if a.preferCompanion(d, devKey) {
+		a.LaunchDaemonAppWindow(devKey, app, open)
+		return
 	}
 	finish := a.beginAppLaunch(devKey, pkg)
 	if finish == nil {
@@ -1102,6 +1072,7 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 			FlexDisplay:           true,
 			HideSystemDecorations: true,
 			StartAppPackage:       startArg,
+			AllowInteractive:      true,
 			MaxFPS:                sp.fps,
 			CodecID:               sp.codec,
 			VideoBitRate:          8_000_000,
@@ -1118,6 +1089,10 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 				ap.Close()
 			}
 			finish()
+			if errors.Is(err, scrcpy.ErrGrantLocked) {
+				a.setCardWork(devKey, cardWork{Note: L.AppNeedsUnlock()})
+				return
+			}
 			if wirelessADB && !errors.Is(err, scrcpy.ErrIsolation) && a.fallbackAppToCompanion(devKey, d.Target.Serial, app, open) {
 				return
 			}
@@ -1220,8 +1195,6 @@ func (a *App) CloseAllSessions() {
 		a.rt.coreLib = nil
 	}
 	vmMgr := a.rt.vmMgr
-	compClient := a.rt.compClient
-	a.rt.compClient = nil
 	aHost := a.rt.androidHost
 	mcpSrv := a.rt.mcpServer
 	micCancel := a.rt.micUplinkCancel
@@ -1239,9 +1212,6 @@ func (a *App) CloseAllSessions() {
 		a.mu.Lock()
 		a.mcpStatus = mcpSrv.Status()
 		a.mu.Unlock()
-	}
-	if compClient != nil {
-		_ = compClient.Close()
 	}
 	if aHost != nil {
 		_ = aHost.StopServer()
@@ -1358,6 +1328,10 @@ func (a *App) launchCamera(d DiscoveredDevice, facing string, open OpenIn, muted
 	if devKey == "" {
 		devKey = d.Target.DeviceHash
 	}
+	if a.preferCompanion(d, devKey) {
+		a.LaunchDaemonCamera(devKey, facing, open)
+		return
+	}
 	if used, limit, atLimit, _ := EncoderHeadroom(d.Profile, a.activeStreamCountFor(devKey)); atLimit {
 		a.update(func() { a.deviceNotice = L.EncoderLimitReached(used, limit) })
 		return
@@ -1423,6 +1397,10 @@ func (a *App) launchCamera(d DiscoveredDevice, facing string, open OpenIn, muted
 			_ = mjpegSrv.Close()
 			if ap != nil {
 				ap.Close()
+			}
+			if d.Target.Transport == adb.TransportTLSWiFi && a.hasCompanion(devKey) {
+				a.LaunchDaemonCamera(devKey, facing, open)
+				return
 			}
 			a.update(func() { a.deviceNotice = a.failed(L.FailCamera(), err) })
 			return
@@ -1503,17 +1481,33 @@ func (a *App) startCameraStream(ctx context.Context, sw *SessionWindow, facing s
 // StartCompanionMicUplink opens Windows WASAPI mic capture and streams 20ms s16le PCM to Android Companion (`INV-09`).
 func (a *App) StartCompanionMicUplink() {
 	a.StopCompanionMicUplink()
+	phone, ok := a.currentPhone()
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.rt.coreMu.Lock()
+	a.rt.micUplinkCancel = cancel
+	a.rt.coreMu.Unlock()
 	go func() {
+		defer cancel()
+		connect, done := context.WithTimeout(ctx, 8*time.Second)
+		d, err := a.reachDaemon(connect, phone.hash)
+		done()
+		if err != nil {
+			a.update(func() { a.micUplinkNotice = a.failed(L.FailMic(), err) })
+			return
+		}
+		defer d.close()
+		if !d.c.PeerInfo().Permissions.MediaBridge || ctx.Err() != nil {
+			a.update(func() { a.micUplinkNotice = L.ShareUnavailable() })
+			return
+		}
 		a.rt.coreMu.Lock()
 		lib, lErr := a.ensureCoreLocked()
-		cl := a.rt.compClient
 		a.rt.coreMu.Unlock()
 		if lErr != nil {
 			a.update(func() { a.micUplinkNotice = a.failed(L.FailMic(), lErr) })
-			return
-		}
-		if cl == nil {
-			a.update(func() { a.micUplinkNotice = "companion not connected" })
 			return
 		}
 		cap, err := lib.OpenMicCapture(48000, 1)
@@ -1521,13 +1515,15 @@ func (a *App) StartCompanionMicUplink() {
 			a.update(func() { a.micUplinkNotice = a.failed(L.FailMic(), err) })
 			return
 		}
-		bridge := avbridge.NewUplinkBridge(cl)
-		bridge.Start()
-		ctx, cancel := context.WithCancel(context.Background())
-
+		bridge := avbridge.NewUplinkBridge(d.c)
 		a.rt.coreMu.Lock()
+		if ctx.Err() != nil {
+			a.rt.coreMu.Unlock()
+			cap.Close()
+			return
+		}
+		bridge.Start()
 		a.rt.micUplink = bridge
-		a.rt.micUplinkCancel = cancel
 		a.rt.coreMu.Unlock()
 
 		a.update(func() {
@@ -1539,10 +1535,12 @@ func (a *App) StartCompanionMicUplink() {
 		bridge.Stop()
 
 		a.rt.coreMu.Lock()
-		if a.rt.micUplink == bridge {
-			a.rt.micUplink = nil
-			a.rt.micUplinkCancel = nil
+		if a.rt.micUplink != bridge {
+			a.rt.coreMu.Unlock()
+			return
 		}
+		a.rt.micUplink = nil
+		a.rt.micUplinkCancel = nil
 		a.rt.coreMu.Unlock()
 
 		a.update(func() {
@@ -1711,15 +1709,23 @@ func (a *App) CloseSessions() {
 
 // ScreenshotPhone saves the phone's screen to Pictures\AndroFuse without opening a picture
 // (the tray's Screenshot).
-func (a *App) ScreenshotPhone(d DiscoveredDevice) {
-	client, _, err := a.ensureADBAndLeases()
-	if err != nil {
-		a.notify(err.Error())
-		return
-	}
+func (a *App) ScreenshotPhone(p launcherPhone) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	png, err := client.ExecOut(ctx, d.Target.Serial, "screencap", "-p")
+	var png []byte
+	var err error
+	if p.remote {
+		var d *daemonReach
+		if d, err = a.reachDaemon(ctx, p.hash); err == nil {
+			defer d.close()
+			png, err = d.c.CaptureScreen(ctx)
+		}
+	} else {
+		var client *adb.Client
+		if client, _, err = a.ensureADBAndLeases(); err == nil {
+			png, err = client.ExecOut(ctx, p.device.Target.Serial, "screencap", "-p")
+		}
+	}
 	if err != nil || len(png) == 0 {
 		a.notify(L.ScreenshotFailed())
 		return
@@ -1727,23 +1733,34 @@ func (a *App) ScreenshotPhone(d DiscoveredDevice) {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, "Pictures", "AndroFuse")
 	_ = os.MkdirAll(dir, 0o755)
-	path := filepath.Join(dir, fmt.Sprintf("%s-%s.png", strings.ReplaceAll(a.phoneName(d), " ", "_"), time.Now().Format("20060102-150405")))
-	if err := os.WriteFile(path, png, 0o644); err != nil {
-		a.notify(err.Error())
+	path := filepath.Join(dir, "AndroFuse-"+time.Now().Format("20060102-150405.000")+".png")
+	if err := os.WriteFile(path, png, 0o600); err != nil {
+		a.notify(L.ScreenshotFailed())
 		return
 	}
 	a.notify(L.ScreenshotSaved(filepath.Base(path)))
 }
 
 // PhoneScreenOff puts the phone's screen to sleep (the tray's Turn phone screen off).
-func (a *App) PhoneScreenOff(d DiscoveredDevice) {
-	client, _, err := a.ensureADBAndLeases()
-	if err != nil {
-		return
-	}
+func (a *App) PhoneScreenOff(p launcherPhone) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	_, _ = client.Shell(ctx, d.Target.Serial, "input keyevent KEYCODE_SLEEP")
+	var err error
+	if p.remote {
+		var d *daemonReach
+		if d, err = a.reachDaemon(ctx, p.hash); err == nil {
+			defer d.close()
+			err = d.c.SleepScreen(ctx)
+		}
+	} else {
+		var client *adb.Client
+		if client, _, err = a.ensureADBAndLeases(); err == nil {
+			_, err = client.Shell(ctx, p.device.Target.Serial, "input keyevent KEYCODE_SLEEP")
+		}
+	}
+	if err != nil {
+		a.notify(L.ShareUnavailable())
+	}
 }
 
 // notify shows a Windows notification from AndroFuse (for actions taken from the tray, when the
@@ -1853,7 +1870,7 @@ func (a *App) watchDevices(ctx context.Context) {
 
 // fallbackToCompanion drops a dead wireless ADB target and immediately hands off to the paired
 // Companion (daemon desktop/DeX or mirror) instead of failing the launch.
-func (a *App) fallbackToCompanion(devKey, serial string, desktop bool, open OpenIn) bool {
+func (a *App) fallbackToCompanion(devKey, serial string, mode SessionMode, open OpenIn) bool {
 	if devKey == "" {
 		return false
 	}
@@ -1863,8 +1880,8 @@ func (a *App) fallbackToCompanion(devKey, serial string, desktop bool, open Open
 	}
 	a.setCardWork(devKey, cardWork{Busy: L.CardSwitchingCompanion(r.displayName())})
 	a.disconnectDeadWirelessAsync(serial)
-	if desktop {
-		a.LaunchDaemonDesktop(devKey, open)
+	if mode == SessionModeDeX || mode == SessionModeDeXFallback {
+		a.launchRemoteDesktop(devKey, open, mode == SessionModeDeX)
 	} else {
 		a.LaunchCompanionMirror(devKey, open)
 	}
@@ -1968,7 +1985,7 @@ func (a *App) wantsReconnect(devs []adb.Device) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, r := range a.remembered {
-		if r.AutoReconnect && !online[r.HardwareHash] && r.Companion == nil {
+		if r.AutoReconnect && !online[r.HardwareHash] && !a.secureRouteLocked(r.HardwareHash) {
 			return true
 		}
 	}

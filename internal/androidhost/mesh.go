@@ -260,6 +260,7 @@ func (h *Host) askPair(req companion.PairRequest) bool {
 	var ok bool
 	select {
 	case ok = <-p.answer:
+	case <-req.Disconnected:
 	case <-time.After(companion.PairWait):
 	}
 	h.mu.Lock()
@@ -272,33 +273,27 @@ func (h *Host) askPair(req companion.PairRequest) bool {
 	return ok
 }
 
-// AnswerPair delivers the user's answer to the pairing request on screen.
-func (h *Host) AnswerPair(allow bool) {
-	h.mu.Lock()
-	p := h.pair
-	h.pair = nil
-	h.mu.Unlock()
-	if p != nil {
-		select {
-		case p.answer <- allow:
-		default:
-		}
-	}
-	androidbridge.CancelPairNotification()
-	h.notify()
-}
-
 // AnswerPairChoice delivers the user's tapped 6-digit confirmation code choice, allowing pairing
 // only if chosen matches the active request's TLS-bound code in constant time (`INV-09`).
 func (h *Host) AnswerPairChoice(chosen string) {
+	if req, ok := h.PendingPair(); ok {
+		h.answerPrompt(req, chosen)
+	}
+}
+
+// answerPrompt binds a code or decline to the exact request displayed by the tapped card.
+func (h *Host) answerPrompt(req companion.PairRequest, chosen string) {
 	h.mu.Lock()
 	p := h.pair
-	h.mu.Unlock()
-	if p == nil {
+	if p == nil || p.req != req {
+		h.mu.Unlock()
 		return
 	}
-	ok := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(chosen)), []byte(strings.TrimSpace(p.req.Code))) == 1
-	h.AnswerPair(ok)
+	h.pair = nil
+	h.mu.Unlock()
+	matched := chosen != "" && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(chosen)), []byte(strings.TrimSpace(p.req.Code))) == 1
+	p.answer <- matched
+	h.notify()
 }
 
 // PendingPair returns the pairing request waiting for the user, if any.

@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -80,15 +81,19 @@ final class Daemon {
     private static final int TX_RESTORE_FILE = IBinder.FIRST_CALL_TRANSACTION + 8;
     private static final int TX_INSTALL_APK = IBinder.FIRST_CALL_TRANSACTION + 9;
     private static final int TX_DROP_DEX = IBinder.FIRST_CALL_TRANSACTION + 10;
+    private static final int TX_WINDOW_ACCESS = IBinder.FIRST_CALL_TRANSACTION + 11;
+    private static final int TX_SCREEN_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 12;
+    private static final int TX_SCREEN_SLEEP = IBinder.FIRST_CALL_TRANSACTION + 13;
 
     /**
      * PROTO is the daemon's feature level reported in TX_PING: 2 adds session audio, camera
      * sources, the open-session reply, DeX grace/resume/attach, Wireless debugging off, copy
-     * restore and Companion updates.
+     * restore and Companion updates. Level 3 adds isolated receipts and 4 adds ordinary
+     * displays and a Companion-only local pairing transaction.
      */
-    private static final int PROTO = 3;
+    private static final int PROTO = 4;
     private static final String APP_SERVER = "/data/local/tmp/androfuse-app-server.jar";
-    private static final String APP_SHA256 = "b284df76f1d06b783cb215492a60f330e236f1664b3fe1fde22a6df74b9e350e";
+    private static final String APP_SHA256 = "9c49cbe2a293ed234af87673b20da219edda298f3e7e6215748c0a2123a9566b";
     /** SCRCPY_SHA256 pins the official scrcpy-server v5.0.1 release (tools/fetchdeps). */
     private static final String SCRCPY_SHA256 = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536";
     private static final String UPDATE_APK_PATH = "/data/local/tmp/androfuse-companion-update.apk";
@@ -434,6 +439,7 @@ final class Daemon {
         private final CountDownLatch stopLatch;
         private final SecureRandom rng = new SecureRandom();
         private final Object clientLock = new Object();
+        private final AtomicBoolean capturing = new AtomicBoolean();
         private final Object sessionLock = new Object();
         private final Map<String, ActiveSession> sessions = new HashMap<>();
         /** parked is the one Native DeX loopback waiting DEX_GRACE_MS to be resumed (guarded by sessionLock). */
@@ -568,6 +574,33 @@ final class Daemon {
                     reply.writeNoException();
                     return true;
                 }
+                case TX_SCREEN_CAPTURE: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    ParcelFileDescriptor out = ParcelFileDescriptor.CREATOR.createFromParcel(data);
+                    boolean ok = captureScreen(out);
+                    reply.writeNoException();
+                    reply.writeInt(ok ? 1 : 0);
+                    return true;
+                }
+                case TX_SCREEN_SLEEP: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    boolean ok = sleepScreen();
+                    reply.writeNoException();
+                    reply.writeInt(ok ? 1 : 0);
+                    return true;
+                }
+                case TX_WINDOW_ACCESS: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    int action = data.readInt();
+                    if (action != 0 && action != 1) throw new IllegalArgumentException("unknown display operation");
+                    boolean ok = manageWindowAccess(action == 1);
+                    reply.writeNoException();
+                    reply.writeInt(ok ? 1 : 0);
+                    return true;
+                }
                 case TX_DROP_DEX: {
                     data.enforceInterface(DESCRIPTOR);
                     enforceCaller();
@@ -658,7 +691,7 @@ final class Daemon {
             String safeNewDisplay = o.newDisplay == null ? "" : o.newDisplay.trim();
             String safeStartApp = o.startApp == null ? "" : o.startApp.trim();
             if (!safeStartApp.isEmpty() && (!safeStartApp.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") || safeStartApp.length() > 128
-                || !"isolated".equals(o.policy) || o.generation == null || !o.generation.matches("[0-9a-f]{16}")
+                || !("isolated".equals(o.policy) || "auto".equals(o.policy)) || o.generation == null || !o.generation.matches("[0-9a-f]{16}")
                 || !safeNewDisplay.matches("[0-9]+x[0-9]+/[0-9]+") || ctrlPfd == null || "camera".equals(o.videoSource))) {
                 closeQuiet(videoPfd, ctrlPfd, audioPfd);
                 throw new IllegalArgumentException("invalid start_app spec");
@@ -821,12 +854,13 @@ final class Daemon {
                     verifyPinnedJar(APP_SERVER, APP_SHA256);
                     pb.environment().put("AF_GENERATION", o.generation);
                     pb.environment().put("AF_PACKAGE", safeStartApp);
+                    pb.environment().put("AF_DISPLAY_POLICY", o.policy);
                 }
                 pb.environment().put("CLASSPATH", isAppMode ? APP_SERVER : SCRCPY_SERVER_PATH);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
 
-                drainProcessOutput(proc, serverLog, receipt, o.generation);
+                drainProcessOutput(proc, serverLog, receipt, o.generation, "auto".equals(o.policy));
 
                 // scrcpy-server accepts its sockets in this order: video, audio, control.
                 String sockName = "scrcpy_" + scidHex;
@@ -849,8 +883,9 @@ final class Daemon {
                         while (receipt[0] == null && proc.isAlive() && SystemClock.elapsedRealtime() < until) receipt.wait(100);
                     }
                     if (receipt[0] == null) throw new SecurityException("missing isolated display receipt");
+                    if (receipt[0].endsWith("|locked")) throw new SecurityException("app display locked");
                     appId = Integer.parseInt(receipt[0].split("\\|")[3]);
-                    bound.appGuard = AppGuard.start(sysCtx, appId, safeStartApp, null);
+                    bound.appGuard = AppGuard.start(sysCtx, appId, safeStartApp, null, receipt[0].contains("|basic|") ? o.generation : null);
                 }
                 synchronized (sessionLock) {
                     if (sessions.containsKey(sessionId)) { bound.close(); throw new IllegalStateException("duplicate session"); }
@@ -980,6 +1015,52 @@ final class Daemon {
             } catch (Throwable t) {
                 return false;
             }
+        }
+
+        /** Restrict primary screen actions to the user who paired the Companion. */
+        private static boolean primaryScreen() {
+            try { return (int) android.app.ActivityManager.class.getMethod("getCurrentUser").invoke(null) == 0; }
+            catch (Exception e) { return false; }
+        }
+
+        /** Forward one ordinary Android screenshot to the caller's pipe, preserving secure-content filtering. */
+        private boolean captureScreen(ParcelFileDescriptor output) {
+            if (!primaryScreen() || !capturing.compareAndSet(false, true)) {
+                try { output.close(); } catch (IOException ignored) {}
+                return false;
+            }
+            new Thread(() -> {
+                java.lang.Process child = null;
+                try (OutputStream dest = new ParcelFileDescriptor.AutoCloseOutputStream(output)) {
+                    child = new ProcessBuilder("/system/bin/screencap", "-p").redirectError(new File("/dev/null")).start();
+                    final java.lang.Process p = child;
+                    new Thread(() -> {
+                        try { if (!p.waitFor(8, TimeUnit.SECONDS)) p.destroyForcibly(); }
+                        catch (InterruptedException e) { p.destroyForcibly(); }
+                    }, "AndroFuse-CaptureTimeout").start();
+                    try (InputStream src = p.getInputStream()) {
+                        byte[] buffer = new byte[32768];
+                        int n;
+                        while ((n = src.read(buffer)) > 0) dest.write(buffer, 0, n);
+                    }
+                } catch (IOException ignored) {
+                    // An interrupted or incomplete PNG is rejected by the Companion.
+                } finally {
+                    if (child != null && child.isAlive()) child.destroyForcibly();
+                    capturing.set(false);
+                }
+            }, "AndroFuse-Capture").start();
+            return true;
+        }
+
+        /** Run only the explicit tray Sleep action, without toggling a phone that is already asleep. */
+        private static boolean sleepScreen() {
+            if (!primaryScreen()) return false;
+            try {
+                java.lang.Process p = new ProcessBuilder("/system/bin/input", "keyevent", "KEYCODE_SLEEP").start();
+                try { return p.waitFor(5, TimeUnit.SECONDS) && p.exitValue() == 0; }
+                finally { if (p.isAlive()) p.destroyForcibly(); }
+            } catch (Exception e) { return false; }
         }
 
         private static String runQuiet(String... argv) throws Exception {
@@ -1435,14 +1516,38 @@ final class Daemon {
             t.start();
         }
 
+        /** Only the locally authenticated Companion may submit its phone-side confirmation. */
+        private synchronized boolean manageWindowAccess(boolean enable) {
+            synchronized (clientLock) {
+                if (!DEFAULT_PKG.equals(pkg) || !DEFAULT_AUTHORITY.equals(authority) || clientToken == null || !clientToken.isBinderAlive()) return false;
+            }
+            java.lang.Process proc = null;
+            try {
+                verifyPinnedJar(APP_SERVER, APP_SHA256);
+                ProcessBuilder pb = new ProcessBuilder("/system/bin/app_process", "/", "com.genymobile.scrcpy.video.AppDisplay", enable ? "paired" : "revoke");
+                pb.environment().put("CLASSPATH", APP_SERVER);
+                proc = pb.redirectErrorStream(true).start();
+                if (!proc.waitFor(14, TimeUnit.SECONDS) || proc.exitValue() != 0) return false;
+                String expected = enable ? "AFGRANT1|READY" : "AFGRANT1|REVOKED";
+                try (BufferedReader lines = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    for (String line; (line = lines.readLine()) != null;) if (line.equals(expected)) return true;
+                }
+            } catch (Exception ignored) {
+                return false;
+            } finally { if (proc != null && proc.isAlive()) proc.destroyForcibly(); }
+            return false;
+        }
+
         /** Only an exact receipt on this child process's output can authorize its app session. */
-        private static void drainProcessOutput(java.lang.Process proc, StringBuilder log, String[] receipt, String generation) {
+        private static void drainProcessOutput(java.lang.Process proc, StringBuilder log, String[] receipt, String generation, boolean allowBasic) {
             Thread reader = new Thread(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = br.readLine()) != null) {
-                        if (line.startsWith("AFAPP2|") && generation != null && line.matches("AFAPP2[|]" + Pattern.quote(generation)
-                                + "[|]vdm[|][1-9][0-9]{0,8}[|][1-9][0-9]{0,8}[|]isolated[|]stream[|]ok")) {
+                        if (generation == null || !line.startsWith("AFAPP2|" + generation + "|")) continue;
+                        String detail = line.substring(8 + generation.length());
+                        if (detail.matches("vdm[|][1-9][0-9]{0,8}[|][1-9][0-9]{0,8}[|]isolated[|]stream[|]ok")
+                                || allowBasic && (detail.equals("locked") || detail.matches("basic[|][1-9][0-9]{0,8}[|](0|[1-9][0-9]{0,8})[|]interactive[|]stream[|]ok"))) {
                             synchronized (receipt) {
                                 if (receipt[0] == null) receipt[0] = line;
                                 receipt.notifyAll();

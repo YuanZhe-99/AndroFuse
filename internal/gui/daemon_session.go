@@ -104,8 +104,7 @@ func daemonCopiesBroken(err error) bool {
 
 // repairDaemon puts the phone daemon's scrcpy-server and helper copies back. A current daemon
 // (DaemonProtoAV) takes them through the Companion (`daemon.file`) and checks each against the
-// copy it pinned, so this works without adb; an older one is restarted over adb, which needs
-// the phone on USB.
+// copy it pinned. An older service can be restarted over USB or encrypted Wi-Fi ADB.
 // Side effects: may run dex.StartDaemon on the phone.
 func (a *App) repairDaemon(ctx context.Context, d *daemonReach) error {
 	if d.st.DaemonProto >= companion.DaemonProtoApp {
@@ -132,7 +131,7 @@ func (a *App) repairDaemon(ctx context.Context, d *daemonReach) error {
 		}
 		return nil
 	}
-	if !a.hasUSBADB(d.hash) {
+	if !a.hasUSBADB(d.hash) && !a.hasOnlineWirelessADB(d.hash) {
 		return errors.New(L.EnhancedNeedsUSB(d.r.displayName()))
 	}
 	cand, ok := a.discoverAndConnectADB(ctx, d.hash, false)
@@ -319,11 +318,15 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 	}
 	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b.MeshHost, d.addr, false)
 	generation := scrcpy.NewGeneration()
+	policy := "isolated"
+	if d.st.DaemonProto >= companion.DaemonProtoWindows {
+		policy = "auto"
+	}
 	w, h, newDisp := appSize(maxSize)
 	ds, err := a.openDaemon(ctx, d, companion.DaemonStreamRequest{
 		MaxSize:               maxSize,
 		Generation:            generation,
-		AppDisplayPolicy:      "isolated",
+		AppDisplayPolicy:      policy,
 		BitRate:               bitRate,
 		MaxFPS:                maxFPS,
 		Codec:                 codecStr,
@@ -337,6 +340,7 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 	cfg := scrcpy.LaunchConfig{
 		Generation:            generation,
 		AppReceipt:            ds.AppReceipt,
+		AllowInteractive:      policy == "auto",
 		DisplayID:             ds.DisplayID,
 		MaxSize:               maxSize,
 		NewDisplay:            newDisp,
@@ -396,7 +400,9 @@ func (a *App) launchDaemonSession(hash, pkg, failText string, thenOpen int, open
 	}
 	fail := func(err error) {
 		note := a.failed(failText, err)
-		if errors.Is(err, scrcpy.ErrIsolation) || strings.Contains(err.Error(), "isolated display") {
+		if errors.Is(err, scrcpy.ErrGrantLocked) || strings.Contains(err.Error(), "app display locked") {
+			note = L.AppNeedsUnlock()
+		} else if errors.Is(err, scrcpy.ErrIsolation) || strings.Contains(err.Error(), "isolated display") {
 			note = L.IsolationUnavailable()
 		} else {
 			a.update(func() { a.deviceNotice = note })
@@ -423,6 +429,10 @@ func (a *App) launchDaemonSession(hash, pkg, failText string, thenOpen int, open
 			return
 		}
 		defer d.close()
+		if !d.c.PeerInfo().Permissions.ScreenShare || d.st.Permissions != nil && !d.st.Permissions.ScreenShare {
+			a.setCardWork(hash, cardWork{Note: L.ShareUnavailable()})
+			return
+		}
 		if !d.st.DaemonReady {
 			a.setCardWork(hash, cardWork{})
 			a.OpenActivateModal(hash, thenOpen)
@@ -463,20 +473,4 @@ func (a *App) dropDaemonDeX(hash, token string) {
 		defer d.close()
 		_ = d.c.DropDaemonDeX(ctx, token)
 	}()
-}
-
-// turnOffWirelessDebugging asks hash's daemon to turn Wireless debugging off once Enhanced mode
-// runs, so the phone no longer listens for adb on Wi-Fi (`INV-07`).
-// Returns: whether the phone reports it off.
-func (a *App) turnOffWirelessDebugging(ctx context.Context, hash string) bool {
-	d, err := a.reachDaemon(ctx, hash)
-	if err != nil {
-		return false
-	}
-	defer d.close()
-	if !d.st.DaemonReady || d.st.DaemonProto < companion.DaemonProtoAV {
-		return false
-	}
-	off, err := d.c.WirelessDebugOff(ctx)
-	return err == nil && off
 }

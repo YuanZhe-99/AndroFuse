@@ -246,8 +246,6 @@ func (a *App) openActivateFlow(hash string, thenOpen int, adbOnly bool) {
 			cancel:      cancel,
 		}
 	})
-	// The dialog may activate over Wireless debugging; bootstrapDaemonOverSerial turns it off again.
-	a.allowWirelessOnce(hash, 3*time.Minute)
 	go a.startActivatePoll(ctx, hash)
 }
 
@@ -274,7 +272,6 @@ func (a *App) hasOnlineWirelessADB(hash string) bool {
 func (a *App) CloseActivateModal() {
 	a.mu.Lock()
 	cancel := a.activate.cancel
-	hash := a.activate.Hash
 	a.activate.Open = false
 	a.activate.PairADBOnly = false
 	a.activate.AdvOpen = false
@@ -285,7 +282,6 @@ func (a *App) CloseActivateModal() {
 	if cancel != nil {
 		cancel()
 	}
-	a.allowWirelessOnce(hash, 0)
 	a.update(func() {})
 }
 

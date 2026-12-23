@@ -9,10 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -309,7 +312,7 @@ func TestPairingSASAndMITMRejection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RequestPairingSAS: %v", err)
 	}
-	if !ValidPairCode(clientSAS) || !asked.UseSAS || asked.Code != clientSAS || asked.ClientName != "Desk EvilName" || len(res.Token) != 32 {
+	if !ValidPairCode(clientSAS) || !asked.UseSAS || !asked.ScreenOff || asked.Code != clientSAS || asked.ClientName != "Desk EvilName" || len(res.Token) != 32 {
 		t.Fatalf("unexpected SAS pairing result: sas=%q asked=%+v tokenLen=%d", clientSAS, asked, len(res.Token))
 	}
 
@@ -488,6 +491,121 @@ func TestScreenShareGatesDaemonAndAppsAndCtrlOwnership(t *testing.T) {
 	defer ccA.Close()
 	if err := ccA.call(ctx, "daemon.ctrl", DaemonCtrlRequest{SessionID: openRes.SessionID}, nil); err != nil {
 		t.Fatalf("expected rightful owner tokA to attach daemon.ctrl after hijack attempt, got %v", err)
+	}
+}
+
+// TestScreenCapabilitiesWithoutTelemetry verifies that screen access never implies telemetry access.
+func TestScreenCapabilitiesWithoutTelemetry(t *testing.T) {
+	srv, err := NewServer("fixture-phone", "fixture", "17", 37, Handler{
+		GetPermissions: func() Permissions { return Permissions{ScreenShare: true, ADBBeacon: true} },
+		GetStatus: func() DeviceStatus {
+			return DeviceStatus{BatteryPct: 74, TempC: 33, WifiIPv4: "192.0.2.15", WirelessDebugOn: true, ForegroundPackage: "fixture.app", ScreenShareAllowed: true, DaemonReady: true, DaemonProto: DaemonProtoWindows}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := srv.dispatch(Envelope{ID: "fixture", Type: "status.get"})
+	var st DeviceStatus
+	if err = json.Unmarshal(resp.Payload, &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.DaemonReady || !st.ScreenShareAllowed || st.DaemonProto != DaemonProtoWindows || st.BatteryPct != -1 || st.TempC != 0 || st.WifiIPv4 != "" || st.WirelessDebugOn || st.ForegroundPackage != "" {
+		t.Fatal("screen or privacy boundary changed")
+	}
+}
+
+// TestCancelPairing invalidates the phone prompt when the desktop cancels its pending TLS request.
+func TestCancelPairing(t *testing.T) {
+	shown := make(chan struct{})
+	dismissed := make(chan struct{})
+	var issued atomic.Bool
+	srv, err := NewServer("fixture-pair", "fixture", "17", 37, Handler{
+		OnPairRequest: func(req PairRequest) bool { close(shown); <-req.Disconnected; close(dismissed); return false },
+		IssueToken:    func(PairRequest) (string, error) { issued.Store(true); return "", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go srv.Serve(ctx)
+	defer srv.Close()
+	request, abort := context.WithCancel(ctx)
+	defer abort()
+	result := make(chan error, 1)
+	go func() { _, err := RequestPairingSAS(request, srv.Addr(), "fixture-pc", nil); result <- err }()
+	select {
+	case <-shown:
+		abort()
+	case <-ctx.Done():
+		t.Fatal("no pairing prompt")
+	}
+	select {
+	case <-dismissed:
+	case <-ctx.Done():
+		t.Fatal("cancel did not dismiss phone prompt")
+	}
+	if <-result == nil || issued.Load() {
+		t.Fatal("abandoned pairing was authorized")
+	}
+}
+
+// TestTrayScreenActions checks TLS delivery, permission changes during capture, and truncated PNG data.
+func TestTrayScreenActions(t *testing.T) {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 3, 3))); err != nil {
+		t.Fatal(err)
+	}
+	var allowed, revoke, truncate atomic.Bool
+	var sleeps, captures atomic.Int32
+	srv, err := NewServer("fixture-tray", "fixture", "17", 37, Handler{
+		GetPermissions: func() Permissions { return Permissions{ScreenShare: allowed.Load()} },
+		SleepScreen:    func() bool { sleeps.Add(1); return true },
+		CaptureScreen: func() ([]byte, error) {
+			captures.Add(1)
+			if revoke.Load() {
+				allowed.Store(false)
+			}
+			if truncate.Load() {
+				return picture.Bytes()[:10], nil
+			}
+			return picture.Bytes(), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	go srv.Serve(ctx)
+	defer srv.Close()
+	c, err := Dial(ctx, srv.Addr(), "fixture-tray", srv.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err = c.CaptureScreen(ctx); err == nil || c.SleepScreen(ctx) == nil || sleeps.Load() != 0 || captures.Load() != 0 {
+		t.Fatal("actions available without screen permission")
+	}
+	allowed.Store(true)
+	if out, err := c.CaptureScreen(ctx); err != nil || !bytes.Equal(out, picture.Bytes()) || c.SleepScreen(ctx) != nil || sleeps.Load() != 1 {
+		t.Fatal("authorized tray actions failed", err)
+	}
+	truncate.Store(true)
+	if _, err = c.CaptureScreen(ctx); err == nil {
+		t.Fatal("truncated screenshot accepted")
+	}
+	truncate.Store(false)
+	revoke.Store(true)
+	if _, err = c.CaptureScreen(ctx); err == nil || c.SleepScreen(ctx) == nil || sleeps.Load() != 1 {
+		t.Fatal("access persisted after revocation")
 	}
 }
 

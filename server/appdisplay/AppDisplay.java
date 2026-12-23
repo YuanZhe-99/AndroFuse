@@ -2,12 +2,9 @@
 package com.genymobile.scrcpy.video;
 
 import android.companion.AssociationInfo;
-import android.companion.AssociationRequest;
 import android.companion.CompanionDeviceManager;
 import android.content.Context;
-import android.content.IntentSender;
-import android.content.pm.FeatureInfo;
-import android.content.pm.PackageManager;
+import android.os.Build;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.hardware.display.VirtualDisplayConfig;
@@ -22,6 +19,8 @@ import android.view.Display;
 import android.view.Surface;
 import com.genymobile.scrcpy.FakeContext;
 import com.genymobile.scrcpy.Workarounds;
+import com.genymobile.scrcpy.wrappers.ServiceManager;
+import java.lang.reflect.Method;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
@@ -29,7 +28,10 @@ import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
-import java.util.concurrent.CountDownLatch;
+import java.security.SecureRandom;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 
@@ -47,6 +49,9 @@ public final class AppDisplay {
     private static DisplayManager.DisplayListener listener;
     private static volatile boolean verified;
     private static boolean started;
+    private static boolean basic;
+    private static Object windowManager;
+    private static Method keyguardLocked;
     private static int group, association;
 
     /** Resolve a framework service with the actual shell attribution used by the server. */
@@ -92,103 +97,160 @@ public final class AppDisplay {
         return (long) AssociationInfo.class.getMethod("getTimeApprovedMs").invoke(item);
     }
 
-    /** A role held by shell alone cannot authorize new CDM requests on Android 17. */
-    private static boolean canRequest(Context ctx) throws Exception {
-        PackageManager pm = ctx.getPackageManager();
-        if (!pm.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)
-                || ctx.checkSelfPermission("android.permission.REQUEST_COMPANION_PROFILE_APP_STREAMING") != 0
-                || ctx.checkSelfPermission("android.permission.REQUEST_COMPANION_SELF_MANAGED") != 0) return false;
-        FeatureInfo[] features = pm.getPackageInfo(ctx.getOpPackageName(), PackageManager.GET_CONFIGURATIONS).reqFeatures;
-        if (features != null) for (FeatureInfo f : features) {
-            if (PackageManager.FEATURE_COMPANION_DEVICE_SETUP.equals(f.name)) return true;
-        }
-        return false;
+    /** Read the physical display and keyguard over Binder. Android 17 shell processes lack application shared memory. */
+    private static boolean interactive() {
+        try {
+            if (!ServiceManager.getPowerManager().isScreenOn(Display.DEFAULT_DISPLAY)) return false;
+            if (windowManager == null) {
+                IBinder binder = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
+                keyguardLocked = Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked");
+                windowManager = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, binder);
+            }
+            return Boolean.FALSE.equals(keyguardLocked.invoke(windowManager));
+        } catch (Exception unavailable) { return false; }
     }
 
-    /** Explicit phone-side approval. Never invoked by launching an app or by a network client. */
+    /** Never set up or present another Android user's applications. */
+    private static boolean primaryUser(Context ctx) throws Exception {
+        return android.os.Process.myUid() == 2000 && ctx.getSystemService(UserManager.class).isUserUnlocked()
+                && (int) android.app.ActivityManager.class.getMethod("getCurrentUser").invoke(null) == 0;
+    }
+
+    /** Issue one Android shell management request for this virtual adapter, with no caller-supplied arguments. */
+    private static boolean associate(String address, boolean named) throws Exception {
+        String[] args = named
+            ? new String[]{"/system/bin/cmd", "companiondevice", "associate", "0", "com.android.shell", "--mac-address", address, "--profile", PROFILE, "--self-managed", "true"}
+            : new String[]{"/system/bin/cmd", "companiondevice", "associate", "0", "com.android.shell", address, PROFILE, "true"};
+        Process proc = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
+        if (!proc.waitFor(5, TimeUnit.SECONDS)) { proc.destroyForcibly(); throw new IllegalStateException("association timed out"); }
+        return proc.exitValue() == 0;
+    }
+
+    /** Bind only a newly issued, self-managed association following confirmation on the phone. */
+    private static void enroll(Context ctx, CompanionDeviceManager cdm) throws Exception {
+        if (!interactive()) { RECEIPT.println("AFGRANT1|LOCKED"); return; }
+        if (Build.VERSION.SDK_INT < 34 || !primaryUser(ctx)) throw new SecurityException();
+        for (String permission : new String[]{"MANAGE_COMPANION_DEVICES", "REQUEST_COMPANION_PROFILE_APP_STREAMING", "REQUEST_COMPANION_SELF_MANAGED"}) {
+            if (ctx.checkSelfPermission("android.permission." + permission) != 0) throw new SecurityException();
+        }
+        if (new File(GRANT).exists()) {
+            try { ownedGrant(cdm); RECEIPT.println("AFGRANT1|READY"); return; }
+            catch (StaleGrant expired) { Os.remove(GRANT); }
+        }
+        byte[] id = new byte[6]; new SecureRandom().nextBytes(id);
+        id[0] = (byte) ((id[0] & 0xfc) | 2);
+        String address = String.format(Locale.ROOT, "%02X:%02X:%02X:%02X:%02X:%02X", id[0], id[1], id[2], id[3], id[4], id[5]);
+        Set<Integer> before = new HashSet<>();
+        for (AssociationInfo item : cdm.getMyAssociations()) {
+            if (address.equalsIgnoreCase(String.valueOf(item.getDeviceMacAddress()))) throw new SecurityException();
+            before.add(item.getId());
+        }
+        FileDescriptor fd = Os.open(GRANT, OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_WRONLY, 0600);
+        AssociationInfo added = null;
+        boolean saved = false;
+        try {
+            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(fd))) {
+                boolean named = false;
+                try { named = (boolean) Class.forName("android.companion.Flags").getMethod("cmdOptions").invoke(null); }
+                catch (ReflectiveOperationException ignored) { /* Earlier Android versions use positional arguments. */ }
+                if (!associate(address, named)) throw new SecurityException("CDM request rejected");
+                for (int i = 0; i < 40 && added == null; i++) {
+                    for (AssociationInfo item : cdm.getMyAssociations()) {
+                        if (!before.contains(item.getId()) && item.isSelfManaged() && PROFILE.equals(item.getDeviceProfile())
+                                && address.equalsIgnoreCase(String.valueOf(item.getDeviceMacAddress()))) {
+                            if (added != null) throw new SecurityException("ambiguous association");
+                            added = item;
+                        }
+                    }
+                    if (added == null) Thread.sleep(100);
+                }
+                if (added == null || !primaryUser(ctx) || !interactive()) throw new SecurityException("unconfirmed approval");
+                out.writeInt(added.getId()); out.writeLong(approvedAt(added)); out.flush(); Os.fsync(fd);
+            } finally { Os.close(fd); }
+            if (ownedGrant(cdm) != added.getId()) throw new SecurityException();
+            saved = true;
+            RECEIPT.println("AFGRANT1|READY");
+        } finally {
+            if (!saved) {
+                new File(GRANT).delete();
+                if (added != null) cdm.disassociate(added.getId());
+            }
+        }
+    }
+
+    /** The phone's pairing handler owns enrollment. A normal stream never enters this method. */
     public static void main(String[] args) throws Exception {
         android.os.Looper.prepareMainLooper();
         Workarounds.apply();
         CompanionDeviceManager cdm = companion();
-        if (args.length != 1) throw new IllegalArgumentException("expected approve, check or revoke");
+        if (args.length != 1 || !primaryUser(FakeContext.get())) throw new SecurityException();
         if ("check".equals(args[0])) { ownedGrant(cdm); RECEIPT.println("AFGRANT1|READY"); return; }
         if ("revoke".equals(args[0])) {
+            if (!new File(GRANT).exists()) { RECEIPT.println("AFGRANT1|REVOKED"); return; }
             try { cdm.disassociate(ownedGrant(cdm)); }
             catch (StaleGrant gone) { /* Only the local marker remains. */ }
             Os.remove(GRANT);
             RECEIPT.println("AFGRANT1|REVOKED");
             return;
         }
-        if (!"approve".equals(args[0])) throw new IllegalArgumentException("invalid operation");
-        Context ctx = FakeContext.get();
-        if (new File(GRANT).exists()) {
-            try { ownedGrant(cdm); RECEIPT.println("AFGRANT1|READY"); return; }
-            catch (StaleGrant revoked) { RECEIPT.println("AFGRANT1|STALE"); return; }
-        }
-        if (!canRequest(ctx)) { RECEIPT.println("AFGRANT1|UNSUPPORTED"); return; }
-        if (ctx.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()) { RECEIPT.println("AFGRANT1|LOCKED"); return; }
-        CountDownLatch done = new CountDownLatch(1);
-        AssociationRequest req = new AssociationRequest.Builder().setSelfManaged(true).setDisplayName("AndroFuse")
-            .setDeviceProfile(PROFILE).setForceConfirmation(true).build();
-        cdm.associate(req, Runnable::run, new CompanionDeviceManager.Callback() {
-            @Override public void onAssociationPending(IntentSender sender) {
-                try { ctx.startIntentSender(sender, null, 0, 0, 0); }
-                catch (Exception e) { onFailure("confirmation unavailable"); }
-            }
-            @Override public void onFailure(CharSequence message) { RECEIPT.println("AFGRANT1|DENIED"); done.countDown(); }
-            @Override public void onAssociationCreated(AssociationInfo info) {
-                boolean created = false;
-                try {
-                    if (!info.isSelfManaged() || !PROFILE.equals(info.getDeviceProfile())) throw new SecurityException();
-                    long approved = approvedAt(info);
-                    FileDescriptor fd = Os.open(GRANT, OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_WRONLY, 0600);
-                    created = true;
-                    try (DataOutputStream out = new DataOutputStream(new FileOutputStream(fd))) {
-                        out.writeInt(info.getId()); out.writeLong(approved); out.flush(); Os.fsync(fd);
-                    } finally { Os.close(fd); }
-                    RECEIPT.println("AFGRANT1|READY");
-                } catch (Exception e) {
-                    if (created) new File(GRANT).delete();
-                    cdm.disassociate(info.getId());
-                    RECEIPT.println("AFGRANT1|DENIED");
-                }
-                finally { done.countDown(); }
-            }
-        });
-        if (!done.await(90, TimeUnit.SECONDS)) RECEIPT.println("AFGRANT1|TIMEOUT");
+        if (!"paired".equals(args[0])) throw new IllegalArgumentException("invalid operation");
+        try { enroll(FakeContext.get(), cdm); }
+        catch (Exception unavailable) { RECEIPT.println("AFGRANT1|UNSUPPORTED"); }
     }
 
-    /** Create the display on the original encoder surface after verifying the current user's grant. */
+    /** Choose the verified phone-local backend before making the encoder surface available to the app. */
     public static synchronized VirtualDisplay create(Surface surface, int width, int height, int dpi) throws Exception {
         if (surface == null || !surface.isValid() || display != null || GENERATION == null || !GENERATION.matches("[0-9a-f]{16}")
                 || PACKAGE == null || !PACKAGE.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")) throw new IllegalArgumentException("invalid app session");
         try {
-            association = ownedGrant(companion());
             Context ctx = FakeContext.get();
-            for (String permission : new String[]{"CREATE_VIRTUAL_DEVICE", "ADD_TRUSTED_DISPLAY", "ADD_ALWAYS_UNLOCKED_DISPLAY", "INJECT_EVENTS"}) {
-                if (ctx.checkSelfPermission("android.permission." + permission) != 0) throw new SecurityException("missing display permission");
-            }
+            if (!primaryUser(ctx)) throw new SecurityException("primary user unavailable");
             displays = ctx.getSystemService(DisplayManager.class);
-            manager = service("virtualdevice", "android.companion.virtual", "VirtualDeviceManager");
-            Class<?> builder = Class.forName("android.companion.virtual.VirtualDeviceParams$Builder");
-            Object b = builder.getConstructor().newInstance();
-            builder.getMethod("setName", String.class).invoke(b, "AndroFuse");
-            Object params = builder.getMethod("build").invoke(b);
-            owner = manager.getClass().getMethod("createVirtualDevice", int.class, params.getClass()).invoke(manager, association, params);
-            // PUBLIC, PRESENTATION, OWN_CONTENT_ONLY, TOUCH, ROTATE, DESTROY_ON_REMOVAL, TRUSTED, ALWAYS_UNLOCKED.
-            VirtualDisplayConfig config = new VirtualDisplayConfig.Builder("AndroFuse", width, height, dpi).setSurface(surface).setFlags(0x15cb).build();
-            display = (VirtualDisplay) owner.getClass().getMethod("createVirtualDisplay", config.getClass(), Executor.class, VirtualDisplay.Callback.class)
-                .invoke(owner, config, null, null);
-            group = isolatedGroup();
+            basic = "auto".equals(System.getenv("AF_DISPLAY_POLICY")) && !new File(GRANT).exists();
+            if (basic) {
+                if (!interactive()) { RECEIPT.println("AFAPP2|" + GENERATION + "|locked"); throw new SecurityException("unlock phone"); }
+                // Own content and focus, with ordinary keyguard and power policy. No mirroring or secure capture.
+                int flags = 0x1cb;
+                if (Build.VERSION.SDK_INT >= 33) flags |= 0x400;
+                if (Build.VERSION.SDK_INT >= 34) flags |= 0x6000;
+                // The system-context service has the system package. scrcpy's wrapper constructs
+                // DisplayManager with the calling shell's actual package and attribution instead.
+                display = ServiceManager.getDisplayManager().createNewVirtualDisplay("AndroFuse-" + GENERATION, width, height, dpi, surface, flags);
+            } else {
+                association = ownedGrant(companion());
+                createIsolated(ctx, surface, width, height, dpi);
+            }
+            group = checkedGroup();
             watcher = new HandlerThread("AndroFuse-Display"); watcher.start();
             listener = new DisplayManager.DisplayListener() {
                 @Override public void onDisplayAdded(int id) { recheck(); }
                 @Override public void onDisplayChanged(int id) { recheck(); }
                 @Override public void onDisplayRemoved(int id) { recheck(); }
             };
-            displays.registerDisplayListener(listener, new Handler(watcher.getLooper()));
+            Handler handler = new Handler(watcher.getLooper());
+            displays.registerDisplayListener(listener, handler);
+            if (basic) handler.postDelayed(new Runnable() {
+                @Override public void run() { recheck(); handler.postDelayed(this, 350); }
+            }, 350);
             return display;
         } catch (Exception e) { close(); throw e; }
+    }
+
+    /** Create a VDM display only after checking association ownership and display permissions. */
+    private static void createIsolated(Context ctx, Surface surface, int width, int height, int dpi) throws Exception {
+        for (String permission : new String[]{"CREATE_VIRTUAL_DEVICE", "ADD_TRUSTED_DISPLAY", "ADD_ALWAYS_UNLOCKED_DISPLAY", "INJECT_EVENTS"}) {
+            if (ctx.checkSelfPermission("android.permission." + permission) != 0) throw new SecurityException("missing display permission");
+        }
+        manager = service("virtualdevice", "android.companion.virtual", "VirtualDeviceManager");
+        Class<?> builder = Class.forName("android.companion.virtual.VirtualDeviceParams$Builder");
+        Object b = builder.getConstructor().newInstance();
+        builder.getMethod("setName", String.class).invoke(b, "AndroFuse");
+        Object params = builder.getMethod("build").invoke(b);
+        owner = manager.getClass().getMethod("createVirtualDevice", int.class, params.getClass()).invoke(manager, association, params);
+        // PUBLIC, PRESENTATION, OWN_CONTENT_ONLY, TOUCH, ROTATE, DESTROY_ON_REMOVAL, TRUSTED, ALWAYS_UNLOCKED.
+        VirtualDisplayConfig config = new VirtualDisplayConfig.Builder("AndroFuse", width, height, dpi).setSurface(surface).setFlags(0x15cb).build();
+        display = (VirtualDisplay) owner.getClass().getMethod("createVirtualDisplay", config.getClass(), Executor.class, VirtualDisplay.Callback.class)
+            .invoke(owner, config, null, null);
     }
 
     /** Read both type and group from one framework snapshot. An unavailable field is an error. */
@@ -200,8 +262,13 @@ public final class AppDisplay {
     }
 
     /** Check device membership and all physical display groups, including folded panels. */
-    private static int isolatedGroup() throws Exception {
+    private static int checkedGroup() throws Exception {
         Display target = display.getDisplay(); int id = target.getDisplayId(); int[] vd = info(target);
+        if (basic) {
+            if (id <= 0 || vd[0] != 5 || vd[1] < 0 || !("AndroFuse-" + GENERATION).equals(target.getName())
+                    || !interactive()) throw new SecurityException("inactive display");
+            return vd[1];
+        }
         int device = (Integer) owner.getClass().getMethod("getDeviceId").invoke(owner);
         int mapped = (Integer) manager.getClass().getMethod("getDeviceIdForDisplayId", int.class).invoke(manager, id);
         if (id <= 0 || vd[0] != 5 || vd[1] <= 0 || device <= 0 || device != mapped) throw new SecurityException("unverified virtual display");
@@ -220,7 +287,7 @@ public final class AppDisplay {
     /** A lost display or changed group terminates this app server alone. */
     private static synchronized void recheck() {
         if (display == null) return;
-        try { if (group == isolatedGroup() && association == ownedGrant(companion())) return; } catch (Exception ignored) {}
+        try { if (primaryUser(FakeContext.get()) && group == checkedGroup() && (basic || association == ownedGrant(companion()))) return; } catch (Exception ignored) {}
         close(); System.exit(1);
     }
 
@@ -229,12 +296,13 @@ public final class AppDisplay {
         if (verified) return;
         recheck();
         verified = true;
-        RECEIPT.println("AFAPP2|" + GENERATION + "|vdm|" + display.getDisplay().getDisplayId() + "|" + group + "|isolated|stream|ok");
+        RECEIPT.println("AFAPP2|" + GENERATION + (basic ? "|basic|" : "|vdm|") + display.getDisplay().getDisplayId() + "|" + group
+                + (basic ? "|interactive|stream|ok" : "|isolated|stream|ok"));
     }
 
     /** Filter all app control messages before they reach the stock dispatcher. */
     public static synchronized boolean allow(int type, int key, String text) {
-        if (!verified) return false;
+        if (!verified || (basic && !interactive())) return false;
         if (type == 16) {
             if (started || !PACKAGE.equals(text)) return false;
             started = true; return true;

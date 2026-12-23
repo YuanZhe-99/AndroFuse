@@ -72,6 +72,9 @@ object AndroFuseDaemon {
     private const val TX_RESTORE_FILE = IBinder.FIRST_CALL_TRANSACTION + 8
     private const val TX_INSTALL_APK = IBinder.FIRST_CALL_TRANSACTION + 9
     private const val TX_DROP_DEX = IBinder.FIRST_CALL_TRANSACTION + 10
+    private const val TX_WINDOW_ACCESS = IBinder.FIRST_CALL_TRANSACTION + 11
+    private const val TX_SCREEN_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 12
+    private const val TX_SCREEN_SLEEP = IBinder.FIRST_CALL_TRANSACTION + 13
 
     private val lock = Any()
     private val rng = SecureRandom()
@@ -179,6 +182,20 @@ object AndroFuseDaemon {
         }
     }
 
+    /** Use only the attached service, off the UI thread, after local pairing approval or revocation. */
+    fun windowAccess(enable: Boolean): Boolean {
+        val b = synchronized(lock) { remote } ?: return false
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(DESCRIPTOR)
+            data.writeInt(if (enable) 1 else 0)
+            if (!b.transact(TX_WINDOW_ACCESS, data, reply, 0)) return false
+            reply.readException()
+            reply.readInt() == 1
+        } catch (_: Exception) { false } finally { data.recycle(); reply.recycle() }
+    }
+
     fun stopDaemon(): Boolean {
         val b = synchronized(lock) { remote } ?: return false
         val data = Parcel.obtain()
@@ -263,7 +280,7 @@ object AndroFuseDaemon {
                 data.writeInt(cameraFps)
                 data.writeString(audioSource)
                 if (startApp.isNotEmpty()) {
-                    require(policy == "isolated" && generation.matches(Regex("[0-9a-f]{16}")))
+                    require((policy == "isolated" || policy == "auto") && generation.matches(Regex("[0-9a-f]{16}")))
                     data.writeInt(3)
                     data.writeString(policy)
                     data.writeString(generation)
@@ -317,6 +334,19 @@ object AndroFuseDaemon {
             reply.recycle()
         }
     }
+
+    /** Hand the read end to Go and close both local descriptors on failure. */
+    fun captureScreen(): Int = try {
+        val pipe = ParcelFileDescriptor.createPipe()
+        pipe[0].use { reader ->
+            pipe[1].use { writer ->
+                if (simpleCall(TX_SCREEN_CAPTURE) { writer.writeToParcel(it, 0) } == "1") reader.detachFd() else -1
+            }
+        }
+    } catch (_: Exception) { -1 }
+
+    /** Requests a single sleep key with no caller-provided key code. */
+    fun sleepScreen(): Boolean = simpleCall(TX_SCREEN_SLEEP) {} == "1"
 
     /** Ends the DeX desktop the daemon keeps for a while after its stream closed, when token names it. */
     fun dropDeX(token: String): Boolean = simpleCall(TX_DROP_DEX) { it.writeString(token) } != null

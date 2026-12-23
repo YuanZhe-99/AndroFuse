@@ -47,6 +47,9 @@ Authoritative English → Simplified Chinese glossary for AndroFuse documentatio
 | Quick panel | 快捷面板 | Native status icon flyout |
 | Companion inbox | 伴侣收件箱 | Private app storage for transfers |
 | Isolated display | 隔离显示 | Verified virtual device and separate display group |
+| Interactive window | 亮屏窗口 | Requires the phone to remain awake and unlocked |
+| Screen-off access | 息屏使用权限 | Included in Companion pairing on eligible phones |
+| Enhance Wi-Fi security | 增强 Wi-Fi 安全性 | Optional automatic shutdown of Wireless debugging |
 | Shared folder | 共享文件夹 | Read-only directory chosen in Android's system picker |
 | Resumable upload | 断点续传 | Continues at the last offset acknowledged by the phone |
 | Inline reply | 内联回复 | Reply through a notification's Android `RemoteInput` action |

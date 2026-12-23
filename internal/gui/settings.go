@@ -90,6 +90,7 @@ func settingsIndex() []settingEntry {
 		{"p2p", setNetwork, L.SetTryDirect(), "p2p"},
 		{"vmrow", setVM, L.VMTitle(), "emulator virtual machine"},
 		{"assistant", setSecurity, L.SetAssistant(), "mcp ai"},
+		{"secure-wifi", setSecurity, L.SecureWiFi(), "wi-fi adb"},
 		{"updates", setAbout, L.SetUpdates(), "update"},
 		{"logs", setAbout, L.SetSaveLogs(), "logs diagnostics"},
 	}
@@ -540,8 +541,9 @@ func (a *App) phonesSettings(k tokens) {
 func (a *App) cameraSettings(k tokens) {
 	a.mu.Lock()
 	p, vcam, mic := a.prefs, a.vcamCap, a.micUplinkActive
-	connected := a.compConnected
 	a.mu.Unlock()
+	phone, ok := a.currentPhone()
+	connected := mic || ok && a.compHashConnected(phone.hash)
 	pageHead(k, L.SetCamera(), L.SetCameraLead())
 	section(k, "cam-phone", L.SetPhoneCamera(), nil, func() {
 		facing := 0
@@ -622,8 +624,14 @@ func (a *App) vmSettings(k tokens) {
 func (a *App) securitySettings(k tokens) {
 	a.mu.Lock()
 	st, notice, allow := a.mcpStatus, a.mcpNotice, slices.Clone(a.prefs.AssistantAllow)
+	secureWiFi := a.prefs.SecureWiFi
 	a.mu.Unlock()
 	pageHead(k, L.SetSecurity(), L.SetSecurityLead())
+	section(k, "sec-connection", L.PhoneSectionConnection(), nil, func() {
+		srow(k, "sec-wifi", true, iconShield, L.SecureWiFi(), L.SecureWiFiSub(), func() {
+			a.prefSwitch("secure-wifi", secureWiFi, L.SecureWiFi(), func(p *Prefs, on bool) { p.SecureWiFi = on })
+		})
+	})
 	section(k, "sec-ai", L.SetAssistant(), nil, func() {
 		srow(k, "sec-ai-on", true, iconSpark, L.SetAssistantOn(), L.SetAssistantOnSub(), func() {
 			on := st.Enabled
@@ -646,7 +654,7 @@ func (a *App) securitySettings(k tokens) {
 		subRow(k, "sec-ai-tools", func() {
 
 			ui.Text(L.SetAssistantTools()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
-			ui.Row().Key("ai-tiles").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+			ui.Row().Key("ai-tiles").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(gap)).Children(func() {
 
 				for _, tool := range []string{toolStatus, toolChecks, toolLaunch} {
 					tool := tool
@@ -718,16 +726,20 @@ func (a *App) securitySettings(k tokens) {
 // auditWords is one local assistant audit entry in words.
 func auditWords(tool, outcome string) string {
 	what := assistantToolWords(tool)
-	if tool == "" {
+	if tool != toolStatus && tool != toolChecks && tool != toolLaunch {
 		what = L.ToolSession()
 	}
 	switch outcome {
 	case "ok", "user_allowed_once":
 		return L.AuditAllowed(what)
-	case "user_denied", "not_allowlisted":
-		return L.AuditDenied(what)
+	case "enabled":
+		return L.AuditEnabled()
+	case "revoked", "stopped", "expired", "disabled":
+		return L.AuditStopped()
+	case "handler_error":
+		return L.AuditFailed(what)
 	}
-	return what + " · " + outcome
+	return L.AuditDenied(what)
 }
 
 func (a *App) aboutSettings(k tokens) {

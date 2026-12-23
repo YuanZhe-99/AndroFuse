@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,14 +50,13 @@ func companionAPK() string {
 // PairCompanionOverADB installs the Companion on the adb device serial, pairs with it once the
 // phone's user allows the code shown on both screens, and, when joinMesh is set and the desktop
 // mesh is running, hands that mesh to the phone (PLAN §9.1-1).
-// Side effects: see pairOverADB; replaces the current Companion connection; progress goes to the
-// Companion card's notice.
+// Side effects: saves the phone's binding and releases the temporary pairing forward when done.
 func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 	note := func(s string) { a.update(func() { a.compNotice = s }) }
 	go func() {
 		client, _, err := a.ensureADBAndLeases()
 		if err != nil {
-			note(err.Error())
+			note(a.failed(L.FailCompanion(), err))
 			return
 		}
 		a.mu.Lock()
@@ -86,22 +86,30 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				note(err.Error())
+				note(a.failed(L.FailCompanion(), err))
 			}
 			return
 		}
+		defer func() {
+			_ = c.Close()
+			if _, raw, e := net.SplitHostPort(addr); e == nil {
+				cleanup, done := context.WithTimeout(context.Background(), 3*time.Second)
+				defer done()
+				if port, e := strconv.Atoi(raw); e == nil {
+					_ = client.RemoveForward(cleanup, serial, port)
+				}
+			}
+		}()
+		a.update(func() { a.pairingCode = ""; a.pairingModel = "" })
 		st, _ := c.GetStatus(ctx)
-		a.rt.coreMu.Lock()
-		old := a.rt.compClient
-		a.rt.compClient = c
-		a.rt.coreMu.Unlock()
-		if old != nil {
-			_ = old.Close()
-		}
 		cfg, inNet := a.pairNetworkConfig()
 		a.mu.Lock()
 		hash := ""
 		for _, d := range a.devices {
+			if d.Target.Serial == serial {
+				hash = d.HardwareHash
+				break
+			}
 			for _, tr := range d.Transports {
 				if tr.Serial == serial {
 					hash = d.HardwareHash
@@ -113,8 +121,6 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 			a.compConnected = true
 			a.compHash = hash
 			a.compStatus = st
-			a.compAddr = addr
-			a.compToken = res.Token
 			a.compNotice = L.CompanionPaired(model)
 			if hash != "" {
 				if a.peerStatus == nil {
@@ -131,15 +137,30 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 			}
 			a.bindCompanion(hash, res.Port, res.CertFingerprint, res.Token, meshHost)
 		}
-		if dErr := dex.StartDaemon(ctx, client, serial, companionPackage); dErr != nil {
-			_ = a.failed(L.FailCompanion(), dErr)
-		} else if refreshed, gErr := c.GetStatus(ctx); gErr == nil {
-			a.update(func() {
-				a.compStatus = refreshed
-				if hash != "" {
-					a.peerStatus[hash] = refreshed
-				}
-			})
+		// Re-pairing may already be using the live service to apply the phone confirmation.
+		// Restart only when the previous service cannot handle this build.
+		start := !st.DaemonReady || st.DaemonProto < companion.DaemonProtoWindows
+		if !start {
+			outdated, _ := dex.DaemonOutdated(ctx, client, serial)
+			start = outdated != ""
+		}
+		if start {
+			if dErr := dex.StartDaemon(ctx, client, serial, companionPackage); dErr != nil {
+				_ = a.failed(L.FailCompanion(), dErr)
+			} else if refreshed, gErr := c.GetStatus(ctx); gErr == nil {
+				st = refreshed
+				a.update(func() {
+					if a.compHash == hash {
+						a.compStatus = refreshed
+					}
+					if hash != "" {
+						a.peerStatus[hash] = refreshed
+					}
+				})
+			}
+		}
+		if r, ok := a.RememberedFor(hash); ok && st.WifiIPv4 != "" {
+			a.checkIndependentRoute(ctx, r, res.Token, st)
 		}
 		if !joinMesh || !inNet {
 			a.RefreshDevices()
@@ -153,7 +174,7 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 		})
 		switch {
 		case err != nil:
-			note(err.Error())
+			note(a.failed(L.FailCompanion(), err))
 		case jr.Message != "":
 			note(jr.Message)
 		default:
@@ -401,16 +422,19 @@ func pairOverADB(ctx context.Context, client *adb.Client, serial, apk string, pr
 		})
 		pcancel()
 		// Until the phone's service is up the forward refuses or drops the connection; retry.
-		if err == nil || strings.Contains(err.Error(), "declined") || time.Now().After(deadline) {
+		if err == nil || ctx.Err() != nil || strings.Contains(err.Error(), "declined") || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(time.Second)
 	}
-	if err != nil {
-		return nil, "", res, err
+	var c *companion.Client
+	if err == nil {
+		c, err = companion.Dial(ctx, addr, res.Token, res.CertFingerprint)
 	}
-	c, err := companion.Dial(ctx, addr, res.Token, res.CertFingerprint)
 	if err != nil {
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = client.RemoveForward(cleanup, serial, port)
 		return nil, "", res, err
 	}
 	return c, addr, res, nil
@@ -452,12 +476,8 @@ func lanIPv4() []string {
 	return out
 }
 
-// ReconnectCompanion connects again to the paired Companion of the remembered phone hash, without
-// a new pairing: over adb's local socket while the phone is on adb, otherwise through the mesh,
-// where a loopback port forward reaches the phone's random Companion port at its mesh address
-// (`INV-07`: no TUN, nothing listens beyond 127.0.0.1).
-// Side effects: may restart the running mesh with the added forward; replaces the current
-// Companion connection; progress goes to the Companion card's notice.
+// ReconnectCompanion reconnects a paired phone over its ADB socket, LAN address or mesh forward.
+// Side effects: may add a mesh forward and refreshes this phone's status.
 func (a *App) ReconnectCompanion(hash string) {
 	note := func(s string) { a.update(func() { a.compNotice = s }) }
 	r, ok := a.RememberedFor(hash)
@@ -469,30 +489,33 @@ func (a *App) ReconnectCompanion(hash string) {
 	go func() {
 		tok, err := openSecret(b.SealedToken)
 		if err != nil {
-			note(err.Error())
+			note(a.failed(L.FailCompanion(), err))
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		c, addr, err := a.findCompanion(ctx, hash, b, string(tok))
+		c, _, err := a.findCompanion(ctx, hash, b, string(tok))
 		if err != nil {
 			note(a.failed(L.FailCompanion(), err))
 			return
 		}
-		st, _ := c.GetStatus(ctx)
-		a.rt.coreMu.Lock()
-		old := a.rt.compClient
-		a.rt.compClient = c
-		a.rt.coreMu.Unlock()
-		if old != nil {
-			_ = old.Close()
+		defer c.Close()
+		st, err := c.GetStatus(ctx)
+		if err != nil {
+			note(a.failed(L.FailCompanion(), err))
+			return
 		}
 		a.update(func() {
+			if !a.samePairingLocked(hash, b) {
+				return
+			}
 			a.compConnected = true
 			a.compHash = hash
 			a.compStatus = st
-			a.compAddr = addr
-			a.compToken = string(tok)
+			if a.peerStatus == nil {
+				a.peerStatus = make(map[string]companion.DeviceStatus)
+			}
+			a.peerStatus[hash] = st
 			a.compNotice = L.CompanionPaired(r.Name)
 		})
 	}()
@@ -517,7 +540,7 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 	a.mu.Lock()
 	serial := ""
 	for _, d := range a.devices {
-		if d.HardwareHash == hash && d.Target.State == "device" {
+		if d.HardwareHash == hash && d.Target.State == "device" && (d.Target.Transport == adb.TransportUSB || d.Target.Transport == adb.TransportEmulator || !a.secureRouteLocked(hash)) {
 			serial = d.Target.Serial
 		}
 	}
@@ -550,7 +573,7 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 		var hosts []string
 		addLANHost := func(raw string) {
 			ip := net.ParseIP(strings.TrimSpace(raw))
-			if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsUnspecified() {
+			if ip.To4() == nil || !ip.IsGlobalUnicast() {
 				return
 			}
 			s := ip.String()
@@ -561,6 +584,7 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 		if st, ok := a.peerStatusFor(hash); ok {
 			addLANHost(st.WifiIPv4)
 		}
+		addLANHost(b.LANHost)
 		if r, ok := a.RememberedFor(hash); ok && r.Endpoint != "" {
 			if h, _, err := net.SplitHostPort(r.Endpoint); err == nil {
 				addLANHost(h)
@@ -629,8 +653,7 @@ func (a *App) isMeshRoute(addr string) bool {
 // findCompanion connects to hash's Companion over the first of companionRoutes that answers,
 // trying again for up to 12 s while a new mesh forward settles.
 // Returns: the connected client and the address that reached it.
-// Side effects: saves the port that answered when it is not the saved one, and the hostname the
-// Companion reported (noteMeshHost).
+// Side effects: saves the authenticated host and port for subsequent connections.
 func (a *App) findCompanion(ctx context.Context, hash string, b CompanionBinding, tok string) (*companion.Client, string, error) {
 	routes, err := a.companionRoutes(ctx, hash, b)
 	if err != nil {
@@ -652,15 +675,20 @@ func (a *App) findCompanion(ctx context.Context, hash string, b CompanionBinding
 			c, dErr := companion.Dial(dctx, r.addr, tok, b.Fingerprint)
 			cancel()
 			if dErr == nil {
-				a.noteMeshHost(hash, c.PeerInfo().MeshHost)
-				if r.port > 0 && r.port != b.Port {
-					a.noteCompanionPort(hash, r.port)
+				a.noteCompanionRoute(hash, b, r, c.PeerInfo().MeshHost)
+				a.mu.Lock()
+				current := a.samePairingLocked(hash, b)
+				a.mu.Unlock()
+				if !current {
+					_ = c.Close()
+					return nil, "", errors.New(L.CompanionNotPaired())
 				}
 				return c, r.addr, nil
 			}
-			if errors.Is(dErr, companion.ErrFingerprint) {
-				return nil, "", dErr // another certificate: retrying will not help
+			if errors.Is(dErr, companion.ErrFingerprint) && !r.directLAN {
+				return nil, "", dErr
 			}
+			// A DHCP address may have changed owners. Keep checking the pin on each other route.
 			if r.directLAN {
 				skipLAN[r.addr] = true
 			}
@@ -963,8 +991,7 @@ func (a *App) hasOnlineADB(hash string) bool {
 	return false
 }
 
-// hasUSBADB reports whether hash is online over a USB cable (or is an emulator), the adb route a
-// phone with Enhanced mode still uses.
+// hasUSBADB reports whether hash is online over a USB cable or an emulator transport.
 func (a *App) hasUSBADB(hash string) bool {
 	if hash == "" {
 		return false
@@ -987,34 +1014,127 @@ func (a *App) hasUSBADB(hash string) bool {
 	return false
 }
 
-// mayUseWirelessADB reports whether AndroFuse may connect hash over Wireless debugging: always
-// for a phone without Enhanced mode (its user set Wireless debugging up under Add a phone ›
-// Advanced), and for a phone with it only while a one-time activation over Wireless debugging
-// runs (allowWirelessOnce), after which the daemon turns Wireless debugging off (`INV-07`).
+// mayUseWirelessADB allows the faster local route until a separate secure connection is verified.
 func (a *App) mayUseWirelessADB(hash string) bool {
-	r, ok := a.RememberedFor(hash)
-	if !ok || r.Companion == nil {
-		return true
-	}
-	a.rt.coreMu.Lock()
-	defer a.rt.coreMu.Unlock()
-	return time.Now().Before(a.rt.wirelessOnce[hash])
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.secureRouteLocked(hash)
 }
 
-// allowWirelessOnce lets hash use Wireless debugging for d (an activation in progress).
-func (a *App) allowWirelessOnce(hash string, d time.Duration) {
-	a.rt.coreMu.Lock()
-	defer a.rt.coreMu.Unlock()
-	if a.rt.wirelessOnce == nil {
-		a.rt.wirelessOnce = map[string]time.Time{}
+// secureRouteLocked expires stale route information and leaves explicit pairing available.
+func (a *App) secureRouteLocked(hash string) bool {
+	return a.prefs.SecureWiFi && !a.activate.Open && time.Since(a.independent[hash]) < 45*time.Second
+}
+
+// preferCompanion never displaces USB or treats pairing alone as proof of a working route.
+func (a *App) preferCompanion(d DiscoveredDevice, hash string) bool {
+	return (d.Target.Transport == adb.TransportTLSWiFi || d.Target.Transport == adb.TransportTCP) && !a.mayUseWirelessADB(hash)
+}
+
+// canRetireWireless keeps an active window, transfer, pairing or activation on its existing route.
+func (a *App) canRetireWireless(hash string) bool {
+	a.mu.Lock()
+	busy := !a.prefs.SecureWiFi || a.quitting || a.pairingCancel != nil || a.activate.Open || a.addWizard.Open || a.sharing[hash].Busy || a.cardWork[hash].Busy != "" || a.micUplinkActive
+	for key := range a.openingApps {
+		if key.phone == hash {
+			busy = true
+		}
 	}
-	if d <= 0 {
-		delete(a.rt.wirelessOnce, hash)
+	a.mu.Unlock()
+	if busy {
+		return false
+	}
+	for _, sw := range a.sessionsSorted() {
+		sw.mu.Lock()
+		busy = sw.spec.DeviceKey == hash && (sw.spec.Transport != transportLabel(adb.TransportUSB) || sw.switching || sw.reconnecting)
+		sw.mu.Unlock()
+		if busy {
+			return false
+		}
+	}
+	return true
+}
+
+// checkIndependentRoute learns the phone's LAN route and separately checks whether Wi-Fi ADB may be retired.
+func (a *App) checkIndependentRoute(ctx context.Context, r RememberedDevice, tok string, st companion.DeviceStatus) {
+	hash := r.HardwareHash
+	if r.Companion == nil || r.Companion.Fingerprint == "" || st.WirelessADBPairPort > 0 {
 		return
 	}
-	a.rt.wirelessOnce[hash] = time.Now().Add(d)
+	learn := st.WifiIPv4 != "" && st.WifiIPv4 != r.Companion.LANHost
+	if !learn && (!a.canRetireWireless(hash) || !st.WirelessDebugOn && st.WirelessADBPort == 0 && !a.hasOnlineWirelessADB(hash)) {
+		return
+	}
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	routes, err := a.companionRoutes(probe, hash, *r.Companion)
+	if err != nil {
+		return
+	}
+	a.verifyWirelessReplacement(probe, r, tok, routes)
 }
 
+// independentScreenReady checks whether the Companion can preserve app windows without ADB.
+func independentScreenReady(st companion.DeviceStatus) bool {
+	return st.DaemonReady && st.DaemonFDVerified && st.DaemonTrustedDisplay && st.DaemonProto >= companion.DaemonProtoWindows &&
+		st.ScreenShareAllowed && (st.Permissions == nil || st.Permissions.ScreenShare) && st.WirelessADBPairPort == 0
+}
+
+// verifyWirelessReplacement verifies the phone's identity and service on that exact connection.
+func (a *App) verifyWirelessReplacement(probe context.Context, r RememberedDevice, tok string, routes []companionRoute) {
+	hash := r.HardwareHash
+	for _, route := range routes {
+		if !route.directLAN && (!route.isMesh || !a.canRetireWireless(hash)) {
+			continue
+		}
+		dctx, done := context.WithTimeout(probe, 1500*time.Millisecond)
+		c, err := companion.Dial(dctx, route.addr, tok, r.Companion.Fingerprint)
+		if err != nil {
+			done()
+			continue
+		}
+		live, err := c.GetStatus(dctx)
+		done()
+		if err != nil || !a.noteCompanionRoute(hash, *r.Companion, route, c.PeerInfo().MeshHost) || !independentScreenReady(live) || !c.PeerInfo().Permissions.ScreenShare {
+			c.Close()
+			continue
+		}
+		if !a.canRetireWireless(hash) {
+			c.Close()
+			return
+		}
+		a.mu.Lock()
+		if !a.samePairingLocked(hash, *r.Companion) || !a.prefs.SecureWiFi {
+			a.mu.Unlock()
+			c.Close()
+			return
+		}
+		if a.independent == nil {
+			a.independent = make(map[string]time.Time)
+		}
+		a.independent[hash] = time.Now()
+		a.mu.Unlock()
+		if live.WirelessDebugOn {
+			if !a.canRetireWireless(hash) {
+				c.Close()
+				break
+			}
+			off, err := c.WirelessDebugOff(probe)
+			if err != nil || !off {
+				c.Close()
+				break
+			}
+			a.RefreshDevices()
+		}
+		c.Close()
+		return
+	}
+	a.mu.Lock()
+	delete(a.independent, hash)
+	a.mu.Unlock()
+}
+
+// maintDue rate limits repeated maintenance for the same device.
 func (a *App) maintDue(hash string, cooldown time.Duration) bool {
 	if hash == "" {
 		return false
@@ -1187,7 +1307,8 @@ func (a *App) pollCompanionHealth(ctx context.Context) {
 				continue
 			}
 			_, inNet := a.networkWay(r)
-			if !inNet && !a.hasOnlineADB(r.HardwareHash) {
+			last, _ := a.peerStatusFor(r.HardwareHash)
+			if !inNet && !a.hasOnlineADB(r.HardwareHash) && !a.compHashConnected(r.HardwareHash) && (!r.AutoReconnect || r.Endpoint == "" && r.Companion.LANHost == "" && last.WifiIPv4 == "") {
 				continue
 			}
 			a.checkCompanionHealthOnce(ctx, r)
@@ -1206,6 +1327,7 @@ func (a *App) pollCompanionHealth(ctx context.Context) {
 	}
 }
 
+// checkCompanionHealthOnce updates one paired phone's capabilities, connectivity and shared data.
 func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) {
 	if r.Companion == nil {
 		return
@@ -1217,17 +1339,37 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
 	c, _, err := a.findCompanion(dctx, r.HardwareHash, *r.Companion, string(tok))
 	dcancel()
+	var st companion.DeviceStatus
+	sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
+	defer scancel()
+	if err == nil && c != nil {
+		st, err = c.GetStatus(sctx)
+	}
 	if err != nil || c == nil {
+		_ = c.Close()
+		a.update(func() {
+			if !a.samePairingLocked(r.HardwareHash, *r.Companion) {
+				return
+			}
+			delete(a.independent, r.HardwareHash)
+			delete(a.companionSeen, r.HardwareHash)
+			if a.compHash == r.HardwareHash {
+				a.compConnected = false
+			}
+		})
 		return
 	}
-	sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
-	st, err := c.GetStatus(sctx)
 	permissions := c.PeerInfo().Permissions
 	if st.Permissions != nil {
 		permissions = *st.Permissions
 	}
 	// Refresh only for a user who requested notification sync for this phone.
 	a.mu.Lock()
+	if !a.samePairingLocked(r.HardwareHash, *r.Companion) {
+		a.mu.Unlock()
+		_ = c.Close()
+		return
+	}
 	sharing := a.sharing[r.HardwareHash]
 	a.mu.Unlock()
 	a.applySharingPermissions(r.HardwareHash, permissions)
@@ -1244,28 +1386,56 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 		}
 	}
 	_ = c.Close()
-	scancel()
-	if err != nil {
-		return
-	}
+	current := false
 	a.update(func() {
+		current = a.samePairingLocked(r.HardwareHash, *r.Companion)
+		if !current {
+			return
+		}
+		if a.companionSeen == nil {
+			a.companionSeen = map[string]time.Time{}
+		}
+		a.companionSeen[r.HardwareHash] = time.Now()
 		if a.peerStatus == nil {
 			a.peerStatus = make(map[string]companion.DeviceStatus)
 		}
 		a.peerStatus[r.HardwareHash] = st
 		if a.compHash == r.HardwareHash {
+			a.compConnected = true
 			a.compStatus = st
 		}
 	})
-	a.ensurePhoneReady(ctx, r, st)
+	if !current {
+		return
+	}
+	if !a.hasOnlineADB(r.HardwareHash) {
+		a.followShortcut()
+	}
+	if !independentScreenReady(st) {
+		a.mu.Lock()
+		delete(a.independent, r.HardwareHash)
+		a.mu.Unlock()
+	}
+	if independentScreenReady(st) || st.WifiIPv4 != "" && st.WifiIPv4 != r.Companion.LANHost {
+		a.checkIndependentRoute(ctx, r, string(tok), st)
+	}
+	if permissions.ScreenShare {
+		a.ensurePhoneReady(ctx, r, st)
+	}
 }
 
 func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st companion.DeviceStatus) {
 	if st.DaemonReady && a.needsCompanionAppFetch(r.HardwareHash) {
 		go a.fetchApps(r.HardwareHash, false)
 	}
-	if a.activate.Open && a.activate.Hash == r.HardwareHash && st.DaemonReady {
+	a.mu.Lock()
+	active := a.activate.Open && a.activate.Hash == r.HardwareHash && !a.activate.PairADBOnly
+	a.mu.Unlock()
+	if active && st.DaemonReady {
 		a.update(func() {
+			if !a.activate.Open || a.activate.Hash != r.HardwareHash || a.activate.PairADBOnly {
+				return
+			}
 			a.activate.Done = true
 			a.activate.Busy = false
 			a.activate.Notice = ""
@@ -1279,8 +1449,8 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 	if !needsAPK && !needsDaemon {
 		return
 	}
-	usb := a.hasUSBADB(r.HardwareHash)
-	if !usb && !needsDaemon && st.DaemonProto >= companion.DaemonProtoAV {
+	direct := a.hasUSBADB(r.HardwareHash) || a.hasOnlineWirelessADB(r.HardwareHash) && a.mayUseWirelessADB(r.HardwareHash)
+	if !direct && !needsDaemon && st.DaemonProto >= companion.DaemonProtoAV {
 		// Enhanced mode runs: it installs the Companion update itself, without adb. A 40 MB
 		// transfer is not repeated often when it fails (a slow relay, the phone going away).
 		if a.maintDue(r.HardwareHash+"/apk", 30*time.Minute) {
@@ -1288,10 +1458,7 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 		}
 		return
 	}
-	// Without Enhanced mode adb is the only way in: a USB cable, or Wireless debugging the
-	// phone's user turned on to activate it once; AndroFuse turns that off again afterwards.
-	wirelessOnce := !usb && needsDaemon && st.NetworkType == "wifi" && st.WirelessADBPort > 0 && !a.isADBAuthNeeded(r.HardwareHash)
-	if !usb && !wirelessOnce {
+	if !direct && !(needsDaemon && st.NetworkType == "wifi" && st.WirelessADBPort > 0 && !a.isADBAuthNeeded(r.HardwareHash)) {
 		return
 	}
 	if !a.maintDue(r.HardwareHash, 45*time.Second) {
@@ -1303,10 +1470,6 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 		client, _, err := a.ensureADBAndLeases()
 		if err != nil {
 			return
-		}
-		if wirelessOnce {
-			a.allowWirelessOnce(r.HardwareHash, 2*time.Minute)
-			defer a.allowWirelessOnce(r.HardwareHash, 0)
 		}
 		cand, ok := a.discoverAndConnectADB(mctx, r.HardwareHash, true)
 		if !ok {
@@ -1346,9 +1509,7 @@ func (a *App) updateCompanionViaDaemon(r RememberedDevice, apkPath string) {
 }
 
 // bootstrapDaemonOverSerial pushes any updated Companion APK, starts the UID 2000 Enhanced mode
-// daemon via dex.StartDaemon and refreshes Companion status/apps. When serial is a Wireless
-// debugging connection it then turns Wireless debugging off on the phone and disconnects: the
-// daemon runs detached from adbd's sessions, and Enhanced mode needs no Wireless debugging (`INV-07`).
+// daemon via dex.StartDaemon and refreshes Companion status/apps without changing Wireless debugging.
 func (a *App) bootstrapDaemonOverSerial(ctx context.Context, client *adb.Client, r RememberedDevice, serial, apkPath string, needsAPK, needsDaemon bool) bool {
 	if needsAPK && apkPath != "" {
 		a.updateCompanion(ctx, client, r.HardwareHash, serial, r.displayName(), apkPath)
@@ -1363,16 +1524,6 @@ func (a *App) bootstrapDaemonOverSerial(ctx context.Context, client *adb.Client,
 			a.setCardWork(r.HardwareHash, cardWork{})
 			daemonOK = a.waitDaemonReady(ctx, r)
 		}
-	}
-	if daemonOK && r.Companion != nil && strings.Contains(serial, ":") && !strings.HasPrefix(serial, "emulator-") {
-		// The shell's own connection goes with Wireless debugging; the reply may never come.
-		sctx, scancel := context.WithTimeout(ctx, 4*time.Second)
-		_, _ = client.Shell(sctx, serial, "settings put global adb_wifi_enabled 0")
-		scancel()
-		dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = client.Disconnect(dctx, serial)
-		dcancel()
-		a.notify(L.WirelessDebugTurnedOff(r.displayName()))
 	}
 	return daemonOK
 }
