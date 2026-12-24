@@ -75,6 +75,7 @@ object AndroFuseDaemon {
     private const val TX_WINDOW_ACCESS = IBinder.FIRST_CALL_TRANSACTION + 11
     private const val TX_SCREEN_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 12
     private const val TX_SCREEN_SLEEP = IBinder.FIRST_CALL_TRANSACTION + 13
+    private const val TX_RESIZE_DEX = IBinder.FIRST_CALL_TRANSACTION + 14
 
     private val lock = Any()
     private val rng = SecureRandom()
@@ -350,6 +351,15 @@ object AndroFuseDaemon {
 
     /** Ends the DeX desktop the daemon keeps for a while after its stream closed, when token names it. */
     fun dropDeX(token: String): Boolean = simpleCall(TX_DROP_DEX) { it.writeString(token) } != null
+
+    /** Resizes the active Native DeX loopback identified by token. */
+    fun resizeDeX(token: String, width: Int, height: Int, dpi: Int): Boolean =
+        simpleCall(TX_RESIZE_DEX) {
+            it.writeString(token)
+            it.writeInt(width)
+            it.writeInt(height)
+            it.writeInt(dpi)
+        } == "1"
 
     /** Asks the daemon to turn Wireless debugging off (it never turns it on). */
     fun wirelessDebugOff(): Boolean {

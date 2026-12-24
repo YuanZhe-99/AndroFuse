@@ -83,6 +83,9 @@ func CloseDaemonSession(string) bool { return false }
 // DropDaemonDeX is a no-op outside Android.
 func DropDaemonDeX(string) bool { return false }
 
+// ResizeDaemonDeX is a no-op outside Android.
+func ResizeDaemonDeX(string, int, int, int) bool { return false }
+
 // DaemonWirelessDebugOff is unavailable outside Android.
 func DaemonWirelessDebugOff() bool { return false }
 

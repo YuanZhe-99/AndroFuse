@@ -740,7 +740,11 @@ func TestPhoneNeedsActionAndOfflineAppsLoadingRender(t *testing.T) {
 	if !nAPK || !nDaemon {
 		t.Fatalf("outdated APK + stopped daemon = (%v, %v), want (true, true)", nAPK, nDaemon)
 	}
-	nAPK, nDaemon = phoneNeedsAction(companion.DeviceStatus{AppBuildHash: "new", DaemonReady: true}, "new")
+	nAPK, nDaemon = phoneNeedsAction(companion.DeviceStatus{AppBuildHash: "new", DaemonReady: true, DaemonProto: companion.DaemonProtoWindows}, "new")
+	if nAPK || !nDaemon {
+		t.Fatalf("proto 4 daemon without isolated app audio = (%v, %v), want (false, true)", nAPK, nDaemon)
+	}
+	nAPK, nDaemon = phoneNeedsAction(companion.DeviceStatus{AppBuildHash: "new", DaemonReady: true, DaemonProto: companion.DaemonProtoAppAudio}, "new")
 	if nAPK || nDaemon {
 		t.Fatalf("current phone = (%v, %v), want (false, false)", nAPK, nDaemon)
 	}
@@ -1052,5 +1056,75 @@ func TestNoOpPollEqualityHelpers(t *testing.T) {
 	vs2.State = vm.StateRunning
 	if vmStatusEqual(vs1, vs2) {
 		t.Fatal("VM state change must compare unequal")
+	}
+}
+
+// TestDaemonAppAudioRequiresProtoAppAudio verifies that Companion app windows request audio only
+// when the phone's daemon supports per-app UID audio isolation (DaemonProtoAppAudio), avoiding
+// global REMOTE_SUBMIX audio hijacking on older daemons.
+func TestDaemonAppAudioRequiresProtoAppAudio(t *testing.T) {
+	tok, err := companion.GeneratePairingToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotAudio []bool
+	srv, err := companion.NewServer(tok, "Fold", "17", 37, companion.Handler{
+		GetPermissions: func() companion.Permissions { return companion.Permissions{ScreenShare: true} },
+		OnDaemonStream: func(req companion.DaemonStreamRequest) (companion.DaemonStream, error) {
+			gotAudio = append(gotAudio, req.Audio)
+			return companion.DaemonStream{}, errors.New("fixture stop")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+	defer srv.Close()
+
+	a := New("fixture", t.TempDir())
+	a.prefs.MuteSound = false
+	for _, proto := range []int{companion.DaemonProtoWindows, companion.DaemonProtoAppAudio} {
+		d := &daemonReach{
+			addr: srv.Addr(),
+			tok:  tok,
+			b:    CompanionBinding{Fingerprint: srv.Fingerprint()},
+			st:   companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, DaemonProto: proto},
+		}
+		_, _, _, _, _ = a.daemonAppOpen(ctx, d, "com.android.chrome")
+	}
+	if len(gotAudio) != 2 || gotAudio[0] || !gotAudio[1] {
+		t.Fatalf("daemonAppOpen requested audio=%v for protos [4, 5], want [false, true]", gotAudio)
+	}
+}
+
+// TestHomeHeroStacksOnNarrowCJK ensures Home's hero stacks vertically on narrow viewports so CJK
+// titles and subtitles never collapse into a 1-character vertical column beside toolbar buttons.
+func TestHomeHeroStacksOnNarrowCJK(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	a := testApp(t)
+	a.page = pagePhones
+	tt := ui.NewTester(a.view, float32(mainMinW), float32(mainMinH))
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Fatalf("untracked reads on narrow zh-Hans Home: %v", reads)
+	}
+	if effects := tt.StaticEffects(); len(effects) > 0 {
+		t.Fatalf("static effects on narrow zh-Hans Home: %v", effects)
+	}
+	addRect, ok := tt.Find("+ " + L.NavAddPhone())
+	if !ok {
+		t.Fatal("missing Add a phone button on narrow zh-Hans Home")
+	}
+	// When stacked cleanly, the toolbar row sits below the title + subtitle rather than beside a
+	// crushed 1-char vertical tower (which pushed the button's Y down to the middle of the tower).
+	if addRect.Y > 170 {
+		t.Fatalf("Add a phone button Y=%v suggests hero title/subtitle were vertically crushed", addRect.Y)
 	}
 }

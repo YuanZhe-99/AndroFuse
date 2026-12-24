@@ -118,7 +118,7 @@ func TestTransportParity(t *testing.T) {
 	a.devices = []DiscoveredDevice{d}
 	a.compHash = hash
 	a.compConnected = true
-	a.compStatus = companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, ScreenShareAllowed: true, DaemonProto: companion.DaemonProtoWindows}
+	a.compStatus = companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, ScreenShareAllowed: true, DaemonProto: companion.DaemonProtoAppAudio}
 	a.toggleFavorite(hash, "fixture.one")
 	for _, transport := range []adb.Transport{adb.TransportUSB, adb.TransportTLSWiFi, ""} {
 		if transport == "" {
@@ -142,7 +142,7 @@ func TestCompanionOnlySurfaces(t *testing.T) {
 	a.netViews = nil
 	a.prefs.HomeOnlineOnly = true
 	a.companionSeen = map[string]time.Time{hash: time.Now()}
-	a.peerStatus[hash] = companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, DaemonProto: companion.DaemonProtoWindows, ScreenShareAllowed: true}
+	a.peerStatus[hash] = companion.DeviceStatus{DaemonReady: true, DaemonTrustedDisplay: true, DaemonProto: companion.DaemonProtoAppAudio, ScreenShareAllowed: true}
 	a.saveDeviceApps(hash, []adb.AppEntry{{Label: "Gallery", Package: "fixture.gallery"}})
 	view := ui.NewTester(func() { a.phonesSection(tok()) }, 1100, 780)
 	defer view.Close()
@@ -150,6 +150,12 @@ func TestCompanionOnlySurfaces(t *testing.T) {
 	view.Frame()
 	if !view.HasText(L.StateConnected()) || !view.HasText(L.RouteCompanion()) || view.HasText(L.StateOffline()) || len(view.Untracked()) > 0 || len(view.StaticEffects()) > 0 {
 		t.Fatal("inconsistent device card", view.Texts())
+	}
+	if _, hasCam := view.Find(L.KindCamera()); !hasCam {
+		t.Fatal("Companion phone card missing Camera button")
+	}
+	if _, hasSend := view.Find(L.ActionSendFile()); !hasSend {
+		t.Fatal("Companion phone card missing Send file button")
 	}
 	var labels []string
 	for _, item := range a.trayItems() {

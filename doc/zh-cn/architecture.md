@@ -36,7 +36,7 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 | `internal/dex` | Samsung Native DeX 调度器（`server/dexhelper` 脱离会话回环启动、30 秒宽限期 `Reattach` 续接及向增强协同移交的 `HandoffSpec`）、本地化应用信息与 `96x96` PNG 图标缓存（`ListAppsWithIcons`）、`AppGuard` 有限返回监督、`SelectRoute` 路由选择与 `EvaluateTruth` 真伪校验。 |
 | `internal/gui` | 保留式原生 MyGo 桌面应用库启动器、托盘快捷面板、多窗格工作区（停靠、分屏、弹出独立窗口）、协同页面（文件、通知、剪贴板）、三标签添加手机向导、设置面板、Windows `.lnk` 应用快捷方式生成器以及 `SessionWindow` Direct3D 11 NV12 视频呈现。 |
 | `locales` | 英文（`en`）与简体中文（`zh-Hans`）ARB 本地化词条目录及自动生成的访问代码（`catalog_gen.go`）。 |
-| `server/dexhelper` | 洁净室实现的 Java UID 2000 `app_process` 辅助器（`probe`、`apps`、`serve`、`attach`、`recover`、`appguard`、`daemon` 协议 4），驱动 `SemWifiDisplayConfig` 回环、防崩溃的资源优先图标渲染、有限返回任务栈检测与零空闲唤醒的增强协同 Binder 守护进程。 |
+| `server/dexhelper` | 洁净室实现的 Java UID 2000 `app_process` 辅助器（`probe`、`apps`、`serve`、`attach`、`recover`、`appguard`、`daemon` 协议 5），驱动 `SemWifiDisplayConfig` 回环、防崩溃的资源优先图标渲染、有限返回任务栈检测与零空闲唤醒的增强协同 Binder 守护进程。 |
 | `server/appdisplay` | 专用于独立应用窗口的 `scrcpy` 显示与音频扩展，负责 `VirtualDeviceManager` 本地关联注册、隔离 `DisplayGroup` 拓扑校验、亮屏解锁交互窗口回退检查、单次启动包门控，以及按 UID 隔离应用声音的 `AudioPolicy`（`RULE_MATCH_UID`）。 |
 | `tools/fetchdeps` | 下载并以固定 SHA-256 校验 `scrcpy-server-v5.0.1`、`scrcpy-source-v5.0.1.zip` 与构建期 `protoc` 36.2 至 `.dev/cache/`；`-check-upstream` 检查是否有更新的 EasyTier 正式版。 |
 | `tools/builddex` | 将 `server/dexhelper` 编译打包为 `build/androfuse-dex-helper.jar`，并基于经校验的 `scrcpy` v5.0.1 源码包与 `server/appdisplay` 构建 `build/androfuse-app-server.jar`。 |
@@ -60,7 +60,7 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 
 `UnifiedDevice` 通过 `ro.serialno` 硬件哈希将同一台物理设备的 USB ADB、加密 TLS Wi-Fi ADB（`_adb-tls-connect._tcp`）与伴侣通道合并为单一设备身份（首次通过跨网络配对的 `mesh:<devID>` 临时记录及已缓存图标会在连上 ADB 后无损迁移合并）。桌面端按 **USB** → 局域网 **TLS Wi-Fi ADB** → 已认证**伴侣通道**（其中局域网直连 `WifiIPv4` 优先于 EasyTier 回环转发）的顺序择优连接。
 
-配对过程本身绝不改动用户的无线调试开关状态。仅当用户在桌面端主动开启默认关闭的**增强 Wi-Fi 安全性**设置时，桌面端才会在确认存在独立于 ADB 转发的已认证局域网或跨网络伴侣路由、已连接协议 4 守护进程且当前无活跃无线会话/配对/传输的前提下，请求手机关闭无线调试；关闭该设置绝不会反向开启手机调试功能。
+配对过程本身绝不改动用户的无线调试开关状态。仅当用户在桌面端主动开启默认关闭的**增强 Wi-Fi 安全性**设置时，桌面端才会在确认存在独立于 ADB 转发的已认证局域网或跨网络伴侣路由、已连接协议 5 守护进程且当前无活跃无线会话/配对/传输的前提下，请求手机关闭无线调试；关闭该设置绝不会反向开启手机调试功能。
 
 传输链路中断时，Samsung Native DeX 会话可在 30 秒宽限期内重新附着到脱离 ADB 会话存活的 `dexhelper serve` 回环实例（或在拔掉 USB 线后平滑移交至伴侣增强协同）。独立应用窗口在重连时必须重新校验新的 `AFAPP2` 会话代际回执，并立即丢弃旧会话残留的缓冲帧与延迟回调。
 

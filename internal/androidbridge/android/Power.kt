@@ -182,6 +182,16 @@ class AndroFusePowerPlugin : MyGoPlugin {
             ))
             "daemonCloseSession" -> reply.success(AndroFuseDaemon.closeSession(args.optString("sessionId", "")))
             "daemonDropDeX" -> reply.success(AndroFuseDaemon.dropDeX(args.optString("token", "")))
+            "daemonResizeDeX" -> {
+                val token = args.optString("token", "")
+                val width = args.optInt("width", 0)
+                val height = args.optInt("height", 0)
+                val dpi = args.optInt("dpi", 160)
+                Thread { reply.success(AndroFuseDaemon.resizeDeX(token, width, height, dpi)) }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
             "daemonWirelessDebugOff" -> reply.success(AndroFuseDaemon.wirelessDebugOff())
             "captureScreen" -> reply.success(AndroFuseDaemon.captureScreen())
             "sleepScreen" -> Thread { reply.success(AndroFuseDaemon.sleepScreen()) }.apply {

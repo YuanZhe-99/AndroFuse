@@ -31,7 +31,7 @@ AndroFuse 支持 **Windows**（`x64` 与原生 `ARM64`）、**通过 USB 或加�
 
 ## 测试与验证覆盖
 
-- **持续集成流水线（`ci.yml` 与 `release.yml`）**：每次推送自动执行 `gofmt`、`GOOS=windows go vet`、`mygo i18n check`（`en` 与 `zh-Hans` 双语各 678 条词条）、`checkdocs`、`cargo fmt`、`cargo deny`（许可证、禁用项、来源与安全通告）、`govulncheck` 与 `gitleaks` 扫描；并在原生 Windows `arm64`（`windows-11-arm`）与 Windows `amd64`（`windows-latest`）运行器上编译测试 Rust 核心库、`CGO_ENABLED=0` Go 测试套件、`mygo vet` 与 `tools/checkpe` 原生 PE 头校验，同时在 Ubuntu 运行器上通过 NDK 与 Gradle 构建 `arm64-v8a` Android 伴侣 APK 并校验 16 KB 页对齐。
+- **持续集成流水线（`ci.yml` 与 `release.yml`）**：每次推送自动执行 `gofmt`、`GOOS=windows go vet`、`mygo i18n check`（`en` 与 `zh-Hans` 双语各 680 条词条）、`checkdocs`、`cargo fmt`、`cargo deny`（许可证、禁用项、来源与安全通告）、`govulncheck` 与 `gitleaks` 扫描；并在原生 Windows `arm64`（`windows-11-arm`）与 Windows `amd64`（`windows-latest`）运行器上编译测试 Rust 核心库、`CGO_ENABLED=0` Go 测试套件、`mygo vet` 与 `tools/checkpe` 原生 PE 头校验，同时在 Ubuntu 运行器上通过 NDK 与 Gradle 构建 `arm64-v8a` Android 伴侣 APK 并校验 16 KB 页对齐。
 - **界面渲染、媒体与协议离线测试**：通过 `ui.NewTester` 覆盖中英文、深浅色主题及桌面/紧凑视口共 288 种主窗口状态加启动器与托盘快捷面板渲染检查；验证稳态零堆分配 NV12 解码（`TestNV12RingZeroAllocSteadyState`）、脱敏 H.264 会话回放、TLS 1.3 会话绑定 SAS 配对、分片断点续传、SAF 临时句柄生命周期以及同进程多实例内嵌 EasyTier 直连互通。
 - **真机与模拟器实测验证**：已在 Windows 11 ARM64（`build 26300`，含原生 `aarch64` 安装包及模拟 `x64` 安装包对账校验）配合三星 Galaxy Z Fold 8 真机（`SM-F971U1`，Android 17 / SDK 37，One UI 9.0，SELinux Enforcing）以及 Android 16 ARM64 虚拟机（`Pixel_9a_API_36` WHPX，含连续 30 分钟长稳流式压测、零内存增长与亚毫秒级 DXVA 硬解耗时）上完成实测：
   - 四路并发 DXVA 硬件解码（Samsung Native DeX + 多个独立应用窗口 + 手机主屏镜像）、`flex_display` 动态缩放及零残留 `leases.json` 退出回收。

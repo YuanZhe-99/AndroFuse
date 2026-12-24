@@ -183,25 +183,27 @@ func card() ui.Element {
 
 // V3 shell tokens (design/README.md: Kyokai's structure).
 const (
-	homeMaxW      float32 = 1120 // Home's content never grows wider
-	pageMaxW      float32 = 720  // a Settings page's content
-	devCardMinW   float32 = 300  // a phone card on Home
-	homeGap       float32 = 16   // between Home's cards, the top two and the phone grid alike
-	avatarSize    float32 = 36
-	avatarSmall   float32 = 22
-	avatarLarge   float32 = 44
-	sheetMarginX  float32 = 64 // the Settings sheet's distance from the window's sides
-	sheetMarginT  float32 = 48
-	sheetMarginB  float32 = 32
-	sheetNavW     float32 = 232
-	paletteW      float32 = 620
-	paletteTop    float32 = 72
-	pickerW       float32 = 420
-	rowMinH       float32 = 60
-	subRowIndent  float32 = 58
-	iconButton    float32 = 32
-	telemetryPopW float32 = 340
-	noticeEdge    float32 = 3
+	homeMaxW       float32 = 1120 // Home's content never grows wider
+	homeHeroStackW float32 = 720  // Home hero stacks vertically below this inner width
+	homeHeroMinW   float32 = 220  // minimum left-column width when hero is horizontal
+	pageMaxW       float32 = 720  // a Settings page's content
+	devCardMinW    float32 = 300  // a phone card on Home
+	homeGap        float32 = 16   // between Home's cards, the top two and the phone grid alike
+	avatarSize     float32 = 36
+	avatarSmall    float32 = 22
+	avatarLarge    float32 = 44
+	sheetMarginX   float32 = 64 // the Settings sheet's distance from the window's sides
+	sheetMarginT   float32 = 48
+	sheetMarginB   float32 = 32
+	sheetNavW      float32 = 232
+	paletteW       float32 = 620
+	paletteTop     float32 = 72
+	pickerW        float32 = 420
+	rowMinH        float32 = 60
+	subRowIndent   float32 = 58
+	iconButton     float32 = 32
+	telemetryPopW  float32 = 340
+	noticeEdge     float32 = 3
 )
 
 // modeShade gives each launch target an independent light and dark surface.

@@ -885,7 +885,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 			BackendLabel: fallbackVerdict.Label,
 			TargetSpec:   "1600×900 @ 60 fps",
 			IsDeX:        true,
-			AllowResize:  false,
+			AllowResize:  true,
 		})
 		ap, _ := lib.OpenAudioPlayer(48000, 2)
 		sw.attachAudio(ap)

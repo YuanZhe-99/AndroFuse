@@ -186,6 +186,17 @@ const DaemonProtoApp = 3
 // DaemonProtoWindows adds phone-local pairing approval and interactive app displays.
 const DaemonProtoWindows = 4
 
+// DaemonProtoAppAudio isolates independent app window audio per app UID and supports live Companion DeX resize.
+const DaemonProtoAppAudio = 5
+
+// DaemonResizeDeXRequest resizes the active Native DeX loopback identified by Token (`daemon.dex.resize`).
+type DaemonResizeDeXRequest struct {
+	Token  string `json:"token"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	DPI    int    `json:"dpi"`
+}
+
 // DaemonStreamResponse returns the session ID whose control and audio streams attach via
 // `daemon.ctrl`, the display shown and, for Native DeX, whether a desktop kept from an earlier
 // stream was resumed and the token that ends it (`daemon.dex.drop`).

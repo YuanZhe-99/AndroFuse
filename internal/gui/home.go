@@ -51,9 +51,24 @@ func (a *App) homePane(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) 
 	})
 }
 
+// homeInnerWidth returns the usable content width inside Home's scroll body, accounting for the
+// active sidebar or collapsed icon rail, pane margins, and horizontal padding.
+func (a *App) homeInnerWidth(c *ui.Context) float32 {
+	w := c.Size().Peek().Width
+	a.mu.Lock()
+	rail := a.prefs.SidebarRail
+	a.mu.Unlock()
+	navW := sidebarW
+	if rail || w < railBreak {
+		navW = railW
+	}
+	return max(0, min(w-navW-2*paneMargin, homeMaxW)-56)
+}
+
 // homeHero renders Home's clean top header: "My phones", phone count pill, network status, All/Online
 // filter, refresh, and the primary "+ Add a phone" action.
 func (a *App) homeHero(k tokens) {
+	c := ui.Current()
 	a.mu.Lock()
 	devs := append([]DiscoveredDevice(nil), a.devices...)
 	onlineOnly := a.prefs.HomeOnlineOnly
@@ -66,16 +81,38 @@ func (a *App) homeHero(k tokens) {
 	count := len(devs) + len(offline)
 	dot, netWords := a.networkSummary(k)
 
-	ui.Row().Key("home-hero").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center), style.Wrap(true)).Children(func() {
-		ui.Column().Key("home-hero-l").Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+	stack := a.homeInnerWidth(c) < homeHeroStackW
+	heroDir := ui.Row
+	heroAlign := style.Center
+	heroGap := gap
+	if stack {
+		heroDir = ui.Column
+		heroAlign = style.Start
+		heroGap = 10
+	}
+
+	heroDir().Key("home-hero").Style(style.Width(style.Fill), style.Gap(heroGap), style.Align(heroAlign)).Children(func() {
+		left := ui.Column().Key("home-hero-l").Style(style.Gap(2))
+		if stack {
+			left.Style(style.Width(style.Fill))
+		} else {
+			left.Style(style.Grow(1), style.MinWidth(homeHeroMinW))
+		}
+		left.Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.Text(L.HomeMyPhones()).Style(style.FontWeight(style.Bold), style.FontSize(sizeTitle))
+				ui.Text(L.HomeMyPhones()).Style(style.FontWeight(style.Bold), style.FontSize(sizeTitle), style.SingleLine(true))
 				pill("home-count", strconv.Itoa(count), k.sunk, k.text2)
 			})
 
 			ui.Text(L.HomeMyPhonesSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		})
-		ui.Row().Key("home-hero-r").Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		right := ui.Row().Key("home-hero-r").Style(style.Gap(8), style.Align(style.Center), style.Wrap(true))
+		if stack {
+			right.Style(style.Width(style.Fill))
+		} else {
+			right.Style(style.NoShrink(true))
+		}
+		right.Children(func() {
 			nb := ui.ButtonBase().Key("home-net-btn").Style(style.Height(32), style.Padding(0, 10), style.Radius(radiusMD), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(netWords)
 
 			nb.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
@@ -456,7 +493,7 @@ func (a *App) phonesSection(k tokens) {
 	// Two columns across Home, four when wide enough, one when narrow.
 
 	w := c.Size().Peek().Width
-	inner := min(w-sidebarW, homeMaxW) - 56
+	inner := a.homeInnerWidth(c)
 	cols := 2
 	switch {
 	case inner < 2*devCardMinW+homeGap:
@@ -581,7 +618,9 @@ func (a *App) routeLine(d DiscoveredDevice) (string, bool) {
 		return L.RouteUSBWithWiFi(), false
 	case usb:
 		return L.RouteUSB(), false
-	case tunnel || a.preferCompanion(d, d.HardwareHash):
+	case a.preferCompanion(d, d.HardwareHash):
+		return L.RouteCompanion(), false
+	case tunnel:
 		return L.RouteCompanion(), true
 	case wifi:
 		return L.RouteWiFi(), false
@@ -784,7 +823,7 @@ func networkWord(t string) string {
 // phoneActions are a card's action buttons.
 func (a *App) phoneActions(k tokens, key string, d DiscoveredDevice) {
 	dexOK := genuineDeX(d)
-	ui.Row().Key(key+"-acts").Style(style.Width(style.Fill), style.Gap(4), style.Align(style.Center)).Children(func() {
+	ui.Row().Key(key+"-acts").Style(style.Width(style.Fill), style.Gap(4), style.Align(style.Center), style.Wrap(true)).Children(func() {
 		main, launch := L.KindScreen(), func(open OpenIn) { a.LaunchMirror(d, open) }
 		if dexOK {
 			main, launch = L.KindDeX(), func(open OpenIn) { a.LaunchDeX(d, false, open) }
@@ -959,8 +998,9 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 	cachedApps := a.appsForDevice(r.HardwareHash)
 	st, hasSt := a.peerStatusFor(r.HardwareHash)
 	daemonAppsOK := hasSt && st.DaemonReady && st.DaemonTrustedDisplay && st.ScreenShareAllowed
+	daemonOutdated := daemonAppsOK && st.DaemonProto < companion.DaemonProtoAppAudio
 	hasApps := r.Companion != nil && (len(cachedApps) > 0 || daemonAppsOK)
-	phoneShell(key, connected).Children(func() {
+	phoneShell(key, false).Children(func() {
 		phoneHeader(k, key+"-h", func() {
 			phoneAvatar(avatarSize, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, name)
 		}, name, phoneDetail(name, r.Name, r.Android), func() {
@@ -1027,6 +1067,10 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 						m.Item(L.ActionActivateEnhanced()).OnClick(func() {
 							a.OpenActivateModal(r.HardwareHash, 0)
 						})
+					} else if daemonOutdated {
+						m.Item(L.ActionUpdateEnhanced()).OnClick(func() {
+							a.OpenActivateModal(r.HardwareHash, 0)
+						})
 					}
 					m.Item(L.ActionMenuRepairEnhanced()).OnClick(func() {
 						a.RepairMeshCompanion(r)
@@ -1074,9 +1118,12 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 			a.phoneFigures(k, key, r.HardwareHash)
 			if r.Companion != nil {
 				switch {
-				case daemonAppsOK:
+				case daemonAppsOK && !daemonOutdated:
 
 					ui.Text(L.CardEnhancedReady()).Style(style.FontSize(sizeSmall), style.TextColor(k.goodText))
+				case daemonAppsOK && daemonOutdated:
+
+					ui.Text(L.CardEnhancedUpdateHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 				case hasSt && st.NetworkType == "wifi" && (st.WirelessDebugOn || st.WirelessADBPort > 0):
 
 					ui.Text(L.CardEnhancedWifiHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
@@ -1146,6 +1193,18 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 								go a.fetchApps(r.HardwareHash, false)
 							}
 							a.openPicker(openAsApp, r.HardwareHash)
+						})
+					}
+
+					if st.DaemonProto >= companion.DaemonProtoAV {
+						iconBtn(key+"-cam", iconCamera, L.KindCamera(), false).Disabled(busy).OnClick(func() {
+							a.LaunchDaemonCamera(r.HardwareHash, a.cameraFacing(), OpenDefault)
+						})
+					}
+
+					if connected {
+						iconBtn(key+"-send", iconSend, L.ActionSendFile(), false).Disabled(busy).OnClick(func() {
+							a.chooseFiles(r.HardwareHash)
 						})
 					}
 				} else {

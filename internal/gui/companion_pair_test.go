@@ -26,7 +26,7 @@ func TestSecureWiFiRetiresOnlyIdleVerifiedLink(t *testing.T) {
 	var version atomic.Int32
 	var blocked atomic.Bool
 	var alreadyOff atomic.Bool
-	version.Store(companion.DaemonProtoWindows)
+	version.Store(companion.DaemonProtoAppAudio)
 	srv, err := companion.NewServer("fixture-network", "fixture", "17", 37, companion.Handler{
 		GetPermissions: func() companion.Permissions {
 			return companion.Permissions{Telemetry: true, ScreenShare: !blocked.Load()}
@@ -70,9 +70,9 @@ func TestSecureWiFiRetiresOnlyIdleVerifiedLink(t *testing.T) {
 		t.Fatal("unverified daemon was sufficient")
 	}
 	ready.Store(true)
-	version.Store(companion.DaemonProtoApp)
-	probe()
 	version.Store(companion.DaemonProtoWindows)
+	probe()
+	version.Store(companion.DaemonProtoAppAudio)
 	blocked.Store(true)
 	probe()
 	blocked.Store(false)

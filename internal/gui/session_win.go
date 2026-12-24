@@ -2041,6 +2041,8 @@ func (sw *SessionWindow) applyRemoteResize(current *scrcpy.Session, w, h int) {
 	}
 	s := sw.scrcpySess
 	d := sw.dexSess
+	dexToken := sw.daemonDexToken
+	devKey := sw.spec.DeviceKey
 	negW, negH := sw.negotiatedW, sw.negotiatedH
 	sw.mu.Unlock()
 
@@ -2051,7 +2053,11 @@ func (sw *SessionWindow) applyRemoteResize(current *scrcpy.Session, w, h int) {
 		_, _ = d.Resize(w, h, 160, 4*time.Second)
 		return
 	}
-	if s != nil && sw.spec.Mode == SessionModeApp {
+	if sw.spec.Mode == SessionModeDeX && dexToken != "" && sw.app != nil {
+		sw.app.resizeDaemonDeX(devKey, dexToken, w, h, 160)
+		return
+	}
+	if s != nil && (sw.spec.Mode == SessionModeApp || sw.spec.Mode == SessionModeDeXFallback) {
 		_ = s.Resize(uint16(w), uint16(h))
 	}
 }

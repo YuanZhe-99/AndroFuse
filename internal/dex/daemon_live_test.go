@@ -1101,3 +1101,57 @@ func TestLiveFold8EnhancedOverMesh(t *testing.T) {
 	run("mesh-mirror-after-off", companion.DaemonStreamRequest{MaxSize: 1280, BitRate: 6_000_000, MaxFPS: 60, Codec: "h264", Control: true, Audio: true},
 		scrcpy.LaunchConfig{EnableControl: true, InitialWidth: 720, InitialHeight: 1280}, 3*time.Second)
 }
+
+// TestLiveDaemonUpgradeInPlace verifies that StartDaemon replaces an older UID 2000 daemon and its
+// pinned helper/app-server JARs in place without touching the installed Companion APK or pairings,
+// and that DaemonOutdated reports clean afterwards.
+//
+// Run with ANDROFUSE_LIVE_DEVICE=1 against an attached physical device with Companion installed.
+func TestLiveDaemonUpgradeInPlace(t *testing.T) {
+	if os.Getenv("ANDROFUSE_LIVE_DEVICE") != "1" && os.Getenv("ANDROFUSE_LIVE_SERIAL") == "" {
+		t.Skip("set ANDROFUSE_LIVE_DEVICE=1 or ANDROFUSE_LIVE_SERIAL to run live daemon upgrade verification")
+	}
+	client, err := adb.FindClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	serial := strings.TrimSpace(os.Getenv("ANDROFUSE_LIVE_SERIAL"))
+	if serial == "" {
+		devs, err := client.Devices(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range devs {
+			if d.State == "device" && !strings.HasPrefix(d.Serial, "emulator-") {
+				serial = d.Serial
+				break
+			}
+		}
+	}
+	if serial == "" {
+		t.Skip("no physical ADB device attached")
+	}
+	before, err := DaemonOutdated(ctx, client, serial)
+	if err != nil {
+		t.Fatalf("DaemonOutdated(before): %v", err)
+	}
+	t.Logf("DaemonOutdated before upgrade: %q", before)
+	if err := StartDaemon(ctx, client, serial, "com.yuanzhe.androfuse"); err != nil {
+		t.Fatalf("StartDaemon: %v", err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	after, err := DaemonOutdated(ctx, client, serial)
+	if err != nil {
+		t.Fatalf("DaemonOutdated(after): %v", err)
+	}
+	if after != "" {
+		t.Fatalf("DaemonOutdated after StartDaemon = %q, want empty", after)
+	}
+	ps, err := client.Shell(ctx, serial, "pgrep -af 'com.androfuse.dexhelper.Main [d]aemon'")
+	if err != nil || strings.TrimSpace(ps) == "" {
+		t.Fatalf("daemon not running after StartDaemon: ps=%q err=%v", ps, err)
+	}
+	t.Logf("UID 2000 daemon live after upgrade: %s", strings.TrimSpace(ps))
+}

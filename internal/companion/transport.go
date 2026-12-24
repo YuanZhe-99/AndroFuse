@@ -66,6 +66,8 @@ type Handler struct {
 	// OnDaemonDropDeX ends the Native DeX desktop the daemon keeps after its stream ended, when
 	// token names it (`daemon.dex.drop`).
 	OnDaemonDropDeX func(token string)
+	// OnDaemonResizeDeX resizes the active Native DeX loopback named by token (`daemon.dex.resize`).
+	OnDaemonResizeDeX func(token string, width, height, dpi int) bool
 	// OnWirelessDebugOff turns the phone's Wireless debugging off through the daemon and reports
 	// whether it is off (`adb.wireless_off`, `INV-07`).
 	OnWirelessDebugOff func() bool
@@ -836,6 +838,16 @@ func (s *Server) dispatch(env Envelope) Envelope {
 			s.handler.OnDaemonDropDeX(req.Token)
 		}
 		return mustEnvelope(env.ID, "daemon.dex.drop.res", map[string]any{"ok": true})
+
+	case "daemon.dex.resize":
+		var req DaemonResizeDeXRequest
+		_ = json.Unmarshal(env.Payload, &req)
+		ok := false
+		if perms.ScreenShare && s.handler.OnDaemonResizeDeX != nil && req.Token != "" &&
+			req.Width >= 320 && req.Width <= 7680 && req.Height >= 320 && req.Height <= 4320 && req.DPI >= 72 && req.DPI <= 640 {
+			ok = s.handler.OnDaemonResizeDeX(req.Token, req.Width, req.Height, req.DPI)
+		}
+		return mustEnvelope(env.ID, "daemon.dex.resize.res", map[string]bool{"ok": ok})
 
 	case "adb.wireless_off":
 		// Recheck screen access on the phone in case it changed since the desktop's probe.
@@ -1808,6 +1820,16 @@ func DialDaemonStream(ctx context.Context, addr, token, fingerprint string, req 
 // ended (the desktop closed that window), when token names it.
 func (c *Client) DropDaemonDeX(ctx context.Context, token string) error {
 	return c.call(ctx, "daemon.dex.drop", map[string]string{"token": token}, nil)
+}
+
+// ResizeDaemonDeX asks the phone's daemon to resize the active Native DeX loopback identified by token.
+// Returns: whether the active DeX helper accepted the resize request.
+func (c *Client) ResizeDaemonDeX(ctx context.Context, token string, width, height, dpi int) (bool, error) {
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	err := c.call(ctx, "daemon.dex.resize", DaemonResizeDeXRequest{Token: token, Width: width, Height: height, DPI: dpi}, &res)
+	return res.OK, err
 }
 
 // WirelessDebugOff asks the phone to turn Wireless debugging off through its daemon.

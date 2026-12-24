@@ -355,6 +355,9 @@ func (h *Host) StartServer() error {
 		OnDaemonDropDeX: func(token string) {
 			androidbridge.DropDaemonDeX(token)
 		},
+		OnDaemonResizeDeX: func(token string, width, height, dpi int) bool {
+			return androidbridge.ResizeDaemonDeX(token, width, height, dpi)
+		},
 		OnWirelessDebugOff: func() bool {
 			h.mu.Lock()
 			ready := h.daemonReady && h.daemonFDVerified && h.cfg.Permissions.ScreenShare && h.activeWirelessADBPairPortLocked() == 0

@@ -615,11 +615,13 @@ func TestTrayScreenActions(t *testing.T) {
 func TestDaemonStreamsAudioFileAndWirelessOff(t *testing.T) {
 	tok, _ := GeneratePairingToken()
 	var (
-		mu       sync.Mutex
-		gotFile  []byte
-		gotKind  string
-		dropped  string
-		offAsked bool
+		mu                             sync.Mutex
+		gotFile                        []byte
+		gotKind                        string
+		dropped                        string
+		resizedToken                   string
+		resizedW, resizedH, resizedDPI int
+		offAsked                       bool
 	)
 	srv, err := NewServer(tok, "Pixel", "16", 36, Handler{
 		GetPermissions: func() Permissions { return Permissions{Telemetry: true, ScreenShare: true} },
@@ -648,7 +650,13 @@ func TestDaemonStreamsAudioFileAndWirelessOff(t *testing.T) {
 			mu.Unlock()
 			return err
 		},
-		OnDaemonDropDeX:    func(token string) { mu.Lock(); dropped = token; mu.Unlock() },
+		OnDaemonDropDeX: func(token string) { mu.Lock(); dropped = token; mu.Unlock() },
+		OnDaemonResizeDeX: func(token string, w, h, dpi int) bool {
+			mu.Lock()
+			resizedToken, resizedW, resizedH, resizedDPI = token, w, h, dpi
+			mu.Unlock()
+			return true
+		},
 		OnWirelessDebugOff: func() bool { mu.Lock(); offAsked = true; mu.Unlock(); return true },
 	})
 	if err != nil {
@@ -713,13 +721,19 @@ func TestDaemonStreamsAudioFileAndWirelessOff(t *testing.T) {
 	if off, err := oc.WirelessDebugOff(ctx); err != nil || !off {
 		t.Fatalf("wireless off = %v, %v", off, err)
 	}
+	if ok, err := oc.ResizeDaemonDeX(ctx, "0123456789abcdef", 1600, 900, 160); err != nil || !ok {
+		t.Fatalf("resize dex = %v, %v", ok, err)
+	}
+	if ok, err := oc.ResizeDaemonDeX(ctx, "0123456789abcdef", 100, 100, 160); err != nil || ok {
+		t.Fatalf("expected out-of-bounds resize rejection, got ok=%v err=%v", ok, err)
+	}
 	if err := oc.DropDaemonDeX(ctx, "0123456789abcdef"); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !offAsked || dropped != "0123456789abcdef" {
-		t.Fatalf("off=%v dropped=%q", offAsked, dropped)
+	if !offAsked || dropped != "0123456789abcdef" || resizedToken != "0123456789abcdef" || resizedW != 1600 || resizedH != 900 || resizedDPI != 160 {
+		t.Fatalf("off=%v dropped=%q resized=(%q,%d,%d,%d)", offAsked, dropped, resizedToken, resizedW, resizedH, resizedDPI)
 	}
 }
 

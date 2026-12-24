@@ -140,7 +140,7 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 		}
 		// Re-pairing may already be using the live service to apply the phone confirmation.
 		// Restart only when the previous service cannot handle this build.
-		start := !st.DaemonReady || st.DaemonProto < companion.DaemonProtoWindows
+		start := !st.DaemonReady || st.DaemonProto < companion.DaemonProtoAppAudio
 		if !start {
 			outdated, _ := dex.DaemonOutdated(ctx, client, serial)
 			start = outdated != ""
@@ -809,12 +809,37 @@ func (a *App) syncCompanion(d DiscoveredDevice) {
 	if !current {
 		a.updateCompanion(ctx, client, d.HardwareHash, serial, name, apk)
 	}
+	// Refresh an outdated UID 2000 daemon over ADB right away, before dialing the Companion
+	// (which may still be restarting after `adb install -r`).
+	startedDaemon := false
+	if outdated, _ := dex.DaemonOutdated(ctx, client, serial); !current || outdated != "" {
+		if dErr := dex.StartDaemon(ctx, client, serial, companionPackage); dErr != nil {
+			_ = a.failed(L.FailCompanion(), dErr)
+		} else {
+			startedDaemon = true
+		}
+	}
 	cfg, inNet := a.pairNetworkConfig()
 	tok, err := openSecret(r.Companion.SealedToken)
 	if err != nil {
 		return
 	}
-	c, _, err := a.findCompanion(ctx, d.HardwareHash, *r.Companion, string(tok))
+	var c *companion.Client
+	attempts := 1
+	if !current || startedDaemon {
+		attempts = 6
+	}
+	for i := range attempts {
+		c, _, err = a.findCompanion(ctx, d.HardwareHash, *r.Companion, string(tok))
+		if err == nil || errors.Is(err, companion.ErrFingerprint) || i == attempts-1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
 	if errors.Is(err, companion.ErrFingerprint) {
 		// The Companion has a new identity (reinstalled, or a build before it kept one): pair again.
 		a.PairCompanionOverADB(serial, name, a.pairNetworkName() != "")
@@ -841,20 +866,30 @@ func (a *App) syncCompanion(d DiscoveredDevice) {
 			a.peerStatus[d.HardwareHash] = st
 		})
 	}
-	// A running daemon whose helper or scrcpy-server copy is missing, from another desktop
-	// version, or replaced since it started fails every session it runs: start it afresh too.
-	outdated := ""
-	if err == nil && st.DaemonReady {
-		outdated, _ = dex.DaemonOutdated(ctx, client, serial)
-	}
-	if err == nil && (!st.DaemonReady || outdated != "") {
+	// Start the daemon if none was running yet or its protocol is still behind this build.
+	if err == nil && !startedDaemon && (!st.DaemonReady || st.DaemonProto < companion.DaemonProtoAppAudio) {
 		if dErr := dex.StartDaemon(ctx, client, serial, companionPackage); dErr != nil {
 			_ = a.failed(L.FailCompanion(), dErr)
-		} else if refreshed, gErr := c.GetStatus(ctx); gErr == nil {
-			st = refreshed
-			a.update(func() {
-				a.peerStatus[d.HardwareHash] = refreshed
-			})
+		} else {
+			startedDaemon = true
+		}
+	}
+	if startedDaemon {
+		for range 12 {
+			if refreshed, gErr := c.GetStatus(ctx); gErr == nil {
+				st = refreshed
+				a.update(func() {
+					a.peerStatus[d.HardwareHash] = refreshed
+				})
+				if refreshed.DaemonReady && refreshed.DaemonProto >= companion.DaemonProtoAppAudio {
+					break
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
 		}
 	}
 	if err != nil || !inNet || (st.MeshRunning && st.MeshNetwork == cfg.NetworkName) {
@@ -1075,9 +1110,9 @@ func (a *App) checkIndependentRoute(ctx context.Context, r RememberedDevice, tok
 	a.verifyWirelessReplacement(probe, r, tok, routes)
 }
 
-// independentScreenReady checks whether the Companion can preserve app windows without ADB.
+// independentScreenReady checks whether the Companion can preserve app windows and isolated audio without ADB.
 func independentScreenReady(st companion.DeviceStatus) bool {
-	return st.DaemonReady && st.DaemonFDVerified && st.DaemonTrustedDisplay && st.DaemonProto >= companion.DaemonProtoWindows &&
+	return st.DaemonReady && st.DaemonFDVerified && st.DaemonTrustedDisplay && st.DaemonProto >= companion.DaemonProtoAppAudio &&
 		st.ScreenShareAllowed && (st.Permissions == nil || st.Permissions.ScreenShare) && st.WirelessADBPairPort == 0
 }
 
@@ -1153,10 +1188,10 @@ func (a *App) maintDue(hash string, cooldown time.Duration) bool {
 }
 
 // phoneNeedsAction decides whether a remembered paired phone needs the Companion APK updated or
-// Enhanced mode activated, from its reported Companion status.
+// Enhanced mode activated/upgraded, from its reported Companion status.
 func phoneNeedsAction(st companion.DeviceStatus, localHash string) (needsAPK, needsDaemon bool) {
 	needsAPK = localHash != "" && st.AppBuildHash != "" && !strings.EqualFold(st.AppBuildHash, localHash)
-	needsDaemon = !st.DaemonReady
+	needsDaemon = !st.DaemonReady || st.DaemonProto < companion.DaemonProtoAppAudio
 	return needsAPK, needsDaemon
 }
 
@@ -1489,7 +1524,7 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 	a.mu.Lock()
 	active := a.activate.Open && a.activate.Hash == r.HardwareHash && !a.activate.PairADBOnly
 	a.mu.Unlock()
-	if active && st.DaemonReady {
+	if active && st.DaemonReady && st.DaemonProto >= companion.DaemonProtoAppAudio {
 		a.update(func() {
 			if !a.activate.Open || a.activate.Hash != r.HardwareHash || a.activate.PairADBOnly {
 				return
@@ -1508,15 +1543,15 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 		return
 	}
 	direct := a.hasUSBADB(r.HardwareHash) || a.hasOnlineWirelessADB(r.HardwareHash) && a.mayUseWirelessADB(r.HardwareHash)
-	if !direct && !needsDaemon && st.DaemonProto >= companion.DaemonProtoAV {
-		// Enhanced mode runs: it installs the Companion update itself, without adb. A 40 MB
-		// transfer is not repeated often when it fails (a slow relay, the phone going away).
-		if a.maintDue(r.HardwareHash+"/apk", 30*time.Minute) {
-			go a.updateCompanionViaDaemon(r, apkPath)
+	canADB := direct || (needsDaemon && st.NetworkType == "wifi" && st.WirelessADBPort > 0 && !a.isADBAuthNeeded(r.HardwareHash))
+	if !canADB {
+		if needsAPK && st.DaemonReady && st.DaemonProto >= companion.DaemonProtoAV {
+			// Enhanced mode runs without ADB: install the Companion APK update itself. A 40 MB
+			// transfer is not repeated often when it fails (a slow relay, the phone going away).
+			if a.maintDue(r.HardwareHash+"/apk", 30*time.Minute) {
+				go a.updateCompanionViaDaemon(r, apkPath)
+			}
 		}
-		return
-	}
-	if !direct && !(needsDaemon && st.NetworkType == "wifi" && st.WirelessADBPort > 0 && !a.isADBAuthNeeded(r.HardwareHash)) {
 		return
 	}
 	if !a.maintDue(r.HardwareHash, 45*time.Second) {
@@ -1599,7 +1634,7 @@ func (a *App) waitDaemonReady(ctx context.Context, r RememberedDevice) bool {
 		wcancel()
 		if err == nil {
 			d.close()
-			if d.st.DaemonReady {
+			if d.st.DaemonReady && d.st.DaemonProto >= companion.DaemonProtoAppAudio {
 				go a.fetchApps(r.HardwareHash, false)
 				return true
 			}
@@ -1684,7 +1719,7 @@ func (a *App) EnsureEnhancedAndRun(hash string, thenOpen int) {
 	if !ok {
 		return
 	}
-	if st, has := a.peerStatusFor(hash); has && st.DaemonReady && st.DaemonTrustedDisplay {
+	if st, has := a.peerStatusFor(hash); has && st.DaemonReady && st.DaemonTrustedDisplay && st.DaemonProto >= companion.DaemonProtoAppAudio {
 		a.runAfterEnhanced(hash, thenOpen)
 		return
 	}

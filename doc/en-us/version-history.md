@@ -1,5 +1,17 @@
 # Version History
 
+## v0.3.4 (2026-12-24)
+
+- **ADB ↔ Companion Enhanced Mode Feature Alignment (Daemon Protocol 5)**:
+  - Bumped the UID 2000 Enhanced mode daemon protocol from `4` to `5` (`companion.DaemonProtoAppAudio`) so desktop clients distinguish upgraded per-UID isolated app-audio daemons from older `PROTO 4` daemons.
+  - Gated Companion independent app-window audio (`daemonAppOpen`) on `DaemonProto >= 5` so phones still running an older daemon never fall back to global `REMOTE_SUBMIX` and never hijack phone speaker or Bluetooth audio.
+  - Updated `phoneNeedsAction`, `independentScreenReady`, `syncCompanion`, `ensurePhoneReady`, `waitDaemonReady`, and `EnsureEnhancedAndRun` to automatically upgrade outdated daemons whenever USB or Wi-Fi ADB is reachable (eliminating the post-APK-install race and preventing **Enhance Wi-Fi security** from turning off Wireless debugging before the daemon updates).
+  - Added live Companion Native DeX window resizing (`TX_RESIZE_DEX` / `daemon.dex.resize`), enabled live flex resizing for Virtual Desktops on both ADB and Companion, and aligned Companion phone cards with ADB cards (solid card surface, healthy green route indicator, Camera and Send file quick actions, and an outdated-daemon update hint/menu action).
+- **Narrow-Window Layout & Typography Fixes**:
+  - Fixed `homeHero` on **My phones** crushing CJK titles and subtitles into a 1-character-wide vertical column beside toolbar buttons at narrow widths (`520–600 px`) by computing exact inner pane width and stacking hero text above controls below `720` DIP with `SingleLine(true)` on the title.
+  - Updated `phonesSection` column math, enabled wrapping on `phoneActions`, and made `noticeCard` stack controls below copy on narrow windows.
+- **Checked Upstreams**: Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1` (`2026-12-24`).
+
 ## v0.3.3 (2026-12-23)
 
 - **Per-App Audio Isolation for Independent App Windows**:

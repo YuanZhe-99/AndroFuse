@@ -84,14 +84,16 @@ final class Daemon {
     private static final int TX_WINDOW_ACCESS = IBinder.FIRST_CALL_TRANSACTION + 11;
     private static final int TX_SCREEN_CAPTURE = IBinder.FIRST_CALL_TRANSACTION + 12;
     private static final int TX_SCREEN_SLEEP = IBinder.FIRST_CALL_TRANSACTION + 13;
+    private static final int TX_RESIZE_DEX = IBinder.FIRST_CALL_TRANSACTION + 14;
 
     /**
      * PROTO is the daemon's feature level reported in TX_PING: 2 adds session audio, camera
      * sources, the open-session reply, DeX grace/resume/attach, Wireless debugging off, copy
-     * restore and Companion updates. Level 3 adds isolated receipts and 4 adds ordinary
-     * displays and a Companion-only local pairing transaction.
+     * restore and Companion updates. Level 3 adds isolated receipts, 4 adds ordinary displays and
+     * a Companion-only local pairing transaction, and 5 adds per-UID isolated app-window audio and
+     * live Native DeX resize.
      */
-    private static final int PROTO = 4;
+    private static final int PROTO = 5;
     private static final String APP_SERVER = "/data/local/tmp/androfuse-app-server.jar";
     private static final String APP_SHA256 = "451d8e431662b9519c4e03aa3942f1cd2dbe70310a03325ec9ef6aafd303ea7a";
     /** SCRCPY_SHA256 pins the official scrcpy-server v5.0.1 release (tools/fetchdeps). */
@@ -415,9 +417,11 @@ final class Daemon {
         try {
             if (dexProc.isAlive()) {
                 try {
-                    OutputStream os = dexProc.getOutputStream();
-                    os.write("STOP\n".getBytes(StandardCharsets.UTF_8));
-                    os.flush();
+                    synchronized (dexProc) {
+                        OutputStream os = dexProc.getOutputStream();
+                        os.write("STOP\n".getBytes(StandardCharsets.UTF_8));
+                        os.flush();
+                    }
                 } catch (Throwable ignored) {}
                 if (!dexProc.waitFor(1500L, TimeUnit.MILLISECONDS)) {
                     dexProc.destroyForcibly();
@@ -606,6 +610,18 @@ final class Daemon {
                     enforceCaller();
                     dropParked(data.readString());
                     reply.writeNoException();
+                    return true;
+                }
+                case TX_RESIZE_DEX: {
+                    data.enforceInterface(DESCRIPTOR);
+                    enforceCaller();
+                    String token = data.readString();
+                    int w = data.readInt();
+                    int h = data.readInt();
+                    int dpi = data.readInt();
+                    boolean ok = resizeDeX(token, w, h, dpi);
+                    reply.writeNoException();
+                    reply.writeInt(ok ? 1 : 0);
                     return true;
                 }
                 case TX_WIFI_DEBUG_OFF: {
@@ -992,6 +1008,35 @@ final class Daemon {
             }
             if (p != null) {
                 stopDexProc(p.proc);
+            }
+        }
+
+        /** resizeDeX forwards a live RESIZE command to the active Native DeX loopback helper named by token. */
+        private boolean resizeDeX(String token, int width, int height, int dpi) {
+            if (token == null || token.isEmpty() || width < 320 || height < 320 || width > 7680 || height > 4320 || dpi < 72 || dpi > 640) {
+                return false;
+            }
+            java.lang.Process dp = null;
+            synchronized (sessionLock) {
+                for (ActiveSession s : sessions.values()) {
+                    if (!s.closed && token.equals(s.dexToken) && s.dexProc != null) {
+                        dp = s.dexProc;
+                        break;
+                    }
+                }
+            }
+            if (dp == null || !dp.isAlive()) {
+                return false;
+            }
+            try {
+                synchronized (dp) {
+                    OutputStream os = dp.getOutputStream();
+                    os.write(("RESIZE " + width + " " + height + " " + dpi + "\n").getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                }
+                return true;
+            } catch (Throwable ignored) {
+                return false;
             }
         }
 

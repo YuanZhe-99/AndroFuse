@@ -336,7 +336,9 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 		FlexDisplay:           true,
 		StartApp:              startArg,
 		Control:               true,
-		Audio:                 a.daemonAudio(d.st, relayed),
+		// Only request app-window audio from daemons that isolate per-app UID audio (`DaemonProtoAppAudio`);
+		// older daemons would open global REMOTE_SUBMIX and hijack unrelated phone/Bluetooth playback.
+		Audio: a.daemonAudio(d.st, relayed) && d.st.DaemonProto >= companion.DaemonProtoAppAudio,
 	})
 	cfg := scrcpy.LaunchConfig{
 		Generation:            generation,
@@ -474,4 +476,23 @@ func (a *App) dropDaemonDeX(hash, token string) {
 		defer d.close()
 		_ = d.c.DropDaemonDeX(ctx, token)
 	}()
+}
+
+// resizeDaemonDeX resizes the active Native DeX loopback identified by token through hash's
+// Companion daemon (`DaemonProtoAppAudio`+).
+func (a *App) resizeDaemonDeX(hash, token string, width, height, dpi int) {
+	if hash == "" || token == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	d, err := a.reachDaemon(ctx, hash)
+	if err != nil {
+		return
+	}
+	defer d.close()
+	if d.st.DaemonProto < companion.DaemonProtoAppAudio {
+		return
+	}
+	_, _ = d.c.ResizeDaemonDeX(ctx, token, width, height, dpi)
 }

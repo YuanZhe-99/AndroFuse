@@ -1,5 +1,17 @@
 # 版本历史
 
+## v0.3.4（2026-12-24）
+
+- **ADB 与伴侣增强协同功能对齐（守护进程协议 5）**：
+  - 将 UID 2000 增强协同守护进程协议版本由 `4` 升级至 `5`（`companion.DaemonProtoAppAudio`），使桌面端在伴侣模式下能准确识别手机守护进程是否已支持按应用 UID 独立音频隔离。
+  - 在 `daemonAppOpen` 中按 `DaemonProto >= 5` 门控独立应用窗口音频：新守护进程与 ADB 一致启用按应用 UID 隔离音频，尚未升级的旧版守护进程显式关闭应用音频采集，绝不回退到全局 `REMOTE_SUBMIX` 劫持手机扬声器或蓝牙播放。
+  - 更新 `phoneNeedsAction`、`independentScreenReady`、`syncCompanion`、`ensurePhoneReady`、`waitDaemonReady` 与 `EnsureEnhancedAndRun`，在 USB 或 Wi-Fi ADB 可达时自动完成守护进程升级（修复伴侣 APK 更新重启后的竞态提前返回问题，并避免**增强 Wi-Fi 安全性**在守护进程升级完成前过早关闭无线调试）。
+  - 为伴侣模式补齐原生 Samsung DeX 实时窗口分辨率缩放（`TX_RESIZE_DEX` / `daemon.dex.resize`），两端统一启用 Android 虚拟桌面实时缩放，并将伴侣手机卡片与 ADB 卡片在视觉与操作上完整对齐（实色卡片外观、正常连接绿点状态、卡片操作栏补齐摄像头与发送文件按钮，以及旧版守护进程更新提示与菜单项）。
+- **窄窗口界面排版修复**：
+  - 修复**我的手机**页面顶部 `homeHero` 在窄窗口（`520–600 px`）下左侧中文标题与副标题被工具栏按钮挤压成单字竖排的问题：按实际侧栏/图标栏宽度计算内容区宽度，低于 `720` DIP 时将标题与工具栏改为上下堆叠并为标题固定单行显示。
+  - 同步修正 `phonesSection` 列数计算、为卡片操作栏 `phoneActions` 增加自动换行，并让顶部通知卡片 `noticeCard` 在窄窗口下自动将操作控件折行堆叠。
+- **已核对上游版本**：Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1`（`2026-12-24`）。
+
 ## v0.3.3（2026-12-23）
 
 - **独立应用窗口按应用独立分流音频**：

@@ -310,6 +310,15 @@ func DropDaemonDeX(token string) bool {
 	return ok
 }
 
+// ResizeDaemonDeX resizes the active Native DeX loopback identified by token through the UID 2000 daemon.
+func ResizeDaemonDeX(token string, width, height, dpi int) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var ok bool
+	_ = power.Call(ctx, "daemonResizeDeX", map[string]any{"token": token, "width": width, "height": height, "dpi": dpi}, &ok)
+	return ok
+}
+
 // DaemonWirelessDebugOff asks the UID 2000 daemon to turn Wireless debugging off (`INV-07`).
 // Returns: whether Android reports it off afterwards.
 func DaemonWirelessDebugOff() bool {

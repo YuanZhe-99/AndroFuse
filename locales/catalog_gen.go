@@ -7318,6 +7318,18 @@ func (msgs Messages) CardEnhancedReady() string {
 	return Catalog.Format(msgs.locale, "CardEnhancedReady", nil)
 }
 
+// CardEnhancedUpdateHint says "Reconnect once via USB or Wireless debugging to update Enhanced mode."
+// in the language the app shows.
+func CardEnhancedUpdateHint() string {
+	return Catalog.Say("CardEnhancedUpdateHint", nil)
+}
+
+// CardEnhancedUpdateHint says "Reconnect once via USB or Wireless debugging to update Enhanced mode."
+// in the language of msgs.
+func (msgs Messages) CardEnhancedUpdateHint() string {
+	return Catalog.Format(msgs.locale, "CardEnhancedUpdateHint", nil)
+}
+
 // CardEnhancedWifiHint says "Wireless debugging is on. You can connect over Wi-Fi."
 // in the language the app shows.
 func CardEnhancedWifiHint() string {
@@ -7364,6 +7376,18 @@ func ActionActivateEnhanced() string {
 // in the language of msgs.
 func (msgs Messages) ActionActivateEnhanced() string {
 	return Catalog.Format(msgs.locale, "ActionActivateEnhanced", nil)
+}
+
+// ActionUpdateEnhanced says "Update Enhanced mode"
+// in the language the app shows.
+func ActionUpdateEnhanced() string {
+	return Catalog.Say("ActionUpdateEnhanced", nil)
+}
+
+// ActionUpdateEnhanced says "Update Enhanced mode"
+// in the language of msgs.
+func (msgs Messages) ActionUpdateEnhanced() string {
+	return Catalog.Format(msgs.locale, "ActionUpdateEnhanced", nil)
 }
 
 // ActionPairNow says "Pair"

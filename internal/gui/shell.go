@@ -494,23 +494,43 @@ func noticeCard(k tokens, key string, icon *ui.SVG, warn bool, title, sub string
 	if warn {
 		edge = k.warn
 	}
+	stack := ui.Current().Size().Get().Width < railBreak
 	ui.Row().Key(key).Style(style.Width(style.Fill), style.NoShrink(true), style.Radius(paneRadius), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Overflow(style.Clip)).Children(func() {
 
 		ui.Box().Style(style.Width(noticeEdge), style.Height(style.Fill), style.Background(edge))
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
+		bodyDir := ui.Row
+		bodyAlign := style.Center
+		if stack {
+			bodyDir = ui.Column
+			bodyAlign = style.Start
+		}
+		bodyDir().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 14), style.Gap(12), style.Align(bodyAlign)).Children(func() {
+			info := ui.Row().Style(style.MinWidth(0), style.Gap(12), style.Align(style.Center))
+			if stack {
+				info.Style(style.Width(style.Fill))
+			} else {
+				info.Style(style.Grow(1))
+			}
+			info.Children(func() {
+				ui.Box().Style(style.Width(tileSize), style.Height(tileSize), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 
-			ui.Box().Style(style.Width(tileSize), style.Height(tileSize), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Icon(icon).Style(style.Width(16), style.Height(16), style.TextColor(k.brandSoftText))
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+					if sub != "" {
 
-				ui.Icon(icon).Style(style.Width(16), style.Height(16), style.TextColor(k.brandSoftText))
+						ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+					}
+				})
 			})
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.SingleLine(true))
-				if sub != "" {
-
-					ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true))
-				}
-			})
-			controls()
+			ctrl := ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true))
+			if stack {
+				ctrl.Style(style.Width(style.Fill))
+			} else {
+				ctrl.Style(style.NoShrink(true))
+			}
+			ctrl.Children(controls)
 		})
 	})
 }
