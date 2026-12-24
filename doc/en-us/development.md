@@ -1,75 +1,60 @@
 # Development
 
+AndroFuse builds natively on Windows (`x64` and `ARM64`), with Linux and Windows support for compiling the Android UID 2000 device helpers and the `arm64-v8a` Android Companion APK.
+
 ## Prerequisites
 
-- **Go**: `1.27.5` (pure-Go desktop builds with `CGO_ENABLED=0`)
-- **MyGo**: `github.com/egoist/mygo v1.0.0-beta.15` (invoked via `go tool mygo`). The final 1.0.0 tag was unavailable on 2026-12-23. The desktop and Companion use retained views and window-owned signals.
-- **Rust**: `1.99.1` (`rust-toolchain.toml`) with `rustfmt`, `clippy`, and `cargo-deny`
-- **Windows Toolchain**: Visual Studio / MSVC build tools for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`
-- **Android** requires JDK 17, SDK platform 36, Build Tools 36.0.0 (AIDL and D8), 35.0.0 for the Gradle project and NDK 29.0.14206865 for arm64-v8a.
+- **Go 1.27.5+** (`go.mod`, pure-Go desktop builds with `CGO_ENABLED=0`). MyGo (`github.com/egoist/mygo v1.0.0-beta.15`) is declared as a Go tool dependency and invoked via `go tool mygo`.
+- **Rust 1.99.1+** (`rust-toolchain.toml`, 2024 edition) with `rustfmt`, `clippy`, and `cargo-deny`.
+- **Windows C/C++ & LLVM Toolchain**: Visual Studio Build Tools with MSVC targets `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`, plus the host-architecture LLVM `clang.exe` (`VC\Tools\Llvm\ARM64\bin` on ARM64 or `VC\Tools\Llvm\x64\bin` on x64) on `PATH` for compiling `ring` inside the embedded EasyTier crate. Install NSIS (`makensis`) when building Windows setup `.exe` installers locally.
+- **Android Toolchain** (for `tools/builddex` and the Companion APK): JDK 17, Android SDK Platform 36, Build Tools `36.0.0` (AIDL and D8) plus `35.0.0` (for Gradle packaging), and NDK `29.0.14206865` (`aarch64-linux-android`).
 
 ## Common Commands
 
 ```bash
-# Generate PNG icons from resources/icon.svg
+# Generate desktop, UI, tray, and Android adaptive PNG/ICO icons from resources/icon.svg
 go run ./tools/icon
 
-# Download and SHA-256 verify scrcpy-server-v5.0.1 and the build-time protoc 36.2 into .dev/cache/
+# Download and SHA-256 verify scrcpy v5.0.1 binary/source and build-time protoc 36.2 into .dev/cache/
 go run ./tools/fetchdeps
 
-# Report whether EasyTier has a newer release than the embedded pin (exit code 2 if so)
+# Check whether EasyTier has a newer stable release than the embedded pin (exit code 2 if newer)
 go run ./tools/fetchdeps -check-upstream
 
-# Compile the helper and dedicated app server into build/
+# Compile server/dexhelper and server/appdisplay into build/androfuse-dex-helper.jar and build/androfuse-app-server.jar
 go run ./tools/builddex
 
-# Regenerate i18n Go catalog accessors after editing locales/*.json
+# Regenerate Go i18n accessors after editing locales/*.json
 go tool mygo generate
 
-# Build the Rust core library (debug/release); on Windows ARM64, put LLVM clang on PATH first
-# Use the Visual Studio VC/Tools/Llvm/ARM64/bin directory for the native compiler.
+# Build the Rust core library (debug or --release); ensure architecture-matched LLVM clang.exe is on PATH
 cargo build --manifest-path core/Cargo.toml --workspace
 
-# Build the Android core (embedded EasyTier) into the androidcore native module before building the APK
+# Build the Android ARM64 Rust core and Companion APK
 bash scripts/build-android-core.sh arm64-v8a
 go run ./tools/buildapk
 
-# Package the native GUI, service, core, both device servers and the matching Companion.
+# Package native Windows builds (GUI, headless engine, core DLL, device JARs, platform-tools, and Companion APK)
 bash scripts/build.sh windows/amd64 windows/arm64
 
-# Build and launch the interactive desktop client into build/
+# Quick local desktop binary build into build/ for interactive testing
 Copy-Item core/target/debug/androfuse_core.dll build/androfuse_core.dll
 go build -tags mygo_nowebview -ldflags=-H=windowsgui -o build/androfuse.exe ./cmd/androfuse
 
-# Run host self-check and ADB / Samsung DeX capability probes
+# Run host self-check and connected ADB / Samsung DeX capability probes
+go run ./cmd/androfuse-svc check --json
 go run ./cmd/androfuse-svc probe --json
 
-# Start an Android Emulator (AVD) for offline ADB mirror, independent app windows, and fallback work
-emulator -avd Pixel_9a_API_36
-
-# Run the isolated display check on a dedicated authorized phone with all panels already off.
-$env:CGO_ENABLED="0"
-$env:ANDROFUSE_LIVE_DEVICE="1"
-go test -count=1 -v -run '^TestLiveAppWindowScreenOffAndBoundedBack$' ./internal/dex
-Remove-Item Env:ANDROFUSE_LIVE_DEVICE
-
-# Reproduce the USB↔Wi-Fi handoff path by dropping the phone's TLS Wi-Fi transport (PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v -run TestLiveDeXSurvivesTransportDrop ./internal/dex
-
-# First pairing and mesh hand-over on a phone or emulator (select the matching code on the phone)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_COMPANION="emulator-5554"; go test -v -run TestLiveCompanionPairAndMeshJoin ./internal/gui
-
-# A direct ADB session leaves the Enhanced mode daemon's scrcpy-server copy in place (PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_SERIAL="emulator-5554"; go test -v -run TestLiveADBSessionKeepsDaemonServer ./internal/scrcpy
-
-# Enhanced mode daemon on an emulator: pairing (codes tapped automatically), mirror with sound, app window, copy restore,
-# Wireless debugging off and a Companion update by the daemon (run tools/buildapk first; adb unroot; PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_EMULATOR="1"; go test -v -run TestLiveEmulatorDaemon$ ./internal/dex
-
-# Render every view in both languages and appearances and keep the frames as PNGs
+# Render all desktop and mobile views across en / zh-Hans and light / dark themes into PNG snapshots
 $env:CGO_ENABLED="0"; $env:SCREENSHOT_DIR="$PWD\.dev\shots"; go test -run TestViewsRender ./internal/gui
 
-# Run full offline verification gate
+# Run gated live integration tests (PowerShell examples; requires an emulator or authorized test phone)
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_EMULATOR="1"; go test -v -run '^TestLiveEmulatorDaemon$' ./internal/dex
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_COMPANION="emulator-5554"; go test -v -run TestLiveCompanionPairAndMeshJoin ./internal/gui
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -count=1 -v -run '^TestLiveAppWindowScreenOffAndBoundedBack$' ./internal/dex
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v -run TestLiveDeXSurvivesTransportDrop ./internal/dex
+
+# Full offline verification gate
 gofmt -l cmd internal tools
 go vet ./...
 CGO_ENABLED=0 go test ./...
@@ -83,16 +68,20 @@ cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisorie
 go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 ```
 
+> **Note on `go.work`**: If a parent directory contains a local `go.work` file for multi-repo development, set `GOWORK=off` when running standalone verification and `tools/*` commands.
+
 ## Independent app display snapshots
 
-`go run ./tools/displayprobe` takes one read-only snapshot from the current ADB target. With multiple transports, set `ANDROID_SERIAL` in the process environment or use `-t` with the numeric transport ID from `adb devices -l`. Use `-adb` to select a specific executable. Run before launch, after first frame, after input/resize and after close. For offline parser tests use `go test ./tools/displayprobe`.
+`go run ./tools/displayprobe` captures a single read-only JSON diagnostic snapshot from a connected ADB target without performing any control mutations or writing raw system dumps to disk:
 
-The JSON reports the collection interval. Service dumps are sequential, so a state transition can split a sample. Missing fields are unknown. SurfaceFlinger modes and adapter flag masks are separate lists, with no positional mapping to display IDs. Only active screen/CPU locks with recognized fields are summarized. Compare physical `state` and `committedState`, each power group, and actual decoded frame changes. A sample cannot exclude a transient flash. Use a bounded logcat trace and an external light sensor for that test. Keep raw data and all comparison traces outside the repository.
+- Select a specific transport when multiple routes are online via `ANDROID_SERIAL` or `-t <transport-id>` (from `adb devices -l`), and override the `adb` binary path with `-adb <path>` if needed.
+- Typical checkpoints during display-group debugging are before launch, after the first decoded frame, after input or `TYPE_RESIZE_DISPLAY`, and after session close (`go test ./tools/displayprobe` runs offline parser unit tests).
+- The output reports collection timestamps, logical display and `DisplayGroup` assignments, `PowerGroup` wakefulness, physical panel `state` and `committedState`, window/input focus, `VirtualDeviceManager` device membership, and active screen/CPU wake locks. Because Android service dumps run sequentially, state transitions in flight can span a snapshot boundary, and SurfaceFlinger power modes / adapter flag masks are reported as unindexed lists rather than positionally mapped to logical display IDs. Keep raw device captures outside the repository.
 
 ## Release Signing
 
-The Android Companion APK is signed with a fixed release keystore (PKCS12, alias `androfuse`, RSA 4096, certificate SHA-256 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`). `ci.yml` and `release.yml` read it from the repository secrets `ANDROFUSE_ANDROID_KEYSTORE` (base64), `ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`, `ANDROFUSE_ANDROID_KEY_ALIAS` and `ANDROFUSE_ANDROID_KEY_PASSWORD`; the keystore and its password are kept in the maintainer's private data repository and never committed here. Never regenerate it: Android refuses updates signed with a different key. Local builds (`go run ./tools/buildapk`) stay debug-signed, so uninstall a debug build before installing a release one.
-
-Windows releases are signed twice, both keys Ed25519 and kept in the maintainer's private data repository: `MYGO_UPDATER_PRIVATE_KEY` signs MyGo updates (its public half is `updates.publicKey` in `mygo.json`; installed apps only accept updates signed with it, so never regenerate it) and `ANDROFUSE_SIGNING_KEY` signs the helper bundle (`bundle.json` + `bundle.sig`, `tools/sign`). The release workflow builds the APK first and downloads it into `resources/windows/companion/`, so every Windows package ships the same-version Companion in `companion/` next to `androfuse.exe`; `scripts/build.sh` does the same with `build/AndroFuse-<version>-android-arm64.apk` when it exists. `scripts/build.sh` also ships the SHA-256-pinned `scrcpy-server-v5.0.1` next to `androfuse.exe` (running `tools/fetchdeps` when `.dev/cache/` lacks it) and `androfuse-dex-helper.jar` in `bin/`, and fails when either is missing: without them an installed AndroFuse cannot show any phone screen.
-
-`tools/fetchdeps` also verifies the source archive. `tools/builddex` builds the dedicated app server in `build/` using only that archive and the versioned extension in `server/appdisplay/`. Packaging includes both JARs in `bin/`. Check the printed SHA-256 against the desktop and daemon pins before changing toolchains. Start the live app test only on an authorized phone with all physical displays off. `ANDROFUSE_TEST_APP` selects the test package.
+- **Android Companion APK**: Signed in CI (`ci.yml` and `release.yml`) with a fixed RSA-4096 PKCS12 release keystore (`alias: androfuse`, certificate SHA-256 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`) supplied via GitHub Secrets (`ANDROFUSE_ANDROID_KEYSTORE`, `ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`, `ANDROFUSE_ANDROID_KEY_ALIAS`, `ANDROFUSE_ANDROID_KEY_PASSWORD`). Never regenerate this keystore—Android rejects in-place APK upgrades signed with a different certificate. Local builds (`go run ./tools/buildapk`) use the standard Android debug signature; uninstall a debug APK before installing an official release APK.
+- **Windows packages & helper bundles**: Signed with two separate Ed25519 keys stored in GitHub Secrets:
+  - `MYGO_UPDATER_PRIVATE_KEY` signs MyGo update packages against `updates.publicKey` in `mygo.json`.
+  - `ANDROFUSE_SIGNING_KEY` signs the `bin/` helper bundle manifest (`bundle.json` + `bundle.sig` via `tools/sign`).
+- **Required packaged payloads**: `scripts/build.sh` bundles the same-version Companion APK under `companion/` (when present), minimal official Google `platform-tools` under `platform-tools/`, the SHA-256-pinned `scrcpy-server-v5.0.1` next to `androfuse.exe`, and both `androfuse-dex-helper.jar` and `androfuse-app-server.jar` (plus `licenses/scrcpy-LICENSE.txt`) under `bin/`, failing fast if any required device server artifact or digest check is missing.

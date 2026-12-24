@@ -1,0 +1,123 @@
+# User Guide
+
+This guide walks through installing AndroFuse on Windows, connecting your Android or Samsung Galaxy phone, running independent app windows, launching Samsung DeX or phone mirroring, sharing files, notifications, and clipboard text through the optional Companion app, connecting across networks, and using command-line tools.
+
+## 1. Installation
+
+Download the package matching your Windows CPU architecture (`arm64` for Windows on ARM, `amd64` for 64-bit Intel/AMD) from [GitHub Releases](https://github.com/YuanZhe-99/AndroFuse/releases):
+
+| Platform | Package | Installation |
+|---|---|---|
+| **Windows** (`x64`, `ARM64`) | `AndroFuse-Setup-<version>-windows-<arch>.exe` or `AndroFuse-<version>-windows-<arch>.zip` | Run the setup installer for standard installation and signed in-app updates, or extract the portable `.zip` archive into a folder you control and run `androfuse.exe`. |
+| **Android Companion (Optional)** (`ARM64`, Android 8.0+) | `AndroFuse-<version>-android-arm64.apk` | Installed automatically over USB when you choose **Install AndroFuse Companion**, or side-loaded directly on your phone. |
+
+> **Tip**: Always install the native `arm64` build on Windows 11 ARM64 PCs rather than running the `amd64` build under emulation. You can verify native execution under **Settings › About and updates**.
+
+Windows packages bundle official Android Platform Tools (`adb`). If `adb` is missing in a custom or portable setup, AndroFuse offers one-click HTTPS download and verification automatically.
+
+## 2. Connecting Your Phone
+
+Base phone mirroring, Samsung Native DeX, camera streaming, and awake/unlocked app windows work over USB or encrypted Wi-Fi ADB without installing any app on your phone. Installing the optional **AndroFuse Companion** adds screen-off app windows (on eligible Android 14+ devices), wireless streaming without leaving Wireless debugging enabled, notifications, clipboard sync, file transfers, and cross-network access.
+
+Click **+** in the sidebar (or **Add a phone** on **My phones**) and choose one of three guided methods:
+
+| Method | Best For | Steps |
+|---|---|---|
+| **USB cable** | First-time setup and lowest latency | On your phone, open **Settings › About phone**, tap **Build number** 7 times, then enable **USB debugging** in **Settings › Developer options**. Plug in a USB data cable, check **Always allow from this computer**, and tap **Allow**. |
+| **Same Wi-Fi** | Cable-free local use without an APK | Connect your phone and PC to the same Wi-Fi network. On your phone, open **Settings › Developer options › Wireless debugging** and tap **Pair device with pairing code**. AndroFuse detects the pairing window automatically—enter the 6-digit code shown on your phone. |
+| **Cross-network** | Connecting from another Wi-Fi network or mobile data | Join the same network in **Settings › Network** on your PC and in **AndroFuse Companion** on your phone, then click **Pair & connect** and tap the matching 6-digit code on your phone. |
+
+If mDNS discovery is blocked on a restricted Wi-Fi network, expand **Advanced: Connect by address and port** in the Add a phone dialog to enter your phone's IP address (and optional Wireless debugging port).
+
+### Unified Phone Identity & Route Priority
+
+When the same phone is reachable over multiple paths, AndroFuse merges them into one device entry and prefers **USB**, then local **encrypted Wi-Fi ADB**, and then the authenticated **Companion** route. Plaintext `adb tcpip` (port 5555) is rejected by default to protect local network security.
+
+## 3. Apps, Samsung DeX, Phone Screen & Camera
+
+Select a connected phone in the sidebar to browse its workspace:
+
+### Independent App Windows (`Apps`)
+- **Browse, search & organize**: **Apps** loads your phone's launchable apps with localized titles and icons (click **Reload apps** if you recently installed new apps). Filter by app name or package ID, switch between **Grid view** and **List view**, right-click any app to **Add to favorites**, or choose **Create desktop shortcut** to place a Windows `.lnk` launcher on your Desktop.
+- **Window layout**: By default, apps open in separate chromeless Windows windows (`vd_system_decorations=false`) that integrate with Windows Snap Layouts, `Alt+Tab`, and multi-monitor DPI scaling. You can also dock streams inside the main window, **Split right** / **Split down** beside another stream, or pop a docked pane out without reconnecting (configure defaults in **Settings › General › Where things open**).
+- **Bounded Back**: App window headers provide a single **Back** button (plus right-click Back) that navigates backward inside the app and stops at the app's main screen instead of exiting to a black virtual display.
+- **Awake vs. screen-off app windows**:
+  - **Without the Companion**: App windows run while your phone is awake and unlocked. Locking the phone or turning off its screen closes the window until you unlock and reconnect.
+  - **With the Companion (Android 14+)**: Confirming the 6-digit pairing code on an eligible Android 14+ phone also sets up isolated **screen-off access** when the phone firmware assigns a separate display group, allowing app windows to run while the phone remains locked with its physical screen dark. You can revoke screen-off access at any time from the phone settings or desktop device menu.
+
+### Samsung DeX & Android Desktop Mode (`Desktop`)
+- **Samsung Native DeX**: On supported Samsung Galaxy phones and foldables running One UI, clicking **Desktop** activates genuine Samsung DeX via rootless local loopback (`127.0.0.1:7236`), providing the full DeX taskbar, freeform multi-window workspace, Recents, mouse hover/right-click/scroll wheel, dynamic window resizing, and device audio.
+- **Android desktop mode fallback**: On non-Samsung phones (or if you switch **DeX Mode Route** to **Fallback**), AndroFuse launches a clearly labeled **Android desktop mode** virtual display and never misrepresents it as Samsung DeX.
+- **USB unplug handoff**: When **Keep going when USB is unplugged** is enabled in **Settings › Phones and picture**, unplugging a USB cable parks an active Native DeX desktop for up to 30 seconds and seamlessly reattaches it over paired Wi-Fi ADB or the Companion's Enhanced mode.
+- **Note on Miracast**: Direct Windows Miracast receiver mode is intentionally disabled across all platforms because third-party Miracast sinks require an undocumented Windows WLAN API that triggers kernel crashes in certain Wi-Fi drivers. Wireless DeX uses encrypted Wi-Fi ADB or Companion Enhanced mode instead.
+
+### Phone Screen Mirroring & Capture (`Mirror`)
+- Click **Mirror** (or **Phone screen**) to stream and control your phone's primary screen (`Display 0`).
+- Use the header controls to trigger **Back**, **Home**, **Recents**, **Rotate**, **Phone screen off** (turns off the physical OLED/LCD panel while mirroring continues), **Play sound / Mute**, **Fullscreen (`F11`)**, **Save PNG Screenshot**, or **Record MP4** (saves zero-reencode fragmented `.mp4` video).
+- Press `Ctrl+Alt+Esc` at any time to release keyboard and mouse focus from a stream window.
+
+### Phone Camera & Microphone (`Phone Camera`)
+- Choose **Phone Camera** from the `+` picker or device actions to stream your phone's rear or front camera and microphone at low latency.
+- Camera panes start **muted** to prevent speaker feedback; use **Switch camera** in the header to toggle between front and rear lenses inside the same window, or unmute audio when needed.
+- To send your **PC microphone** to the phone, enable **Receive computer microphone** in the Android Companion's **Permissions** tab and toggle **Send this computer's microphone to the phone** in **Settings › Camera and microphone**.
+
+## 4. Companion Sharing & Wi-Fi Security
+
+### Pairing & Background Readiness
+1. Connect your phone via USB (or join a shared network in **Settings › Network**) and choose **Install and pair AndroFuse Companion**.
+2. Open the pairing prompt on your phone and tap the **matching 6-digit code** out of the three choices shown.
+3. On Android, keep **Background standby** enabled (default) and tap **Open battery settings** if reminded to set AndroFuse's battery usage to **Unrestricted**—otherwise OEM power savers may freeze background connections while the phone screen is off.
+
+Once **Enhanced mode** is active (attached via USB or a one-time Wireless debugging bootstrap after a phone reboot), the Companion streams apps, Phone screen, Samsung DeX, and Camera over authenticated TLS 1.3 without needing Wireless debugging. If you turn on **Enhance Wi-Fi security** in **Settings › Security and privacy**, AndroFuse automatically turns off Android's **Wireless debugging** toggle once the Companion has verified an independent LAN or cross-network connection and wireless sessions are idle.
+
+### Files, Notifications & Clipboard
+Each sharing feature is off by default on the phone until enabled in the Companion's **Permissions** tab:
+
+- **Files** (`Files` in the sidebar):
+  - **Companion inbox**: Send files (up to **16 MiB per file**) between your PC and the phone's private Companion inbox. Interrupted uploads can be paused and resumed from the last acknowledged byte offset within 5 minutes, and PNG/JPEG images in the inbox can be previewed before downloading.
+  - **Shared folder**: Tap **Share a folder for reading…** in the phone's Companion app to grant temporary read-only access to one folder via Android's system picker without exposing the rest of phone storage.
+- **Notifications** (`Notifications` in the sidebar): Click **Sync notifications for this session** to view active phone notifications every 15 seconds while connected, mark items read locally, or send **inline replies** to messaging notifications. Stopping sync or revoking permission clears all notification data from desktop memory immediately.
+- **Clipboard** (`Clipboard` in the sidebar): Explicitly fetch the phone's current clipboard text (**Get from phone**—Android 10+ may require the Companion to be in the foreground) or push text to the phone. Up to 10 shared text entries are kept in volatile memory only and never written to disk.
+
+## 5. Cross-Network Connectivity & Android on this PC
+
+### Connecting Across Different Networks (`Settings › Network`)
+When your PC and phone are on different Wi-Fi networks, campus/corporate LANs with client isolation, or 5G mobile data:
+1. Open **Settings › Network** on your PC and click **Add a network**.
+2. Enter a **Network name**, a strong **Network secret** (12+ characters recommended), and one or more initial **Servers** (your own EasyTier relay `tcp://host:11010` or a public relay), then turn on **Join**.
+3. If your phone is already connected via USB, pair or sync the Companion with **Join the network** checked so the phone saves the encrypted credentials in Android Keystore and rejoins automatically in low-power **Save battery** mode. Otherwise, enter the same network name, secret, and server on the phone's Companion **Security** tab.
+
+The built-in EasyTier engine runs entirely in userspace (`no_tun`), meaning it installs **no virtual network driver** on Windows and **does not occupy Android's VPN slot** (so your existing WireGuard, Tailscale, or work VPN stays connected).
+
+### Running Android Apps Without a Phone (`Settings › Android on this PC`)
+Open **Settings › Android on this PC** and click **Download** to provision an official headless Android 16 virtual machine (`arm64-v8a` on Windows ARM64, `x86_64` on Windows x64) under `%LOCALAPPDATA%\AndroFuse\vm\`. Click **Start** to boot it silently in the background; it appears in your sidebar like a connected phone so you can launch independent Android app windows and delete the VM cleanly whenever you want to reclaim disk space.
+
+## 6. Tray Quick Panel, Command-Line & Local Assistant
+
+### Windows System Tray
+- **Single-click** the AndroFuse tray icon to open the native **Quick panel** (switch phones, launch favorite/recent apps, capture a phone screenshot directly to `Pictures`, or put the phone screen to sleep).
+- **Double-click** the tray icon to restore the main window.
+- **Right-click** the tray icon for per-phone menus, network settings, stopping the local assistant, or quitting AndroFuse.
+
+### Command-Line Reference
+
+| Command | Purpose |
+|---|---|
+| `androfuse.exe --open-app=<32-hex-id>` | Launches the app bound to a desktop shortcut created via **Create desktop shortcut** |
+| `ANDROFUSE_PROFILE=<name> androfuse.exe` | Runs an isolated desktop configuration and device list under `%APPDATA%\AndroFuse-<name>` |
+| `androfuse-svc.exe version` | Prints the single product version |
+| `androfuse-svc.exe check [--json]` | Runs passive host diagnostics (native vs. emulated CPU, Media Foundation H.264/HEVC HW decode, ADB) |
+| `androfuse-svc.exe probe [--json]` | Probes connected ADB devices for Android SDK, One UI version, `/dev/uhid`, and `SemWifiDisplayConfig` DeX support |
+| `androfuse-svc.exe run [--socket <path>]` | Runs the headless per-user `AF_UNIX` local API server, virtual-display `leases.json` recovery, and VM manager |
+
+### Opt-In Local Assistant (`Settings › Security and privacy`)
+For local AI agents or automation tools supporting the Model Context Protocol (MCP), **Let the local assistant control phones** is **off by default**. Turning it on starts a loopback-only (`127.0.0.1`) HTTP server with a temporary 30-minute bearer token:
+- Tools ticked under **What it may do without asking** (`see the phones and their state`, `run this computer's checks`, or `open an app`) run immediately.
+- Unticked actions display an approval card at the top of the main window requiring **Allow once** or **Deny**, and every request is recorded in **Recent actions** (or stopped immediately from Settings or the tray menu).
+
+## 7. Troubleshooting & Diagnostics
+
+- **Blurry or stuttering stream**: Click the **fps measured** chip in any stream header to inspect negotiated resolution versus your target limit, measured frame rate (which drops to `0 fps` on static screens when the phone sends no new frames), connection route, and whether **hardware** or **software** decoding is active. Over relayed mobile-data routes, AndroFuse automatically lowers resolution and frame rate to prevent multi-second queue lag.
+- **Phone disconnects when its screen turns off**: Open **AndroFuse Companion** on your phone, verify **Background standby** is on, and set Android battery usage for AndroFuse to **Unrestricted**.
+- **Enhanced mode inactive after restarting the phone**: Android clears UID 2000 shell daemons on reboot. Connect the phone once via USB (or turn on Wireless debugging briefly while on the same Wi-Fi) so AndroFuse re-activates Enhanced mode automatically.
+- **Exporting scrubbed logs**: Open **Settings › About and updates** and click **Save logs…** to export recent diagnostic entries and host checks with serial numbers, IP addresses, and secrets redacted.

@@ -1,43 +1,44 @@
-# 上游项目调研
+# 上游项目与系统契约调研
 
-对参考项目源码、许可证与实测行为的核查记录（核查日期：`2026-11-23`）。
+本文汇总 AndroFuse 所审计与集成的上游基础框架、开源参考项目以及 Android 系统显示/电源服务底层契约。
 
-## 调研总表
+## 上游项目汇总矩阵
 
-| 项目 | 版本 / 标签 | 许可证 | 主要语言 | 核心复用 / 参考价值 | 已知限制与风险 |
+| 项目 | 版本 / 标签 | 许可证 | 语言 | 核心复用 / 技术参考价值 | 已知边界与架构说明 |
 |---|---|---|---|---|---|
-| `egoist/mygo` | `v1.0.0-beta.15` | MIT | Go | 原生 D3D11 UI（`package ui`）、`ui.Bitmap.UpdateYUV` NV12 GPU 着色器、`mygo_nowebview`、`MYGO_UNCAPPED`、`//mygo:native` Kotlin Android 构建 | Windows ARM64 走 D3D11；需在 Spike S1 实测多窗口与 `MYGO_UNCAPPED` 帧调度 |
-| `YuanZhe-99/Kyokai` | `v0.8.1`（`01321d7`） | AGPL-3.0-only | Go + Rust + Kotlin | 桌面 + Android 同仓结构、`internal/core` `LoadLibraryEx`/`purego` ABI 模式、`tools/checkdocs`、`tools/icon`、`internal/androidhost` | AGPL-3.0-only（同作者）；AndroFuse 采用 `GPL-3.0-only`，不复制 Kyokai 中 AGPL 的 RustDesk 代码 |
-| `Genymobile/scrcpy` | `v5.0.1` | Apache-2.0 | C / Java | `scrcpy-server-v5.0.1` 线协议、`--new-display`、`--flex-display`、`--start-app`、`/dev/uhid` 键鼠、`SET_DISPLAY_POWER`、原生 `win64` + `winarm64` | 普通 `--new-display` 在 One UI 7–8.5 上缺少完整 DeX 多窗口与最近任务；受限于手机硬件编码器并发上限 |
-| `EasyTier/EasyTier` | `v2.7.1`（`0d9c52b`） | LGPL-3.0 | Rust | 经 `easytier-ffi` 内置无 TUN 组网（`run_network_instance`、`delete_network_instance`、`collect_network_infos`、`get_error_msg`/`free_string`）；TOML `[network_identity]`、`[[peer]]`、`[[port_forward]]`、`[flags] no_tun` |
-| `adirh3/DeXDesk` | `v0.1.1` | MIT | Rust | Wi-Fi Direct Sink（`WiFiDirectAdvertisementPublisher` + `WFDOpenHandle` + `wlanapi.dll!WlanNotifyVsIeProviderInt` GUID `b7d94b4d-5db1-4e70-b5c3-dd003eeebe66`）、RTSP CEA 协商、RTP/MPEG-TS H.264 Media Foundation 解码、UIBC `GENERIC` 指针 + `HIDC` 键盘 | `WlanNotifyVsIeProviderInt` 为未公开入口，在 Win11 ARM64 高通 WCN685x 主动连接时触发内核 `BugCheck 0x7E`；锁定 30 FPS；v0.1.1 无原生 HID 鼠标与音频 |
-| `Aureliano021/ScrcpyDex` | `v2.1.0` | Apache-2.0 | C# + Java | `scrcpydex-server.jar`（`app_process` UID 2000，无需 Root）反射调用 `SemWifiDisplayConfig$Builder` 本地回环（`127.0.0.1:7236`）创建真 DeX 虚拟屏（`DEX_ACTIVATED_DISPLAY_ID`）、`/dev/uhid` 鼠标、`ACTION_STOP_DESKTOP_MODE` 清理、Win32 Job Object | 依赖三星固件保留 `SemWifiDisplayConfig`；需要开启 USB 或无线 ADB |
-| `maze-mei/DX-Manager` | `v3.0.1` | MIT | C# + Kotlin | 多手机会话注册表、One UI 版本诊断（`ro.build.version.oneui`/`sem`）、Native DeX 30 秒重连宽限期、DPI ≥ 160 初始化规则、最多 3 个独立应用窗口、`overlay_display_devices` 回退、可选 Companion 守护清理与手机→PC 文件传输 | Native DeX 已在 One UI 9 / Android 17 验证；老版本 One UI 需走兼容路径或明确报错 |
-| `Keremerk/MyDeX` | `v0.3.0` | MIT | C# | One UI 7/8.5 下 `--new-display` 与 `overlay_display_devices` 的实际表现差异、Android 单路音频归属规则、明文 `adb tcpip` 安全风险说明 | 普通 `--new-display` 下 DeX 最近任务（`|||`）为空且应用默认全屏 |
-| `fabriciolima77/DeXter` | `v0.5.0` | GPL-3.0-or-later | C# + Java | 备用研究参考：`ScrcpyDeX` 回环激活 + `overlay_display_devices` 兼容模式 + 会话中途 USB 转 Wi-Fi 重连 | 单窗口托盘工具，葡萄牙语界面 |
+| `egoist/mygo` | `v1.0.0-beta.15` | MIT | Go | 原生 Direct3D 11 保留式界面（`package ui`）、`ui.Bitmap.UpdateYUV` NV12 GPU 着色器、`mygo_nowebview`、`//mygo:native` Kotlin Android 集成 | 桌面与移动视图采用窗口级响应式信号及零 cgo Windows 构建 |
+| `YuanZhe-99/MyGo-UI` 与 `MyGo-Helper` | `v0.1.1` / `v0.1.0` | MIT | Go | 桌面外壳框架、托盘快捷面板辅助组件、响应式绑定、`os.Root` 作用域原子写入与有界文件读取 | 在同系列 MyGo 桌面与移动应用间共享通用模块 |
+| `YuanZhe-99/Kyokai` | `v0.8.1`（`01321d7`） | AGPL-3.0-only | Go + Rust + Kotlin | 桌面与 Android 同仓工程结构、`LoadLibraryEx`/`purego` C-ABI 加载模式、`tools/checkdocs`、`tools/icon`、Ed25519 辅助包签名 | 同一作者项目；AndroFuse 采用 `GPL-3.0-only`，未复制任何 AGPL 第三方代码 |
+| `Genymobile/scrcpy` | `v5.0.1` | Apache-2.0 | C / Java | `scrcpy-server-v5.0.1` 线协议帧、`--new-display`、`--flex-display`、`--start-app`、`/dev/uhid` HID 键鼠、原始 PCM 音频，以及 `server/appdisplay` 的基础 Java 源码 | 原版 `--new-display` 在 One UI 上不含完整 Samsung DeX 任务栏/最近任务，且在 Android 17 上未绑定 `VirtualDeviceManager` 设备时会落入共享的 `DisplayGroup 0` |
+| `EasyTier/EasyTier` | `v2.7.2`（`2d5d1c9`） | LGPL-3.0 | Rust | 经 `easytier-ffi` 内嵌的用户态（`no_tun`）组网引擎（`run_network_instance`、`delete_network_instance`、`collect_network_infos`、`parse_config`）；支持 `[network_identity]`、`[[peer]]`、`[[port_forward]]` 及 `[flags] no_tun` + `enable_kcp_proxy` | 全程不安装 TUN 驱动、不占用 Android `VpnService`，仅使用本机回环端口转发 |
+| `Aureliano021/ScrcpyDex` | `v2.1.0` | Apache-2.0 | C# + Java | 免 Root UID 2000 `app_process` 反射调用三星 `SemWifiDisplayConfig$Builder` 本地回环（`127.0.0.1:7236`）创建原生 DeX 显示 | 需要暴露 `SemWifiDisplayConfig` 接口的三星 One UI 固件并连接 USB 或无线 ADB |
+| `maze-mei/DX-Manager` | `v3.0.1` | MIT | C# + Kotlin | 多设备会话管理、One UI 版本探测（`ro.build.version.oneui`/`sem`）、原生 DeX 30 秒断线宽限期与初始 DPI ≥ 160 引导规则 | 旧版或非三星固件需诚实回退至虚拟桌面模式 |
+| `Keremerk/MyDeX` | `v0.3.0` | MIT | C# | One UI 虚拟显示行为边界实测（`--new-display` 与 `overlay_display_devices` 差异）、Android 单路音频归属与明文 `adb tcpip` 安全风险总结 | 证实普通 `--new-display` 绝不能冒充完整 Samsung DeX |
+| `adirh3/DeXDesk` | `v0.1.1` | MIT | Rust | Wi-Fi Direct 接收端（`WiFiDirectAdvertisementPublisher`、`WFDOpenHandle`、`wlanapi.dll!WlanNotifyVsIeProviderInt`）、RTSP 协商、RTP/MPEG-TS H.264 Media Foundation DXVA 解码与 UIBC 输入 | `WlanNotifyVsIeProviderInt` 为未公开私有接口，在 Windows 11 ARM64 上触发高通 `qcwlan8280.sys` 内核 `BugCheck 0x0000007E` 蓝屏；且帧率锁 30 FPS、无原生 HID 悬停与音频 |
+| `fabriciolima77/DeXter` | `v0.5.0` | GPL-3.0-or-later | C# + Java | 结合 `SemWifiDisplayConfig` 回环与会话中途 USB → Wi-Fi ADB 续接的参考实现 | 传输层热切换机制思路参考 |
 
-## 独立应用显示契约（2026-12-23）
+## 独立应用显示系统契约
 
-[v5.0.1 服务端](https://github.com/Genymobile/scrcpy/tree/v5.0.1/server/src/main/java/com/genymobile/scrcpy) 由 `video/NewDisplayCapture.startNew` 经 `wrappers/DisplayManager.createNewVirtualDisplay` 使用 shell 身份和编码 Surface 建屏。重置时 `start` 更换 Surface，`release` 释放显示。`control/Controller.startApp` 最多等待显示信息 1 秒。`device/Device.startApp` 使用 `NEW_TASK` 和 `ActivityOptions.setLaunchDisplayId`，带 `+` 时先强停。位置事件使用 `PositionMapper` 与当前虚拟屏 ID。非摄像头会话启动电源键要求 `powerOn && displayId == 0`。`BACK_OR_SCREEN_ON` 也可能独立发送电源键。
+上游 [`scrcpy-server` v5.0.1](https://github.com/Genymobile/scrcpy/tree/v5.0.1/server/src/main/java/com/genymobile/scrcpy) 在 `shell`（`UID 2000`）身份下通过 `video/NewDisplayCapture.startNew` 与 `wrappers/DisplayManager.createNewVirtualDisplay` 绑定编码器 `Surface` 创建虚拟显示。`Controller.startApp` 最多等待 1 秒确认显示就绪后，由 `Device.startApp` 携带 `FLAG_ACTIVITY_NEW_TASK` 与 `ActivityOptions.setLaunchDisplayId` 启动目标应用包；坐标类触控/指针事件经 `PositionMapper` 映射到当前虚拟显示 ID，而自动唤醒按键仅在 `powerOn && displayId == 0` 时发送（`BACK_OR_SCREEN_ON` 除外）。
 
-API 34+ 独立应用默认请求掩码为 `0xfdcb`。位号来自 [`DisplayManager`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/hardware/display/DisplayManager.java)。适配器 `mFlags`、`DisplayDeviceInfo.flags` 与逻辑 `DisplayInfo.flags` 的含义和位布局不同。
+在 Android API 34+ 上，原版 `scrcpy` 请求的虚拟显示标志掩码为 `0xfdcb`（定义于 [`android.hardware.display.DisplayManager`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/core/java/android/hardware/display/DisplayManager.java)；需注意适配器 `mFlags`、`DisplayDeviceInfo.flags` 与逻辑 `DisplayInfo.flags` 各自使用不同的位布局）：
 
-| 请求位 | 系统语义 |
+| 请求标志位 | Android 框架语义解释 |
 |---|---|
-| 0 `PUBLIC`、1 `PRESENTATION`、3 `OWN_CONTENT_ONLY` | 公开可见与演示资格。自有内容抑制自动镜像，自动镜像会清除 `OWN_DISPLAY_GROUP`。 |
-| 6 `SUPPORTS_TOUCH`、7 `ROTATES_WITH_CONTENT`、8 `DESTROY_CONTENT_ON_REMOVAL`、9 `SHOULD_SHOW_SYSTEM_DECORATIONS` | 触摸能力、旋转和内容生命周期。移除显示可能销毁任务。应用窗口不请求装饰，非受信任屏会被清除此位。触摸能力本身不授予注入权限。 |
-| 10 `TRUSTED`、11 `OWN_DISPLAY_GROUP`、12 `ALWAYS_UNLOCKED`、13 `TOUCH_FEEDBACK_DISABLED` | 本服务端从 API 33 起添加。shell 请求受信任或独立组均需 `ADD_TRUSTED_DISPLAY`。始终解锁的虚拟屏需要 `ADD_ALWAYS_UNLOCKED_DISPLAY`，有单独的锁屏策略，不授予受保护内容的采集权限。 |
-| 14 `OWN_FOCUS`、15 `DEVICE_DISPLAY_GROUP` | 从 API 34 起同时添加。独立焦点要求受信任。设备分组依赖真实的虚拟设备关联，仅设置标志无法创建关联。 |
+| `0 PUBLIC`、`1 PRESENTATION`、`3 OWN_CONTENT_ONLY` | 公开可见性与演示屏幕资格；`OWN_CONTENT_ONLY` 禁止自动镜像主屏（若开启自动镜像会清除 `OWN_DISPLAY_GROUP`）。 |
+| `6 SUPPORTS_TOUCH`、`7 ROTATES_WITH_CONTENT`、`8 DESTROY_CONTENT_ON_REMOVAL`、`9 SHOULD_SHOW_SYSTEM_DECORATIONS` | 触控支持、随内容旋转、移除显示时清理任务及是否显示系统状态栏/导航栏（无边框应用窗口通过 `vd_system_decorations=false` 关闭第 9 位；非可信显示也会被系统强制剥离系统栏）。 |
+| `10 TRUSTED`、`11 OWN_DISPLAY_GROUP`、`12 ALWAYS_UNLOCKED`、`13 TOUCH_FEEDBACK_DISABLED` | API 33+ 引入。`TRUSTED` 与 `OWN_DISPLAY_GROUP` 需要 `shell` 持有的 `ADD_TRUSTED_DISPLAY` 权限；`ALWAYS_UNLOCKED` 需要 `ADD_ALWAYS_UNLOCKED_DISPLAY`，赋予该虚拟显示独立于主屏锁屏界面的解锁策略，但绝不绕过 `FLAG_SECURE`。 |
+| `14 OWN_FOCUS`、`15 DEVICE_DISPLAY_GROUP` | API 34+ 引入。`OWN_FOCUS` 依赖 `TRUSTED`；`DEVICE_DISPLAY_GROUP` 必须关联真实的 `VirtualDeviceManager` 虚拟设备实例才会生效，仅传裸标志位无法创建设备显示组。 |
 
-对照 `frameworks/base` 的 [14](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/services/core/java/com/android/server/display/)、[15](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/display/)、[16](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/services/core/java/com/android/server/display/)、[17](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/) 各 `r1` 标签。`DisplayManagerService` 合并虚拟设备默认值、整理标志，在通知映射器前绑定有效虚拟设备。未请求 `OWN_DISPLAY_GROUP` 时，Android 14 对虚拟设备自动添加设备分组，15 排除镜像，16–17 又要求受信任。16–17 清除非受信任屏的独立焦点，缺少两个分组位时移除 `ALWAYS_UNLOCKED`。`VirtualDisplayAdapter` 转换设备标志并处理显示电源请求。即使适配器保留两位，实际归组仍由 `DisplayGroup` 和 `LogicalDisplayMapper` 决定。
+对比审计 Android [14](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-14.0.0_r1/services/core/java/com/android/server/display/)、[15](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/display/)、[16](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/services/core/java/com/android/server/display/) 与 [17](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/)（均为 `r1` 标签）的 AOSP `frameworks/base` 源码，解释了为何 `server/appdisplay` 必须绑定 `VirtualDeviceManager` 虚拟设备才能实现可靠的息屏隔离：
 
-14–16 的映射器优先独立组或命名组。17 在开启 `separate_timeouts` 且无布局组名时，[`DisplayGroupAllocator`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/DisplayGroupAllocator.java) 可预选已有主组（`REASON_FALLBACK=3`）。[`assignDisplayGroupIdLocked`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/LogicalDisplayMapper.java#1468) 在 `needsDeviceDisplayGroup` 为假时优先返回该预选值。例外分支要求存在设备关联且未要求独立组。这与 Fold 8 轨迹一致，厂商实现仍可能不同。
+- **显示组分配机制**：`DisplayManagerService` 先合并虚拟设备默认标志、规范化信任与分组位并绑定有效的 `IVirtualDevice`，随后才通知 `LogicalDisplayMapper`（在 Android 16–17 中，若两个分组标志均缺失，系统会直接剥离 `ALWAYS_UNLOCKED`）。Android 14–16 优先采纳 `OWN_DISPLAY_GROUP`，而在 Android 17 中，当启用 `separate_timeouts` 且无布局组名时，[`DisplayGroupAllocator`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/DisplayGroupAllocator.java) 会预选主屏所在的 `DisplayGroup 0`（`REASON_FALLBACK=3`），且 [`assignDisplayGroupIdLocked`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/display/LogicalDisplayMapper.java#1468) 只有在存在真实 `VirtualDevice` 关联且未请求 `OWN_DISPLAY_GROUP`（即 `needsDeviceDisplayGroup` 为真）时才会跳出该预选分支并分配独立显示组。
+- **电源组、锁屏与虚拟设备权限边界**：[`PowerManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/PowerManagerService.java#1876) 将显示唤醒状态与 `userActivityInternal` 严格映射至各自的 `PowerGroup`（而未绑定显示 ID 的唤醒型亮屏锁会一并唤醒所有电源组，导致手机物理屏幕亮起）。[`KeyguardController`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/KeyguardController.java#188) 对具备 `ALWAYS_UNLOCKED` 的虚拟显示单独评估锁屏状态，使应用可在手机主锁屏未解开时正常绘制。[`VirtualDeviceManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java#609) 则严格核验 `CREATE_VIRTUAL_DEVICE`、调用方 UID/包名归属以及有效的 Companion Device Manager 应用串流关联——这些权限仅在手机本地完成注册后由 `shell` 持有，单独安装普通无特权 APK 不会自动获得。
 
-[`PowerManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/power/PowerManagerService.java#1876) 将屏幕锁和 `wakeUpWithDisplayId` 映射到电源组。未关联显示且获准引发唤醒的屏幕锁可唤醒全部组。`userActivityInternal` 向组报告活动。`PowerGroup.updateLocked` 经 `DisplayPowerController` 请求显示电源。仅新增组也可能改变全局唤醒状态。`ActivityTaskManagerService`、`ActivityTaskSupervisor` 与 `WindowManagerService` 还限制任务放置和唤醒，`ActivityRecord.canTurnScreenOn` 可请求唤醒对应显示。[`KeyguardController`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/core/java/com/android/server/wm/KeyguardController.java#188) 单独处理始终解锁的显示。[`VirtualDeviceManagerService`](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/services/companion/java/com/android/server/companion/virtual/VirtualDeviceManagerService.java#609) 检查 `CREATE_VIRTUAL_DEVICE`、调用用户和包、关联及配置类型。`VirtualDeviceImpl` 检查所有者，提供窗口策略和默认标志。单独安装普通 APK 不会获得这些权限。
+## 关键技术结论
 
-## 核心技术结论
-
-1. **为什么 AndroFuse 主推 ADB Native DeX 并隐藏 Miracast 方案**：
-   - **Miracast（`DeXDesk` — 在 AndroFuse 中已隐藏搁置）** 虽无需 USB 调试，但必须依赖微软未公开的私有接口 `wlanapi.dll!WlanNotifyVsIeProviderInt`（在 Windows 11 ARM64 上触发高通 `qcwlan8280.sys` 内核 `BugCheck 0x0000007E` 蓝屏），且实测常锁定 30 FPS、无原生鼠标悬停/滚轮与音频。为保证系统稳定性与公开 API 边界，AndroFuse 将该方案隐藏禁用。
-   - **ADB Native DeX（`ScrcpyDeX` / `DX-Manager` — 正式主力方案）** 基于 `SemWifiDisplayConfig` 回环（`127.0.0.1:7236`）+ `scrcpy`，在有线 USB 或加密 TLS 无线 ADB 下提供真 60 FPS、原生桌面指针/悬停/右键/滚轮、动态缩放与音频回传，全程零 Root 且无需触碰未公开 Windows 无线驱动接口。
-   - **普通 `--new-display`（`MyDeX`）** 非常适合 **模式三（独立 APP 窗口）**（配合 `--flex-display` 与 `--start-app`），但在缺少 DeX 任务栏、自由多窗口和最近任务（`|||`）时，绝不能将其冒充为完整 Samsung DeX。
+1. **采用 ADB / 伴侣原生 DeX 回环并弃用未公开的 Miracast 接收端**：
+   - **Miracast 接收端（`DeXDesk` — 在 AndroFuse 中已停用）**依赖微软未公开的 `wlanapi.dll!WlanNotifyVsIeProviderInt` 入口（在 Windows 11 ARM64 上引发高通 `qcwlan8280.sys` 内核 `BugCheck 0x0000007E` 蓝屏），在 Galaxy 机型上通常锁 30 FPS，且缺少原生 HID 鼠标悬停、滚轮与音频传输。
+   - **免 Root 原生 DeX 本地回环（`ScrcpyDeX` / `DX-Manager` — 当前主力路径）**将 `SemWifiDisplayConfig` 本地回环（`127.0.0.1:7236`）与 `scrcpy-server v5.0.1` 结合，在有线 USB、加密 Wi-Fi ADB 或 TLS 1.3 伴侣守护进程上均可实现 60 FPS 硬件解码、原生 HID 鼠标悬停/右键/滚轮、动态调整分辨率、音频转发与 30 秒断线热切换，全程零 Root 且零未公开 Windows 无线驱动调用。
+2. **经拓扑校验的隔离应用显示与诚实的桌面回退**：
+   - 独立应用窗口通过 `androfuse-app-server.jar`（`server/appdisplay`）严格核验真实的 `DisplayGroup` 隔离回执（`AFAPP2` `vdm`），在已完成本地授权的 Android 14+ 设备上实现息屏独立运行；在未建立串流关联的设备上平滑支持亮屏解锁应用窗口（`auto`），并将非 DeX 设备的全屏虚拟桌面诚实标注为 **Android 桌面模式**。

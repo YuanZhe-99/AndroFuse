@@ -1,56 +1,75 @@
 # Translation Guide
 
-Authoritative English → Simplified Chinese glossary for AndroFuse documentation (`doc/en-us/` → `doc/zh-cn/`).
+## 1. Scope
+
+`doc/en-us/` is the authoritative English documentation tree and `doc/zh-cn/` is its complete Simplified Chinese mirror. User-interface strings live separately in the ARB localization catalogs (`locales/en.json` and `locales/zh-Hans.json`, compiled into `locales/catalog_gen.go`).
+
+## 2. Structural parity
+
+Every language directory under `doc/` must contain the exact same Markdown files, with the exact same heading count, table row count, and byte-identical fenced code blocks. `go run ./tools/checkdocs` enforces this automatically in CI and local verification.
+
+## 3. Never translated
+
+Source code, CLI commands and flags, file paths, JSON/TOML keys, Go/Rust/Java/Kotlin package and symbol names, invariant codes (`INV-01`–`INV-13`), version numbers, product names (`AndroFuse`, `MyGo`, `MyGo-UI`, `MyGo-Helper`, `EasyTier`, `scrcpy`, `Samsung DeX`, `One UI`), and wire protocol tokens (`AFAPP2`, `AFDEX1`, `daemon.open`, …) always remain in their original form.
+
+## 4. Style
+
+Write clear, natural, idiomatic Chinese aimed at users and external developers rather than word-for-word literal translations. Use standard Chinese full-width punctuation in prose, keep technical precision intact, and never inject progress-report or debugging-diary phrasing.
+
+## 5. Glossary
 
 | English | Simplified Chinese | Notes |
 |---|---|---|
+| user guide | 用户指南 | Task-oriented end-user guide (`user-guide.md`) |
 | Samsung DeX Desktop | Samsung DeX 桌面 | Genuine Samsung DeX workspace |
-| Android Phone Mirroring | Android 手机镜像 | Primary display (`display 0`) stream |
-| Independent App Windows | 独立 APP 窗口 | Per-app native Windows window on virtual display |
+| Android desktop mode | Android 桌面模式 | Virtual-display desktop fallback on non-DeX devices; never called DeX |
+| Android Phone Mirroring / Phone screen | Android 手机镜像 / 手机屏幕 | Primary display (`Display 0`) streaming and control |
+| Independent App Windows / App window | 独立应用窗口 / 应用窗口 | Per-app chromeless native Windows window on a virtual display |
+| Apps (launcher) | 应用（应用库） | Main-window app library with search, favorites, recents, and shortcuts |
+| Quick panel | 快捷面板 | Native Windows system tray single-click flyout |
 | Virtual Display | 虚拟显示 | Android `DisplayManager` / `scrcpy --new-display` screen |
-| Display group | 显示组 | Actual `DisplayInfo.displayGroupId`, independent of the requested flags |
-| Power group | 电源组 | `PowerGroup` with its own wakefulness state |
-| Virtual device | 虚拟设备 | Android `VirtualDeviceManager` device associated with one or more displays |
-| Simulated Display | 模拟显示 | Android `overlay_display_devices` fallback |
-| Native DeX Loopback | 原生 DeX 回环 | `SemWifiDisplayConfig` `127.0.0.1:7236` activation |
-| Miracast Sink | Miracast 接收端 | Wi-Fi Direct + RTSP + RTP/MPEG-TS + UIBC |
-| Android Companion APK | Android Companion 辅助端 APK | Optional same-repo Android app |
-| Lease Ledger | 租约账本 | Persisted virtual display / UHID cleanup tracker |
-| Self-Check Diagnostics | 主机自检诊断 | Passive architecture, Media Foundation, WFD, and ADB probes |
-| Negotiated Resolution | 实际协商分辨率 | Actual stream dimensions reported by encoder/decoder |
-| Measured FPS | 实测帧率 | Actual decoded/presented frame rate |
-| Protocol Replay Fixture | 协议回放样本 | Sanitized synthetic/recorded stream for offline replay tests |
-| Zero-Allocation NV12 Ring | 零分配 NV12 环形缓冲 | Two-slot reusable buffer feeding `ui.Bitmap.UpdateYUV` |
-| DeX Truth Verification | DeX 真伪校验 | Validates genuine Samsung DeX vs virtual desktop fallback (`INV-06`) |
-| Overlay Mesh (EasyTier / VPN) | 异网组网（EasyTier / VPN） | Cross-Wi-Fi or 5G remote tunnel (`--no-tun` userspace mode avoids `VpnService` collision) |
-| Android Emulator (AVD) | Android 模拟器（AVD） | Local virtual Android target (`emulator-*`) for offline iteration |
-| Mouse Mode | 鼠标模式 | Per-display `PointerIDMouse` hover, click, right-click, and scroll forwarding |
-| Touch Mode | 触控模式 | `PointerIDGenericFinger` direct touchscreen/swipe emulation |
-| App Launcher Grid | 应用启动器网格 | Tile grid displaying real localized Android app names and cached 96x96 PNG icons |
-| Chromeless App Window | 无系统边框独立应用窗口 | Virtual-display app window launched with `vd_system_decorations=false` and native titlebar |
-| Bounded Back | 有限返回 | Single-app navigation control that goes back inside the app and stops at the root screen without closing into a black display |
-| Fragmented MP4 Recording | 分片 MP4 直存录屏 | Zero-reencode H.264 Annex-B muxing into `ftyp`/`moov`/`moof`/`mdat` |
-| Background Standby | 后台待机 | Minimum-importance foreground service, on by default, that keeps the Companion reachable |
-| Unrestricted (battery usage) | 不受限制 | Android battery setting that lets AndroFuse run in the background |
-| Activity Lease | 活动租约 | Wake lock + Wi-Fi lock held only during transfers and released after 30 s idle |
-| Delay-Load | 延迟加载 | A DLL import resolved only when one of its functions is first called (e.g. `packet.dll`) |
-| Phone screen | 手机屏幕 | Phone mirroring as the interface names it (V3) |
-| App window | 应用窗口 | Independent app window as the interface names it (V3) |
-| Android desktop mode | Android 桌面模式 | The fallback backend (Android's own desktop mode on a virtual display), never called DeX (`INV-06`) |
-| Cross-network | 跨网络 | The EasyTier networks in the interface (instead of "mesh") |
-| Local assistant | 本机助手 | The opt-in local MCP control (instead of "MCP") |
-| Android on this PC | 电脑上的 Android | The managed VM (instead of an AVD name) |
-| Android emulator | Android 模拟器 | An emulator found over adb (never its AVD name) |
-| Direct / Relayed | 直连 / 中继 | How a network peer is reached |
-| Remembered phones | 记住的手机 | `devices.json` |
-| Reload apps | 重新获取应用 | App picker action that re-fetches app names and icons |
-| Quick panel | 快捷面板 | Native status icon flyout |
-| Companion inbox | 伴侣收件箱 | Private app storage for transfers |
-| Isolated display | 隔离显示 | Verified virtual device and separate display group |
-| Interactive window | 亮屏窗口 | Requires the phone to remain awake and unlocked |
-| Screen-off access | 息屏使用权限 | Included in Companion pairing on eligible phones |
-| Enhance Wi-Fi security | 增强 Wi-Fi 安全性 | Optional automatic shutdown of Wireless debugging |
-| Shared folder | 共享文件夹 | Read-only directory chosen in Android's system picker |
-| Resumable upload | 断点续传 | Continues at the last offset acknowledged by the phone |
-| Inline reply | 内联回复 | Reply through a notification's Android `RemoteInput` action |
-| Desktop shortcut | 桌面快捷方式 | Windows link for one phone and one app |
+| Display group | 显示组 | Actual `DisplayInfo.displayGroupId`, verified independently of requested flags |
+| Power group | 电源组 | Android `PowerGroup` with its own wakefulness state |
+| Virtual device | 虚拟设备 | Android `VirtualDeviceManager` device associated with isolated displays |
+| Isolated display | 隔离显示 | Verified virtual device and separate display group (`DisplayGroup > 0`) |
+| Interactive window | 亮屏窗口 | App window requiring the phone to stay awake and unlocked |
+| Screen-off access | 息屏使用权限 | Included in Companion pairing confirmation on eligible Android 14+ phones |
+| Simulated Display | 模拟显示 | Android `overlay_display_devices` display mechanism |
+| Native DeX Loopback | 原生 DeX 回环 | Rootless `SemWifiDisplayConfig` `127.0.0.1:7236` activation |
+| DeX Truth Verification | DeX 真伪校验 | Validates genuine Samsung DeX vs. Android desktop mode fallback |
+| Miracast Sink | Miracast 接收端 | Wi-Fi Direct + RTSP + RTP/MPEG-TS + UIBC receiver (disabled across platforms) |
+| Android Companion / Companion APK | Android 伴侣（Companion）/ 伴侣 APK | Optional same-repository ARM64 Android app |
+| Enhanced mode | 增强协同 | Persistent UID 2000 daemon bridged through the Companion without Wireless debugging |
+| Enhance Wi-Fi security | 增强 Wi-Fi 安全性 | Optional automatic shutdown of Wireless debugging once Companion has an independent route |
+| Companion inbox | 伴侣收件箱 | Private app storage for bidirectional 16 MiB file transfers |
+| Shared folder | 共享文件夹 | Read-only directory chosen in Android's Storage Access Framework picker |
+| Resumable upload | 断点续传 | Continues chunked upload from the last byte offset acknowledged by the phone |
+| Inline reply | 内联回复 | Replying directly through an Android notification's `RemoteInput` action |
+| Desktop shortcut | 桌面快捷方式 | Windows `.lnk` launcher bound to one remembered phone and one app |
+| Cross-network | 跨网络 | Built-in userspace (`no_tun`) EasyTier networks in Settings |
+| Direct / Relayed | 直连 / 中继 | Whether a cross-network peer is reached directly or via a relay server |
+| Android on this PC | 电脑上的 Android | Optional managed headless Android 16 virtual machine (`internal/vm`) |
+| Android emulator | Android 模拟器 | An external AVD discovered over ADB (`emulator-*`) |
+| Local assistant | 本机助手 | Opt-in loopback (`127.0.0.1`) MCP server with 30-minute token and approval cards |
+| Lease Ledger | 租约账本 | Crash-safe `leases.json` virtual display and port-forward tracker |
+| Self-Check Diagnostics | 主机自检诊断 | Passive CPU architecture, Media Foundation, Wi-Fi Direct, and ADB checks |
+| Negotiated Resolution | 实际协商分辨率 | Actual stream dimensions delivered by the encoder/decoder |
+| Measured FPS | 实测帧率 | Actual decoded/presented frame rate (drops to `0` on idle static screens) |
+| Zero-Allocation NV12 Ring | 零分配 NV12 环形缓冲 | Reusable double buffer feeding Direct3D 11 `ui.Bitmap.UpdateYUV` |
+| Protocol Replay Fixture | 协议回放样本 | Sanitized synthetic H.264 stream for offline tests |
+| Mouse Mode / Touch Mode | 鼠标模式 / 触控模式 | `PointerIDMouse` desktop hover/click/wheel vs. `PointerIDGenericFinger` touch input |
+| Chromeless App Window | 无系统边框独立应用窗口 | Virtual-display app window launched with `vd_system_decorations=false` |
+| Bounded Back | 有限返回 | Single-app Back navigation that stops at the app's root screen without exiting to black |
+| Fragmented MP4 Recording | 分片 MP4 直存录屏 | Zero-reencode H.264 Annex-B muxing into fragmented `.mp4` |
+| Background Standby | 后台待机 | Minimum-importance `connectedDevice` foreground service keeping Companion reachable |
+| Unrestricted (battery usage) | 不受限制 | Android battery setting allowing background operation while screen is off |
+| Activity Lease | 活动租约 | Wake lock + Wi-Fi lock held only during active transfers and released 30 s after idle |
+| Delay-Load | 延迟加载 | DLL import resolved only on first symbol call (such as `packet.dll`) |
+| Remembered phones | 记住的手机 | Persisted paired/known phone records in `devices.json` |
+| Reload apps | 重新获取应用 | App library action that re-fetches localized app titles and icons |
+
+## 6. Review checklist
+
+- `go run ./tools/checkdocs` passes (identical file list, heading counts, table row counts, and fenced code blocks).
+- Glossary terms are applied consistently and read naturally in Chinese.
+- Internal document and section links point to the corresponding files and headings inside `doc/zh-cn/`.

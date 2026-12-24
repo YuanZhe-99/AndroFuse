@@ -1,104 +1,116 @@
 # 系统架构
 
+AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎进程、按需推送的免 Root UID 2000 Java 设备辅助器，以及同仓构建的可选 Android 伴侣（Companion）应用组成。Windows（`x64` 与原生 `ARM64`）和 Android（`arm64-v8a`）两端共用同一个零 cgo 动态加载的 Rust 核心库（`core/androfuse-core`）。
+
 ## 进程模型
 
-在 Windows 上，单击状态栏图标切换原生快捷面板，双击恢复主窗口，右击只显示一次系统菜单。面板定位在图标所在显示器的工作区内，关闭时释放自己的订阅。应用桌面快捷方式只记录本机设备与包名组合的摘要。30 秒内没有匹配到在线应用时请求过期，已有快捷方式不会被覆盖。
-
-通知页由用户主动开启本次会话的同步。在手机可达时，健康检查每 15 秒刷新授权的通知快照。已读标记只保留在本机。回复仅针对仍处于活动状态的 Android 通知，正文不写入日志。撤权后桌面在下一次收到权限状态时取消对应请求、清空相关数据。迟到的结果不能恢复已关闭同步的通知或已忘记手机的数据。剪贴板历史最多保留十条主动共享的文字。共享目录由用户在 Android 上选择，只读访问，与上传收件箱分开。
-
-应用启动期间，同一台手机上同一应用的重复请求共用一次启动。不同应用和手机仍可并行。没有串流关联时，手机亮屏且已解锁即可使用普通虚拟应用显示。锁屏或息屏时该显示关闭，解锁后可重新连接。桌面不会自动启动镜像。
-
-USB ADB、加密 Wi-Fi ADB 与伴侣共用手机身份、应用库、显示策略和功能。桌面优先使用 USB，其次是可用的本地 TLS ADB，再使用已认证的伴侣。配对不修改用户的无线调试设置。各路径均受 Android 权限、编码器上限和手机服务可用性限制。
-
-「增强 Wi-Fi 安全性」默认关闭。开启后，桌面仅在局域网或组网上独立认证伴侣且确认协议 4 画面服务正常后，才经该连接请求手机关闭无线调试。验证排除 ADB 转发，并等待无线会话、配对和传输结束。关闭此设置不会打开 Android 调试。Android 通过 `ConnectivityManager` 上报 Wi-Fi 链路地址。桌面将可用的局域网地址保存在 `devices.json` 对应手机的配对记录中，用于重连。每次新连接仍须核验证书和令牌。
-
-伴侣在原有核码确认页说明息屏访问。点选匹配的验证码一并批准配对和该手机的专用串流关联。伴侣通过本机 Binder 把决定交给已获授权的 shell 服务，也支持配对完成后服务才附着。网络端没有授权命令。关联失败仍保留配对，重新配对可恢复权限。启动应用或串流重连均不创建关联。
-
-忘记手机时清除该手机的应用偏好、取消待处理的协同请求并清空私有快照。撤销操作会恢复设备记录与应用库，不恢复通知草稿和剪贴板内容。先通过远程连接添加的手机经 USB 识别后，桌面将选中状态、收藏和最近使用迁移到硬件标识下。
-
-| 进程 | 二进制 | 运行身份 | 职责 |
+| 进程 | 二进制 / 产物 | 运行身份 | 职责 |
 |---|---|---|---|
-| 桌面界面 | `AndroFuse`（MyGo） | 当前用户，永不提权 | 设备/模式/自检主页、系统托盘，以及分别承载 Samsung DeX、手机镜像和每个独立 Android 应用的原生 `mygo.Window`。 |
-| 后台引擎 | `androfuse-svc` | 当前用户，子进程/服务 | M1a 阶段负责主机、ADB 与 DeX 能力探测（`probe`、`check`）；M1b+ 阶段负责集中式设备发现、单设备复用、`leases.json` 守护清理（`run`）及本地 AF_UNIX NDJSON API。 |
-| Android 辅助端 | `AndroFuse`（Android APK，M3+） | Android 用户 | 可选的同仓 MyGo + Kotlin（`//mygo:native`）+ Rust 核心应用，提供应用图标清单、通知同步、剪贴板协助、SAF 文件传输与断线显示回收。 |
+| **桌面图形界面** | `androfuse.exe`（MyGo） | 当前 Windows 登录用户（从不提权） | 保留式原生应用库启动器、手机管理、协同共享工作区（文件、通知、剪贴板）、设置面板、Windows 系统托盘快捷面板，以及承载独立应用窗口、Samsung DeX、手机镜像和摄像头画面的 Direct3D 11 `mygo.Window` 实例。 |
+| **无头引擎** | `androfuse-svc.exe` | 当前 Windows 登录用户 | 本机与 ADB/DeX 能力探测（`check`、`probe`）、虚拟显示租约账本崩溃回收（`leases.json`）、内建无头 Android 虚拟机托管，以及同用户 `AF_UNIX` NDJSON 本地 API 服务（`run`）。 |
+| **设备端辅助器** | `androfuse-dex-helper.jar`、`androfuse-app-server.jar`、`scrcpy-server-v5.0.1` | Android `shell`（`UID 2000`，免 Root） | 一次性与常驻 UID 2000 `app_process` 服务，负责三星原生 DeX 回环激活、本地化应用图标提取、隔离虚拟显示创建与拓扑校验、有限返回任务守护，以及向伴侣应用提供本地 Binder 画面流。 |
+| **Android 伴侣** | `AndroFuse`（`.apk`，可选） | 普通 Android 应用用户 | 可选的单进程 MyGo + Kotlin（`//mygo:native`）+ Rust 核心应用，提供 TLS 1.3 双向认证配对、息屏显示关联确认、增强协同画面桥接、跨网络连接、通知同步回复、剪贴板共享及私有文件收件箱 / SAF 只读共享文件夹。 |
 
-## 包、Crate 与设备端辅助程序
+## 包、Crate 与设备端辅助组件
 
 | 包 / Crate | 职责 |
 |---|---|
-| `cmd/androfuse` | 统一 MyGo 原生 UI 入口（Windows 启用 `mygo_nowebview`） |
-| `cmd/androfuse-svc` | 无头引擎命令行（`version`、`check [--json]`、`probe [--json]`、`run [--socket <path>]`） |
-| `internal/version` | 全局唯一产品版本号（`Version`），测试强制与 `mygo.json` 一致 |
-| `internal/core` | `androfuse_core` C ABI v6 加载器、`NV12Ring` 零分配帧环、`AudioPlayer` 与 `MicCapturer` |
-| `internal/localapi` | 同用户 AF_UNIX NDJSON 服务（`SIO_AF_UNIX_GETPEERPID` + Windows SID 校验），提供含 `unified_devices` 的设备列表与 `vm.*` 虚拟机控制 |
-| `internal/vm` | 按需下载的轻量无头 Android 虚拟机管理器（`%LOCALAPPDATA%\AndroFuse\vm`，原生 `arm64-v8a` / `x86_64`，`INV-03`、`INV-10`） |
-| `internal/companion` | 桌面与 Android APK 共用的 TLS 1.3 加密 Companion NDJSON 协议（遥测、剪贴板、通知回复、文件传输、应用接力、显示守护、ADB 信标与配对端口隧道；`INV-07`、`INV-09`）；`PermDefaultsV2` 默认开启 `Telemetry`、`ADBBeacon` 与 `ScreenShare`；`pair.request`（支持 adb 本地转发或 EasyTier 组网回环，强制 `SO_PEERCRED` UID 校验、TLS 1.3 `ExportKeyingMaterial` 会话绑定 6 位校验码三选一点选确认、160 位令牌、鉴权前 `8 KiB` 帧上限与失败限流冷却）与 `mesh.join`（携带电脑上的网络名称 `label`；拒绝静默覆盖已加入的其他网络）；`tunnel.open` 把连接变成通往手机自身无线调试连接端口或未过期配对端口的管道（`ServeTunnels`）；受 `ScreenShare` 开关门控且绑定发起方令牌摘要的 `apps.list` 与 `daemon.open` / `daemon.ctrl`（`DialDaemonStream`，含 `3s` TCP Keepalive 与 `TCP_NODELAY`）经附着的 UID 2000 守护进程在不开无线调试下串流完整的 `scrcpy-server` 镜像、原生三星 DeX 与 `start_app` 独立应用窗口（`INV-01`）控制通道；`OpenDaemonStream` 在已认证的连接上打开会话，并行建立控制流与音频流（`daemon.ctrl` `stream: "audio"`）连接；`DaemonProtoAV`（`daemon_proto`）增加声音与摄像头会话、`daemon.dex.drop`、`adb.wireless_off`（只关闭）以及 `daemon.file`（经 SHA-256 校验的副本恢复与伴侣更新） |
-| `internal/androidhost` | 可选伴侣服务，支持逐台电脑配对、分级授权、审计日志和 MyGo 界面（`INV-09`、`INV-11`）。后台待机默认开启，保留用户后续选择。`BatteryRestricted` 和 `OpenBatterySettings` 帮助处理厂商省电限制。传输期间持有临时活动租约。伴侣使用 Android Keystore 密封组网凭据，启动后以省电模式重连，网络切换时防抖刷新。通过 NsdManager 发现两个 TLS ADB 端口并核实隧道，经 Binder 桥接 `daemon.open` 和 `daemon.ctrl`，暂存 `daemon.file` 传输。手机显示无线调试状态，自动关闭偏好仅在桌面设置。服务离线时，手机以 `revoke_windows` 保存待撤销请求，服务重新通过验证后重试。配对授权仅保留在内存中。 |
-| `internal/androidbridge` | 平台安全的 Android 系统服务能力探测包，与 `Sharing.kt`（`NotificationListenerService`、`RemoteInput`、`ClipboardManager`）配合；MyGo 移动插件 `androfusePower`（`android/Power.kt`：待机前台服务、`batteryRestricted` / `openBatterySettings`（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`）、`NetworkCallback` 事件、活动租约、用 NsdManager 发现本机 `_adb-tls-connect._tcp` 与 `_adb-tls-pairing._tcp`、读取开发者调试开关 `adbSettings`，以及 `showPairNotification` / `cancelPairNotification` 悬浮配对通知；`android/Daemon.kt`：导出仅允许 UID 2000/0 调用的 `AndroFuseDaemonProvider`、`linkToDeath` 与 `Os.socketpair` `ParcelFileDescriptor` 零端口通道校验）；`OpenDaemonSession` 用 `net.FileConn` 接管脱离的 socketpair 描述符（视频、控制、音频），`DropDaemonDeX`、`DaemonWirelessDebugOff` 与 `DaemonSendFile` 调用对应的守护进程事务 |
-| `internal/androidcore` | MyGo Kotlin 原生模块：把内置 EasyTier 的 `libandrofuse_core.so`（`scripts/build-android-core.sh` 构建）打进 APK 并加载，另提供 Android Keystore 密封（`Vault`） |
-| `internal/avbridge` | M5 双向音视频桥接：手机摄像头本地防越权 MJPEG 流、系统 `MFCreateVirtualCamera` 探测与加密 PC→Android 麦克风/摄像头传入链路 |
-| `internal/mcp` | 默认关闭的本机回环（`127.0.0.1`）HTTP JSON-RPC 2.0 本地 MCP 服务，带 30 分钟临时密钥、紧急停止与脱敏审计（`INV-07`、`INV-08`）；白名单列出无需询问即可运行的工具，其他每次调用都等待用户「允许一次」或「拒绝」（`Handlers.Approve`，窗格上方的卡片） |
-| `internal/mesh` | 内置于核心库、默认关闭的 EasyTier v2.7.1 组网客户端（`androfuse_call` `mesh.*`；无 TUN，仅回环端口转发；两端都允许时，端口转发的 TCP 经 EasyTier 的 KCP 代理以 UDP 传输，否则回退到 TCP；`INV-07`、`INV-08`）；每个网络一个命名实例（`Config.Instance`），`Info` 提供本机组网地址、NAT 类型，以及每个对端的地址、直连或中继和延迟；每台 AndroFuse 设备加入网络所用的紧凑 `AF-<p|c>-<id> <name>` 主机名（向后兼容旧版 `AndroFuse-<kind>-<id>`），用于与中继服务器区分（`Hostname`、`ParseHostname`、`SameDevice`） |
-| `internal/bundlesig` | 沿用 Kyokai 规范的 Ed25519 辅助程序包清单（`bundle.json` + `bundle.sig`）签名与校验包 |
-| `internal/adb` | `StagePlatformTools` 从 `%LOCALAPPDATA%\AndroFuse\platform-tools-staged` 下按内容哈希命名的副本运行内置 ADB，方便更新时替换安装目录。`InstallPlatformTools` 经 HTTPS 下载缺失工具。`ForwardReuse` 按手机和目标复用转发。`MergeDevices` 合并 USB 与 TLS 无线传输（`INV-02`）。mDNS 发现和配对将设备映射至 `HardwareHash` 以便热切换。`MaskSerial` 和 `MaskEndpoint` 对诊断脱敏。`ProbeADB` 与 `FindWirelessPort` 识别无线调试。客户端也识别模拟器、读取主用户的应用列表并通过 `ExecOut` 获取二进制数据。 |
-| `internal/sysproc` | `HideConsole`：所有控制台子进程（adb、emulator、sdkmanager）均以 `CREATE_NO_WINDOW` 启动，不再弹出控制台或 Windows Terminal 窗口 |
-| `internal/lease` | 原子 `leases.json` 账本，确保虚拟显示、DeX 回环与端口转发完整回收（`INV-03`） |
-| `internal/scrcpy` | scrcpy v5.0.1 帧协议、音视频、MP4 录制和实测统计。独立窗口要求校验专用服务端和本次回执，先排空视频再写控制通道。首帧超时最多重置一次采集，静止画面、输入和缩放均不触发电源操作。 |
-| `internal/dex` | Samsung Native DeX 调度器（`server/dexhelper` 回环 + 30 秒宽限 `Reattach`）、真实应用名称与 96x96 PNG 图标缓存（`ListAppsWithIcons`）、`SelectRoute` 及 `EvaluateTruth` 校验（`INV-06`；Miracast 已隐藏）；`HandoffSpec` / `Release` 把桌面交给增强协同守护进程 |
-| `internal/gui` | MyGo 保留式原生应用库、会话与伴侣宿主。`gui.json` 按手机保存收藏、最近启动与视图偏好，并记录当前选择。搜索支持名称与包名。设置、配对与诊断保留在主窗口。MyGo-UI 提供框架、标题按钮、过滤、滚动位置、配色、点击分流和挂载管理。MyGo-Helper 提供限量文件访问与原子写入。`Context.Post` 分发窗口更新，`Window.Update` 独立呈现 NV12。托盘与主窗口共享设备选择，通知快照和剪贴板历史仅存内存。 |
-| `locales` | 英文（`en`）与简体中文（`zh-Hans`）ARB 词条目录及生成访问器 |
-| `server/dexhelper` | UID 2000 助手负责三星 DeX 回环、应用图标、有限返回和伴侣守护进程。协议 4 新增手机本地授权与亮屏窗口，协议 3 只接受隔离应用显示。守护器监测任务，不重新启动任务或改变屏幕电源。 |
-| `server/appdisplay` | 仅供独立应用使用的 scrcpy 扩展。管理 Android 虚拟设备、显示、拓扑检查和单次启动限制。 |
-| `tools/fetchdeps` | 校验 scrcpy v5.0.1 二进制、源码归档及 protoc 36.2 的 SHA-256。 |
-| `tools/builddex` | 使用 Android 工具链构建 `androfuse-dex-helper.jar` 和 `androfuse-app-server.jar`。 |
-| `tools/buildapk` | 构建 `arm64-v8a` Android Companion APK：在 Windows 上补充 `gradlew.bat`（将 MyGo 的 `ORG_GRADLE_PROJECT_*` 属性转为 `-P` 参数）、优先使用 JDK 17，缺少 `lib/arm64-v8a/*.so` 时报错，并校验 `zipalign -c -P 16 4` |
-| `tools/sign` | Ed25519 发布密钥生成与辅助包签名命令行工具（`ANDROFUSE_SIGNING_KEY`，与 Kyokai 同格式） |
-| `tools/checkpe` | 校验所有 `.exe` 与 `.dll` 是否为目标原生 PE 机器码（`0xAA64` / `0x8664`，`INV-10`），并校验 `androfuse.exe` 使用 Windows GUI 子系统 |
-| `tools/icon` | 从 `resources/icon.svg` 渲染桌面、UI、托盘与 Android 自适应图标 PNG |
-| `tools/checkdocs` | 校验 `doc/en-us/` 与 `doc/zh-cn/` 的 1:1 结构镜像一致性 |
-| `tools/displayprobe` | 通过 ADB 单次只读采集逻辑显示、物理面板状态、电源组、窗口及输入焦点和虚拟设备关联，不执行控制操作或保存原始转储。 |
-| `core/androfuse-core` | Rust 2024 `cdylib`/`rlib` 核心库：C ABI v6、主机自检、内置 EasyTier 组网（`mesh.rs`，经上游 `easytier-ffi`）、`scrcpy v5.0.1` 协议、Media Foundation DXVA NV12 解码（`mf_video.rs`）、WASAPI 音频播放与麦克风采集（`wasapi_audio.rs`）及已隐藏的 Miracast 协议模块（`miracast.rs`） |
+| `cmd/androfuse` | 统一 MyGo 原生 UI 入口（Windows 启用 `mygo_nowebview`）、单实例锁、`androfuse://` URL 协议处理与桌面快捷方式 `--open-app` 分发。 |
+| `cmd/androfuse-svc` | 无头引擎命令行工具（`version`、`check [--json]`、`probe [--json]`、`run [--socket <path>]`）。 |
+| `internal/version` | 全局唯一版本号常量（`Version`），由单测强制与 `mygo.json` 保持一致。 |
+| `internal/core` | `androfuse_core` C ABI v6 的 `LoadLibraryEx` / `purego` 加载器、堆池化 FFI 输出槽位、零分配 `NV12Ring` 帧缓冲、`AudioPlayer` 与 `MicCapturer`。 |
+| `internal/localapi` | 同用户 `AF_UNIX` NDJSON 本地进程通信服务（`SIO_AF_UNIX_GETPEERPID` + Windows SID 对端身份校验），提供统一设备清单、租约回收与 `vm.*` 控制。 |
+| `internal/vm` | 按需下载的无头 Android 16 虚拟机配置与生命周期管理器（`%LOCALAPPDATA%\AndroFuse\vm`，ARM64 主机采用原生 `arm64-v8a`，x64 主机采用 `x86_64`）。 |
+| `internal/companion` | 桌面端与 Android 共用的 TLS 1.3 NDJSON 认证协议：会话绑定的 6 位 SAS 配对码（`ExportKeyingMaterial` + 乱序三选一确认）、160 位令牌、`mesh.join`、经校验的无线调试隧道、`daemon.open` / `daemon.ctrl` / `daemon.file` 增强协同串流、支持断点续传的 256 KiB 分片收件箱传输（`file.slice`）、SAF 只读共享文件夹浏览、会话级通知与内联回复及显式剪贴板同步。 |
+| `internal/androidhost` | Android 伴侣宿主服务、`companion.json` 持久化配置、Keystore 密封身份与组网凭据、sysfs 电池与温度探针、分级权限开关、`AndroFuseStandbyService` 待机协调、NSD `_adb-tls-*` 端口发现、本地 Binder 息屏窗口授权交接与三标签移动界面（主页、权限、安全）。 |
+| `internal/androidbridge` | 跨平台安全的 Go ↔ Kotlin 桥接层（`Power.kt`、`Daemon.kt`、`Sharing.kt`、`FolderPicker.kt`、`CompanionServices.kt`）：后台待机前台服务、电池优化状态检测、传输期活动租约、NsdManager 服务发现、`AndroFuseDaemonProvider` UID 2000/0 Binder 接收与 `Os.socketpair` `ParcelFileDescriptor` 零拷贝接管（`net.FileConn`）、`NotificationListenerService` + `RemoteInput`、`ClipboardManager` 及 SAF 目录选择器。 |
+| `internal/androidcore` | 打包并加载 `libandrofuse_core.so`（由 `scripts/build-android-core.sh` 构建）及提供 Android Keystore AES-GCM 密封（`Vault`）的 MyGo Kotlin 原生模块。 |
+| `internal/avbridge` | 手机摄像头本地回环令牌鉴权 MJPEG HTTP 服务（`127.0.0.1`）、Windows `MFCreateVirtualCamera` 能力探测及 TLS 1.3 加密 PC→Android 麦克风/画面上行桥接。 |
+| `internal/mcp` | 默认关闭的本机回环（`127.0.0.1`）HTTP JSON-RPC 2.0 MCP 服务，具备 30 分钟短期令牌、分工具白名单、界面交互审批钩子、紧急停止与脱敏审计日志。 |
+| `internal/mesh` | 内置于 `androfuse-core`、默认关闭的 EasyTier v2.7.2 用户态组网客户端（`no_tun`、仅限回环 TCP/KCP 端口转发、支持最多 8 个命名网络实例及紧凑的 `AF-<p|c>-<id> <name>` 节点识别）。 |
+| `internal/bundlesig` | Ed25519 辅助程序包清单（`bundle.json` + `bundle.sig`）签名与校验器。 |
+| `internal/adb` | 参数数组式 ADB 客户端：`%LOCALAPPDATA%\AndroFuse\platform-tools-staged` 内容哈希副本运行（防止应用更新时锁死安装目录）、按需 HTTPS 下载 `platform-tools`、分设备 `ForwardReuse` 转发复用、USB + TLS Wi-Fi 硬件序列号去重合并（`MergeDevices`）、mDNS TLS 发现与配对、`ProbeADB` 握手识别以及序列号/IP 脱敏。 |
+| `internal/sysproc` | Windows `CREATE_NO_WINDOW` 子进程属性辅助包（`HideConsole`），确保拉起 `adb`、`emulator` 或 `sdkmanager` 时绝不弹出控制台黑框。 |
+| `internal/lease` | 原子写入的 `leases.json` 崩溃恢复租约账本，按设备哈希追踪活跃的主屏镜像、虚拟显示与三星原生 DeX 会话。 |
+| `internal/scrcpy` | `scrcpy-server v5.0.1` 线协议帧解析、音视频会话管理、`androfuse-app-server.jar` `AFAPP2` 显示回执校验、按窗口隔离的键鼠/触控/缩放注入、分片 `MP4Recorder` 录屏、脱敏离线回放样本以及实测帧率与解码耗时统计。 |
+| `internal/dex` | Samsung Native DeX 调度器（`server/dexhelper` 脱离会话回环启动、30 秒宽限期 `Reattach` 续接及向增强协同移交的 `HandoffSpec`）、本地化应用信息与 `96x96` PNG 图标缓存（`ListAppsWithIcons`）、`AppGuard` 有限返回监督、`SelectRoute` 路由选择与 `EvaluateTruth` 真伪校验。 |
+| `internal/gui` | 保留式原生 MyGo 桌面应用库启动器、托盘快捷面板、多窗格工作区（停靠、分屏、弹出独立窗口）、协同页面（文件、通知、剪贴板）、三标签添加手机向导、设置面板、Windows `.lnk` 应用快捷方式生成器以及 `SessionWindow` Direct3D 11 NV12 视频呈现。 |
+| `locales` | 英文（`en`）与简体中文（`zh-Hans`）ARB 本地化词条目录及自动生成的访问代码（`catalog_gen.go`）。 |
+| `server/dexhelper` | 洁净室实现的 Java UID 2000 `app_process` 辅助器（`probe`、`apps`、`serve`、`attach`、`recover`、`appguard`、`daemon` 协议 4），驱动 `SemWifiDisplayConfig` 回环、防崩溃的资源优先图标渲染、有限返回任务栈检测与零空闲唤醒的增强协同 Binder 守护进程。 |
+| `server/appdisplay` | 专用于独立应用窗口的 `scrcpy` 显示扩展，负责 `VirtualDeviceManager` 本地关联注册、隔离 `DisplayGroup` 拓扑校验、亮屏解锁交互窗口回退检查与单次启动包门控。 |
+| `tools/fetchdeps` | 下载并以固定 SHA-256 校验 `scrcpy-server-v5.0.1`、`scrcpy-source-v5.0.1.zip` 与构建期 `protoc` 36.2 至 `.dev/cache/`；`-check-upstream` 检查是否有更新的 EasyTier 正式版。 |
+| `tools/builddex` | 将 `server/dexhelper` 编译打包为 `build/androfuse-dex-helper.jar`，并基于经校验的 `scrcpy` v5.0.1 源码包与 `server/appdisplay` 构建 `build/androfuse-app-server.jar`。 |
+| `tools/buildapk` | 构建 `arm64-v8a` Android 伴侣 APK：自动定位 JDK 17、在 Windows 上转发 `gradlew.bat` 属性、校验原生 `.so` 库存在性并执行 16 KB 页对齐 `zipalign` 检查。 |
+| `tools/sign` | Ed25519 发布密钥生成与辅助程序包清单签名命令行工具（`ANDROFUSE_SIGNING_KEY`）。 |
+| `tools/checkpe` | 校验所有交付 `.exe` 与 `.dll` 是否匹配目标原生 PE 机器码（`0xAA64` 或 `0x8664`），并验证 `androfuse.exe` 使用 Windows GUI 子系统。 |
+| `tools/icon` | 将 `resources/icon.svg` 渲染为 Windows `.ico`、界面图标、系统托盘图标与 Android 自适应图标 PNG 资产。 |
+| `tools/checkdocs` | 校验 `doc/en-us/` 与 `doc/zh-cn/` 的 1:1 结构一致性（文件列表、标题数、表格行数与围栏代码块）。 |
+| `tools/displayprobe` | 只读的一次性 ADB 诊断工具，汇总逻辑显示、物理面板电源状态、电源组、窗口与输入焦点、虚拟设备归属及活跃唤醒锁快照。 |
+| `core/androfuse-core` | Rust 2024 `cdylib`/`rlib` 核心库：C ABI v6、原生主机自检、内嵌 EasyTier v2.7.2 用户态组网（`mesh.rs`）、`scrcpy v5.0.1` 帧解析、独立加锁的 Media Foundation DXVA NV12 解码器（`mf_video.rs`）、共享模式 WASAPI 播放与麦克风采集（`wasapi_audio.rs`）及已禁用的参考 Miracast 编解码模块（`miracast.rs`）。 |
 
-## 传输与恢复
+## 桌面界面、应用库与伴侣生命周期
 
-`UnifiedDevice` 按 `ro.serialno` 的哈希合并 USB 和无线传输（`INV-02`）。桌面可在 30 秒宽限期内重新连接已暂存的 DeX 回环会话。独立应用重连需取得新的显示回执。窗口丢弃旧会话排队的画面并忽略迟到的回调。如果串流在解码达到指定帧数前结束，`Session.WaitDecoded` 返回错误。
+- **保留式原生外壳与托盘快捷面板**：桌面视图基于 `MyGo-UI` 响应式信号单次挂载，后台状态变更通过 `Context.Post` 投递，解码后的 NV12 视频帧通过 `Window.Update` 独立上屏。在 Windows 上，单击系统托盘图标会在图标所在显示器的工作区内弹出或收起原生快捷面板（关闭时自动解绑信号订阅），双击恢复主窗口，右键打开原生菜单。主窗口与快捷面板实时共享当前选中的手机、收藏列表（`gui.json`）、最近打开的应用和已开启的窗口。
+- **桌面快捷方式与并发启动合并**：Windows `.lnk` 桌面快捷方式保存绑定单台已记住手机与单个应用包名的 32 位十六进制本地摘要（`--open-app=<id>`），若 30 秒内无匹配的在线应用清单则自动过期，且绝不覆盖桌面已有同名快捷方式。针对同一手机同一应用的重复启动请求会合并复用正在建立的会话，不同应用与不同手机之间互不阻塞。
+- **息屏权限注册与应用显示策略**：在符合条件的 Android 14+ 手机上确认伴侣配对码时，手机端在完成 TLS 配对的同时经本地 Binder 向 UID 2000 守护进程一并授权 `VirtualDeviceManager` 应用串流关联（若守护进程在配对后才连接也会在内存有效期内自动完成交接；任何网络请求均无法凭空发起窗口授权）。持有有效关联回执的手机使用独立显示组（`DisplayGroup > 0`）开启息屏隔离窗口；无关联回执的手机在亮屏且解锁状态下开启普通虚拟应用显示，手机锁屏或休眠时自动关闭该显示，且桌面端绝不会擅自拉起主屏镜像。
+- **易失性协同数据与即时权限撤销**：通知同步仅在当前会话手动开启后按 15 秒周期拉取活跃快照，已读标记仅保留在本地，内联回复内容绝不写入日志。剪贴板历史最多在内存中保留 10 条显式共享的文本。只读共享文件夹采用独立于 16 MiB 断点续传收件箱的临时 SAF 句柄。一旦手机端关闭某项权限，桌面端在下一次状态同步时立即中止对应请求并清空内存快照；忘记手机会清除其应用偏好、取消传输并丢弃快照（点击撤销可恢复设备记录与应用收藏，但不会恢复已清空的通知草稿或剪贴板文本）。
 
-可选伴侣报告 `_adb-tls-connect._tcp` 的动态端口变化，可通过认证 TLS 转发已附着的 UID 2000 守护进程的视频、控制与音频流。传输可经由可达的局域网、用户 VPN 或内置用户态 EasyTier 网络。硬件已测路径见[平台记录](platform-notes.md)。
+## 传输路由与故障恢复
 
-## FFI 边界
+`UnifiedDevice` 通过 `ro.serialno` 硬件哈希将同一台物理设备的 USB ADB、加密 TLS Wi-Fi ADB（`_adb-tls-connect._tcp`）与伴侣通道合并为单一设备身份（首次通过跨网络配对的 `mesh:<devID>` 临时记录及已缓存图标会在连上 ADB 后无损迁移合并）。桌面端按 **USB** → 局域网 **TLS Wi-Fi ADB** → 已认证**伴侣通道**（其中局域网直连 `WifiIPv4` 优先于 EasyTier 回环转发）的顺序择优连接。
 
-Windows 每个解码器使用独立锁。查找句柄时只在复制 `Arc` 时短暂持有注册表锁，Media Foundation 送帧和 NV12 读取期间不会以该锁阻塞其他窗口的创建或释放。关闭时立即移除句柄，已开始的调用在返回前保留对应实例。线协议和 C ABI 不变。
+配对过程本身绝不改动用户的无线调试开关状态。仅当用户在桌面端主动开启默认关闭的**增强 Wi-Fi 安全性**设置时，桌面端才会在确认存在独立于 ADB 转发的已认证局域网或跨网络伴侣路由、已连接协议 4 守护进程且当前无活跃无线会话/配对/传输的前提下，请求手机关闭无线调试；关闭该设置绝不会反向开启手机调试功能。
 
-`androfuse-core` 导出带版本校验的 C ABI（`androfuse_abi_version() -> u32`，当前为 `6`）：
+传输链路中断时，Samsung Native DeX 会话可在 30 秒宽限期内重新附着到脱离 ADB 会话存活的 `dexhelper serve` 回环实例（或在拔掉 USB 线后平滑移交至伴侣增强协同）。独立应用窗口在重连时必须重新校验新的 `AFAPP2` 会话代际回执，并立即丢弃旧会话残留的缓冲帧与延迟回调。
 
-| 导出函数 | 作用 |
+## FFI
+
+`androfuse-core` 导出带版本号的 C ABI（`androfuse_abi_version() -> u32`，当前版本为 `6`）。解码器句柄通过仅在克隆 `Arc` 期间短暂持有的注册表锁指向各自独立加锁的解码器实例，因此打开、送帧或关闭任意一个窗口均不会阻塞其他并发窗口的视频解码：
+
+| 导出符号 | 功能说明 |
 |---|---|
-| `androfuse_abi_version() -> u32` | 返回 ABI 版本号（`6`）；Go 侧不匹配则拒绝加载 |
-| `androfuse_start(json, len, *out, *out_len) -> i32` | 以 `{version, state_dir, profile?}` 初始化核心库 |
-| `androfuse_call(json, len, *out, *out_len) -> i32` | 分发 `{method, params}` 请求（`status`、`diagnostics.self_check`、`miracast.test_sink`、`mesh.start`、`mesh.stop`、`mesh.status`） |
-| `androfuse_free(ptr, len)` | 释放 `androfuse_start` / `androfuse_call` 分配的响应缓冲区 |
-| `androfuse_stop()` | 停止核心库、销毁活跃解码器、音频播放器、麦克风采集器与 Miracast 会话并清理内存状态 |
-| `androfuse_decoder_open(codec_id, w, h, *out_handle) -> i32` | 打开 Media Foundation H.264/HEVC 解码器（优先 `MF_SA_D3D11_AWARE` 硬解） |
-| `androfuse_decoder_push(handle, data, len, pts_us, flags) -> i32` | 送入 Annex-B 帧单元（`flags` 第 0 位为不连续标记，第 1 位触发立即 drain） |
-| `androfuse_decoder_pull_nv12(handle, dst, dst_cap, *out_meta) -> i32` | 将解码后 NV12 平面写入调用方环形缓冲区（`0` 成功、`1` 需扩容、`2` 需更多输入） |
-| `androfuse_decoder_close(handle)` | 关闭解码器句柄并释放 Media Foundation / D3D11 资源 |
-| `androfuse_miracast_start(rtsp_port, *out_handle) -> i32` | 运行期已隐藏禁用（依赖未公开 `WlanNotifyVsIeProviderInt` 接口） |
-| `androfuse_miracast_poll_nv12(handle, dst, dst_cap, *out_meta, *out_state) -> i32` | 拉取解码后 Miracast NV12 平面（已隐藏禁用） |
-| `androfuse_miracast_input(handle, action, x_norm, y_norm) -> i32` | 发送 UIBC `GENERIC` 指针控制包（已隐藏禁用） |
-| `androfuse_miracast_stop(handle)` | 关闭已打开的 Miracast 句柄（已隐藏禁用） |
-| `androfuse_audio_open(sample_rate, channels, *out_handle) -> i32` | 打开共享模式 WASAPI PCM 播放流（`48000 Hz` 双声道 s16le） |
-| `androfuse_audio_push_pcm(handle, data, len) -> i32` | 将交错 s16le PCM 音频帧写入有界 WASAPI 环形缓冲区 |
-| `androfuse_audio_close(handle)` | 关闭 WASAPI 音频播放器句柄并回收渲染线程 |
-| `androfuse_mic_open(sample_rate, channels, *out_handle) -> i32` | 打开共享模式 WASAPI 麦克风 PCM 采集流（`48000 Hz` 单/双声道 s16le） |
-| `androfuse_mic_read_pcm(handle, dst, dst_cap, *out_len) -> i32` | 从 WASAPI 采集缓冲区复制捕获的 s16le PCM 字节至 `dst` 并写入 `*out_len` |
+| `androfuse_abi_version() -> u32` | 返回当前 ABI 版本号（`6`）；Go 端检测到版本不匹配时拒绝加载 |
+| `androfuse_start(json, len, *out, *out_len) -> i32` | 使用 `{version, state_dir, profile?}` 初始化核心库 |
+| `androfuse_call(json, len, *out, *out_len) -> i32` | 分发 `{method, params}` 控制调用（`status`、`diagnostics.self_check`、`miracast.test_sink`、`mesh.start`、`mesh.stop`、`mesh.status`） |
+| `androfuse_free(ptr, len)` | 释放由 `androfuse_start` / `androfuse_call` 分配的响应缓冲区 |
+| `androfuse_stop()` | 停止核心库，销毁活跃的解码器、音频播放器、麦克风采集器与组网实例并清空内存状态 |
+| `androfuse_decoder_open(codec_id, w, h, *out_handle) -> i32` | 打开优先启用 `MF_SA_D3D11_AWARE` 硬件加速的 Media Foundation H.264/HEVC 解码器 |
+| `androfuse_decoder_push(handle, data, len, pts_us, flags) -> i32` | 提交一个 Annex-B 访问单元（`flags` 第 0 位：流不连续，第 1 位：排空缓冲区） |
+| `androfuse_decoder_pull_nv12(handle, dst, dst_cap, *out_meta) -> i32` | 将解码后的平面 NV12 帧拷入调用方环形缓冲区（`0` 成功，`1` 需扩容缓冲区，`2` 需继续送入数据） |
+| `androfuse_decoder_close(handle)` | 立即移除解码器句柄，并在当前进行中的调用返回后释放 Media Foundation / D3D11 资源 |
+| `androfuse_miracast_start(rtsp_port, *out_handle) -> i32` | 运行期已禁用（依赖未公开的 `WlanNotifyVsIeProviderInt` Windows 接口） |
+| `androfuse_miracast_poll_nv12(handle, dst, dst_cap, *out_meta, *out_state) -> i32` | 运行期已禁用 |
+| `androfuse_miracast_input(handle, action, x_norm, y_norm) -> i32` | 运行期已禁用 |
+| `androfuse_miracast_stop(handle)` | 若句柄存在则清理（运行期已禁用） |
+| `androfuse_audio_open(sample_rate, channels, *out_handle) -> i32` | 打开共享模式 WASAPI PCM 音频播放器（`48000 Hz`，立体声 `s16le`） |
+| `androfuse_audio_push_pcm(handle, data, len) -> i32` | 将交错排列的 `s16le` PCM 音频帧推入有界 WASAPI 环形缓冲区 |
+| `androfuse_audio_close(handle)` | 关闭 WASAPI 音频播放器并回收渲染线程 |
+| `androfuse_mic_open(sample_rate, channels, *out_handle) -> i32` | 打开共享模式 WASAPI 麦克风 PCM 采集流（`48000 Hz`，单声道/立体声 `s16le`） |
+| `androfuse_mic_read_pcm(handle, dst, dst_cap, *out_len) -> i32` | 将已采集的 `s16le` PCM 字节拷入调用方缓冲区 `dst` 并将字节数写入 `*out_len` |
 | `androfuse_mic_close(handle)` | 关闭 WASAPI 麦克风采集句柄并回收采集线程 |
 
-在 Windows 上，`internal/core` 使用 `LoadLibraryEx(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)` 按绝对路径加载 `androfuse_core.dll`。响应槽位通过堆上 `sync.Pool` 分配，防止 Go 协程栈迁移导致指针失效。
+在 Windows 上，`internal/core` 使用绝对路径配合 `LoadLibraryEx(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)` 安全加载 `androfuse_core.dll`。C 调用的输出指针槽位统一存放在堆内存 `sync.Pool` 中，确保 Go 协程栈扩容绝不会导致跨 FFI 指针失效。
 
 ## 状态目录
 
-| 路径 | 用途 |
+| 路径 | 存放内容 |
 |---|---|
-| `%APPDATA%\AndroFuse\`（`AndroFuse-<profile>`） | 用户级界面偏好（`gui.json`）、已记住的设备（`devices.json`，伴侣令牌经 DPAPI 密封）与运行日志（`logs/`） |
-| `%LOCALAPPDATA%\AndroFuse\` | 设备配置、DPAPI 加密凭据与虚拟显示租约账本（`leases.json`） |
-| `%LOCALAPPDATA%\AndroFuse\vm\` | 按需下载的可选内建 Android 虚拟机（`sdk/` 与 `avd/`），支持通过虚拟机管理器一键清理 |
+| `%APPDATA%\AndroFuse\`（`AndroFuse-<profile>`） | 当前用户的界面偏好（`gui.json`）、记住的手机列表（`devices.json`，伴侣令牌与组网密钥经 Windows DPAPI 加密密封）、`96x96` 应用图标缓存（`icon-cache/`）及脱敏日志（`logs/`） |
+| `%LOCALAPPDATA%\AndroFuse\` | 内容哈希隔离的 `platform-tools` 运行副本（`platform-tools-staged/`）与虚拟显示原子租约账本（`leases.json`） |
+| `%LOCALAPPDATA%\AndroFuse\vm\` | 可选按需下载的无头 Android 16 虚拟机（`sdk/` 与 `avd/`），可通过设置面板或 VM 管理器完整清理 |
+
+## 全局工程不变量
+
+- **`INV-01` — 三模式并存零人为互斥**：只要手机硬件编码器余量允许，Samsung DeX、手机镜像与独立应用窗口可同时运行；达到编码通道上限时给出明确提示，避免静默黑屏。
+- **`INV-02` — 单设备多传输集中仲裁**：同一台物理手机的 USB ADB、加密 Wi-Fi ADB 与伴侣通道共享统一的硬件身份、复用的 `adb forward` 转发项与会话注册表。
+- **`INV-03` — 崩溃安全的虚拟显示租约账本**：每次创建虚拟显示、原生 DeX 回环或端口转发前均先持久化记录到 `leases.json`，并在正常关闭、断线或进程重启恢复时自动清理残留。
+- **`INV-04` — 零分配原生 GPU 视频路径**：视频经 Media Foundation / DXVA 解码后直接写入可复用 NV12 缓冲区并交由 Direct3D 11 `ui.Bitmap.UpdateYUV` 渲染，全程零 WebView/JS 转发、热路径零每帧堆分配。
+- **`INV-05` — 诚实的实时性能遥测**：目标分辨率与帧率上限绝不伪装成承诺值；标题栏始终展示实际协商分辨率、实测帧率（静止画面无新帧时真实归零）及软/硬件解码状态。
+- **`INV-06` — 严格区分真伪 DeX**：绝不将普通虚拟显示冒充为完整 Samsung DeX；`EvaluateTruth` 校验三星设备身份与 `SemWifiDisplayConfig` 桌面归属，非原生 DeX 路径一律明确标注为 **Android 桌面模式**。
+- **`INV-07` — 加密无线优先与最小暴露面**：无线连接优先采用 TLS 无线调试与 TLS 1.3 伴侣通道；明文 `adb tcpip` 默认禁用；跨网络 EasyTier（`no_tun`）、本机助手（MCP）与**增强 Wi-Fi 安全性**均默认关闭、按需显式开启。
+- **`INV-08` — 凭据本地密封与诊断脱敏**：配对令牌与网络密钥经 Windows DPAPI 或 Android Keystore 本地加密密封，绝不写入日志；导出的诊断日志默认脱敏设备序列号、非回环 IP 与密钥。
+- **`INV-09` — 零 Root 与严守系统安全边界**：全程无需 Root，绝不绕过 `FLAG_SECURE`、DRM 或 Android 权限沙箱；伴侣各项协同能力在手机端独立授权、随时可关。
+- **`INV-10` — 原生 ARM64 与 x64 对等交付**：Windows `arm64`（`0xAA64`）与 `amd64`（`0x8664`）安装包交付经 `tools/checkpe` 校验的纯原生 PE 二进制，并在运行期主动检测 WOW64 模拟转译。
+- **`INV-11` — 基础模式零 APK 依赖**：有线 USB 与加密 Wi-Fi ADB 下的手机镜像、Samsung Native DeX、摄像头串流及亮屏解锁应用窗口无需安装伴侣 APK 即可完整工作。
+- **`INV-12` — 窗口级输入焦点隔离**：键盘、鼠标指针与滚轮事件严格路由至当前激活窗口对应的 `display_id` / 会话，并提供 `Ctrl+Alt+Esc` 紧急释放组合键。
+- **`INV-13` — 开源许可证与洁净室合规**：完整保留所有上游署名与许可证文本，严禁复制或重分发任何商业闭源软件的代码、字节码或资源。

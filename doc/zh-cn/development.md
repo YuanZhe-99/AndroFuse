@@ -1,75 +1,60 @@
 # 开发指南
 
-## 环境要求
+AndroFuse 支持在 Windows（`x64` 与 `ARM64`）开发机上原生编译运行，同时支持在 Windows 与 Linux 环境下构建 Android UID 2000 设备端辅助包及 `arm64-v8a` Android 伴侣（Companion）APK。
 
-- **Go**：`1.27.5`（桌面端纯 Go 构建，`CGO_ENABLED=0`）
-- **MyGo**：`github.com/egoist/mygo v1.0.0-beta.15`（通过 `go tool mygo` 调用）。2026-12-23 尚无 1.0.0 正式标签。桌面和伴侣使用保留式视图，各窗口单独持有信号。
-- **Rust**：`1.99.1`（`rust-toolchain.toml`），含 `rustfmt`、`clippy` 与 `cargo-deny`
-- **Windows 工具链**：Visual Studio / MSVC（支持 `aarch64-pc-windows-msvc` 与 `x86_64-pc-windows-msvc`）
-- **Android** 需要 JDK 17、SDK 平台 36、Build Tools 36.0.0（AIDL 和 D8）、Gradle 使用的 35.0.0 和 arm64-v8a 对应的 NDK 29.0.14206865。
+## 环境前置要求
 
-## 常用命令
+- **Go 1.27.5+**（`go.mod`，桌面端采用 `CGO_ENABLED=0` 纯 Go 构建）。MyGo（`github.com/egoist/mygo v1.0.0-beta.15`）已声明为 Go 工具依赖，直接通过 `go tool mygo` 调用。
+- **Rust 1.99.1+**（`rust-toolchain.toml`，2024 edition），并安装 `rustfmt`、`clippy` 与 `cargo-deny`。
+- **Windows C/C++ 与 LLVM 工具链**：安装包含 `aarch64-pc-windows-msvc` 与 `x86_64-pc-windows-msvc` 目标的 Visual Studio Build Tools，并将与当前编译主机架构一致的 LLVM `clang.exe`（ARM64 主机为 `VC\Tools\Llvm\ARM64\bin`，x64 主机为 `VC\Tools\Llvm\x64\bin`）加入 `PATH`（编译内嵌 EasyTier 所依赖的 `ring` 所需）。若需在本地打包 Windows `.exe` 安装程序，还需安装 NSIS（`makensis`）。
+- **Android 工具链**（构建 `tools/builddex` 与伴侣 APK 所需）：JDK 17、Android SDK Platform 36、Build Tools `36.0.0`（含 AIDL 与 D8）及 `35.0.0`（供 Gradle 工程使用），以及 NDK `29.0.14206865`（`aarch64-linux-android`）。
+
+## 常用开发与验证命令
 
 ```bash
-# Generate PNG icons from resources/icon.svg
+# Generate desktop, UI, tray, and Android adaptive PNG/ICO icons from resources/icon.svg
 go run ./tools/icon
 
-# Download and SHA-256 verify scrcpy-server-v5.0.1 and the build-time protoc 36.2 into .dev/cache/
+# Download and SHA-256 verify scrcpy v5.0.1 binary/source and build-time protoc 36.2 into .dev/cache/
 go run ./tools/fetchdeps
 
-# Report whether EasyTier has a newer release than the embedded pin (exit code 2 if so)
+# Check whether EasyTier has a newer stable release than the embedded pin (exit code 2 if newer)
 go run ./tools/fetchdeps -check-upstream
 
-# Compile the helper and dedicated app server into build/
+# Compile server/dexhelper and server/appdisplay into build/androfuse-dex-helper.jar and build/androfuse-app-server.jar
 go run ./tools/builddex
 
-# Regenerate i18n Go catalog accessors after editing locales/*.json
+# Regenerate Go i18n accessors after editing locales/*.json
 go tool mygo generate
 
-# Build the Rust core library (debug/release); on Windows ARM64, put LLVM clang on PATH first
-# Use the Visual Studio VC/Tools/Llvm/ARM64/bin directory for the native compiler.
+# Build the Rust core library (debug or --release); ensure architecture-matched LLVM clang.exe is on PATH
 cargo build --manifest-path core/Cargo.toml --workspace
 
-# Build the Android core (embedded EasyTier) into the androidcore native module before building the APK
+# Build the Android ARM64 Rust core and Companion APK
 bash scripts/build-android-core.sh arm64-v8a
 go run ./tools/buildapk
 
-# Package the native GUI, service, core, both device servers and the matching Companion.
+# Package native Windows builds (GUI, headless engine, core DLL, device JARs, platform-tools, and Companion APK)
 bash scripts/build.sh windows/amd64 windows/arm64
 
-# Build and launch the interactive desktop client into build/
+# Quick local desktop binary build into build/ for interactive testing
 Copy-Item core/target/debug/androfuse_core.dll build/androfuse_core.dll
 go build -tags mygo_nowebview -ldflags=-H=windowsgui -o build/androfuse.exe ./cmd/androfuse
 
-# Run host self-check and ADB / Samsung DeX capability probes
+# Run host self-check and connected ADB / Samsung DeX capability probes
+go run ./cmd/androfuse-svc check --json
 go run ./cmd/androfuse-svc probe --json
 
-# Start an Android Emulator (AVD) for offline ADB mirror, independent app windows, and fallback work
-emulator -avd Pixel_9a_API_36
-
-# Run the isolated display check on a dedicated authorized phone with all panels already off.
-$env:CGO_ENABLED="0"
-$env:ANDROFUSE_LIVE_DEVICE="1"
-go test -count=1 -v -run '^TestLiveAppWindowScreenOffAndBoundedBack$' ./internal/dex
-Remove-Item Env:ANDROFUSE_LIVE_DEVICE
-
-# Reproduce the USB↔Wi-Fi handoff path by dropping the phone's TLS Wi-Fi transport (PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v -run TestLiveDeXSurvivesTransportDrop ./internal/dex
-
-# First pairing and mesh hand-over on a phone or emulator (select the matching code on the phone)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_COMPANION="emulator-5554"; go test -v -run TestLiveCompanionPairAndMeshJoin ./internal/gui
-
-# A direct ADB session leaves the Enhanced mode daemon's scrcpy-server copy in place (PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_SERIAL="emulator-5554"; go test -v -run TestLiveADBSessionKeepsDaemonServer ./internal/scrcpy
-
-# Enhanced mode daemon on an emulator: pairing (codes tapped automatically), mirror with sound, app window, copy restore,
-# Wireless debugging off and a Companion update by the daemon (run tools/buildapk first; adb unroot; PowerShell)
-$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_EMULATOR="1"; go test -v -run TestLiveEmulatorDaemon$ ./internal/dex
-
-# Render every view in both languages and appearances and keep the frames as PNGs
+# Render all desktop and mobile views across en / zh-Hans and light / dark themes into PNG snapshots
 $env:CGO_ENABLED="0"; $env:SCREENSHOT_DIR="$PWD\.dev\shots"; go test -run TestViewsRender ./internal/gui
 
-# Run full offline verification gate
+# Run gated live integration tests (PowerShell examples; requires an emulator or authorized test phone)
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_EMULATOR="1"; go test -v -run '^TestLiveEmulatorDaemon$' ./internal/dex
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_COMPANION="emulator-5554"; go test -v -run TestLiveCompanionPairAndMeshJoin ./internal/gui
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -count=1 -v -run '^TestLiveAppWindowScreenOffAndBoundedBack$' ./internal/dex
+$env:CGO_ENABLED="0"; $env:ANDROFUSE_LIVE_DEVICE="1"; go test -v -run TestLiveDeXSurvivesTransportDrop ./internal/dex
+
+# Full offline verification gate
 gofmt -l cmd internal tools
 go vet ./...
 CGO_ENABLED=0 go test ./...
@@ -83,16 +68,20 @@ cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisorie
 go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 ```
 
-## 独立应用显示快照
+> **关于 `go.work` 的提示**：如果上级目录存在用于多仓库联调的本地 `go.work` 文件，在单独运行本仓验证门禁与 `tools/*` 命令时请先设置 `GOWORK=off`。
 
-`go run ./tools/displayprobe` 对当前 ADB 目标做一次只读采样。多条传输并存时，在进程环境中设置 `ANDROID_SERIAL`，或用 `-t` 指定 `adb devices -l` 中的数字传输 ID。用 `-adb` 选择可执行文件。在启动前、首帧后、输入或缩放后以及关闭后分别采集。离线解析测试使用 `go test ./tools/displayprobe`。
+## 独立应用显示拓扑快照
 
-JSON 记录采集时间区间。各服务依次采集，期间可能发生状态切换。缺失字段表示未知。SurfaceFlinger 电源模式与适配器标志掩码分别列出，不按下标映射显示 ID。仅汇总能识别字段的活跃屏幕锁和 CPU 锁。应对照各物理屏的 `state` 与 `committedState`、每个电源组和实际解码帧变化。单次采样无法排除闪亮，需结合限时 logcat 与外部光传感器。原始数据和所有对照轨迹均保存在仓库外。
+`go run ./tools/displayprobe` 可从当前连接的 ADB 目标设备采集一次只读的 JSON 诊断快照，不执行任何控制修改，也不会在磁盘落盘原始系统转储文件：
 
-## 发布签名
+- 当同一设备存在多条在线传输通道时，可通过环境变量 `ANDROID_SERIAL` 或 `-t <transport-id>`（来自 `adb devices -l`）指定目标通道，必要时可用 `-adb <path>` 指定 `adb` 可执行文件路径。
+- 排查显示组与息屏行为时，建议分别在启动前、首帧解码后、输入或 `TYPE_RESIZE_DISPLAY` 缩放后以及关闭会话后各采集一次快照（`go test ./tools/displayprobe` 可运行离线解析器单元测试）。
+- 输出 JSON 汇总了采集时间区间、逻辑显示与 `DisplayGroup` 归属、`PowerGroup` 唤醒状态、物理面板 `state` 与 `committedState`、窗口与输入焦点、`VirtualDeviceManager` 虚拟设备成员关系以及活跃的屏幕/CPU 唤醒锁。由于各系统服务转储按顺序依次读取，正在发生的电源切换可能跨越单次采样边界；SurfaceFlinger 电源模式列表与适配器标志掩码均为独立列表，不与逻辑显示 ID 按下标一一对应。实机采集的原始对比数据请保存在仓库外部目录。
 
-Android 伴侣 APK 使用固定的发布密钥库签名（PKCS12，别名 `androfuse`，RSA 4096，证书 SHA-256 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`）。`ci.yml` 与 `release.yml` 从仓库机密 `ANDROFUSE_ANDROID_KEYSTORE`（base64）、`ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`、`ANDROFUSE_ANDROID_KEY_ALIAS`、`ANDROFUSE_ANDROID_KEY_PASSWORD` 读取；密钥库与口令另存于维护者的私有数据仓库，永不提交到本仓库。切勿重新生成：Android 会拒绝用不同密钥签名的更新。本机构建（`go run ./tools/buildapk`）仍使用调试签名，安装发布版前需先卸载调试版。
+## 发布签名说明
 
-Windows 发布包有两重签名，两把密钥均为 Ed25519，保存在维护者的私有数据仓库：`MYGO_UPDATER_PRIVATE_KEY` 为 MyGo 更新签名（公钥即 `mygo.json` 中的 `updates.publicKey`；已安装的应用只接受用它签名的更新，切勿重新生成），`ANDROFUSE_SIGNING_KEY` 为辅助程序包签名（`bundle.json` + `bundle.sig`，`tools/sign`）。发布流程先构建 APK，再把它下载到 `resources/windows/companion/`，因此每个 Windows 安装包都在 `androfuse.exe` 旁的 `companion/` 中附带同版本伴侣；`scripts/build.sh` 在 `build/AndroFuse-<版本>-android-arm64.apk` 存在时也会这样做。`scripts/build.sh` 还会把固定 SHA-256 的 `scrcpy-server-v5.0.1` 放在 `androfuse.exe` 旁（`.dev/cache/` 中没有时先运行 `tools/fetchdeps`），把 `androfuse-dex-helper.jar` 放进 `bin/`，缺少任一项即构建失败：没有它们，安装后的 AndroFuse 无法显示任何手机画面。
-
-`tools/fetchdeps` 同时校验源码归档。`tools/builddex` 使用该归档和 `server/appdisplay/` 中的版本化扩展，在 `build/` 中构建专用应用服务端。打包时两个 JAR 都放入 `bin/`。更换工具链前应核对构建输出的 SHA-256 与桌面和守护进程的固定值。仅在已授权且所有物理屏都关闭的手机上运行独立窗口实测，`ANDROFUSE_TEST_APP` 用于选择测试包。
+- **Android 伴侣 APK**：在 CI（`ci.yml` 与 `release.yml`）中使用固定的 RSA-4096 PKCS12 正式签名密钥库签名（`alias: androfuse`，证书 SHA-256 指纹为 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`），由 GitHub Secrets（`ANDROFUSE_ANDROID_KEYSTORE`、`ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`、`ANDROFUSE_ANDROID_KEY_ALIAS`、`ANDROFUSE_ANDROID_KEY_PASSWORD`）注入。严禁重新生成该密钥库，否则 Android 系统会拒绝覆盖升级旧版伴侣应用。本地运行 `go run ./tools/buildapk` 生成的 APK 使用标准 Android 调试签名，切换安装正式发布版前需先卸载调试签名版。
+- **Windows 安装包与辅助程序包**：由存放在 GitHub Secrets 中的两把独立 Ed25519 私钥分别签名：
+  - `MYGO_UPDATER_PRIVATE_KEY` 用于签发 MyGo 自动更新包（对应 `mygo.json` 中的公钥 `updates.publicKey`）。
+  - `ANDROFUSE_SIGNING_KEY` 用于通过 `tools/sign` 签发 `bin/` 辅助程序目录清单（`bundle.json` + `bundle.sig`）。
+- **打包完整性强校验**：`scripts/build.sh` 会将同版本伴侣 APK 放入 `companion/`（若已构建）、将精简版 Google 官方 `platform-tools` 放入 `platform-tools/`、将固定 SHA-256 的 `scrcpy-server-v5.0.1` 置于 `androfuse.exe` 同级目录，并将 `androfuse-dex-helper.jar` 与 `androfuse-app-server.jar`（连同 `licenses/scrcpy-LICENSE.txt`）一并打包进 `bin/`；任何必需设备端组件缺失或摘要不匹配都会立即终止构建。

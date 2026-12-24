@@ -1,56 +1,75 @@
-# 术语翻译表
+# 翻译与术语指南
 
-AndroFuse 文档（`doc/en-us/` → `doc/zh-cn/`）的权威英文→简体中文术语对照表。
+## 1. 适用范围
+
+`doc/en-us/` 是 AndroFuse 的权威英文文档目录，`doc/zh-cn/` 是其完整的简体中文镜像。软件界面文案独立存放在 ARB 本地化词条目录中（`locales/en.json` 与 `locales/zh-Hans.json`，通过代码生成编译为 `locales/catalog_gen.go`）。
+
+## 2. 结构一致性要求
+
+`doc/` 下的每个语种目录必须包含完全一致的 Markdown 文件集合，且每个对应文件的标题数量、表格总行数以及围栏代码块内容必须完全一致。本地验证与 CI 均通过 `go run ./tools/checkdocs` 自动强制执行该检查。
+
+## 3. 保持原样不翻译的内容
+
+源代码、命令行命令与参数、文件路径、JSON/TOML 键名、Go/Rust/Java/Kotlin 包名与标识符、工程不变量编号（`INV-01`–`INV-13`）、版本号、产品与项目专有名词（`AndroFuse`、`MyGo`、`MyGo-UI`、`MyGo-Helper`、`EasyTier`、`scrcpy`、`Samsung DeX`、`One UI`）以及线协议令牌（`AFAPP2`、`AFDEX1`、`daemon.open` 等）一律保持英文原样。
+
+## 4. 写作风格
+
+面向普通用户与外部开发者编写自然、地道、易读的中文说明，避免生硬的逐词直译。中文正文使用标准全角标点，保持技术表述严谨客观，严禁混入面向维护者的进度汇报、调试日记或实验流水账口吻。
+
+## 5. 术语对照表
 
 | 英文 | 简体中文 | 说明 |
 |---|---|---|
+| user guide | 用户指南 | 面向普通用户的任务导向指南（`user-guide.md`） |
 | Samsung DeX Desktop | Samsung DeX 桌面 | 原生三星 DeX 完整桌面工作区 |
-| Android Phone Mirroring | Android 手机镜像 | 主屏幕（`display 0`）投屏与控制 |
-| Independent App Windows | 独立 APP 窗口 | 基于虚拟显示的每应用独立 Windows 原生窗口 |
+| Android desktop mode | Android 桌面模式 | 非 DeX 设备上的虚拟显示桌面回退方案，绝不称作 DeX |
+| Android Phone Mirroring / Phone screen | Android 手机镜像 / 手机屏幕 | 手机主屏幕（`Display 0`）投屏与操控 |
+| Independent App Windows / App window | 独立应用窗口 / 应用窗口 | 基于虚拟显示的每应用独立无边框 Windows 原生窗口 |
+| Apps (launcher) | 应用（应用库） | 支持搜索、收藏、最近使用与桌面快捷方式的主窗口应用库 |
+| Quick panel | 快捷面板 | Windows 系统托盘图标单击弹出的原生浮层 |
 | Virtual Display | 虚拟显示 | Android `DisplayManager` / `scrcpy --new-display` 虚拟屏幕 |
-| Display group | 显示组 | `DisplayInfo.displayGroupId` 的实际值，需与请求标志区分 |
-| Power group | 电源组 | 有独立唤醒状态的 `PowerGroup` |
-| Virtual device | 虚拟设备 | Android `VirtualDeviceManager` 中关联一个或多个显示的设备 |
-| Simulated Display | 模拟显示 | Android `overlay_display_devices` 回退显示方案 |
-| Native DeX Loopback | 原生 DeX 回环 | 基于 `SemWifiDisplayConfig` `127.0.0.1:7236` 的激活方案 |
-| Miracast Sink | Miracast 接收端 | Wi-Fi Direct + RTSP + RTP/MPEG-TS + UIBC 接收链路 |
-| Android Companion APK | Android Companion 辅助端 APK | 同仓构建的可选 Android 增强端应用 |
-| Lease Ledger | 租约账本 | 持久化的虚拟显示与 UHID 清理追踪记录 |
-| Self-Check Diagnostics | 主机自检诊断 | 被动检测处理器架构、Media Foundation、Wi-Fi Direct 与 ADB |
-| Negotiated Resolution | 实际协商分辨率 | 编解码器实际协商输出的画面分辨率 |
-| Measured FPS | 实测帧率 | 实际解码并渲染呈现的帧率 |
-| Protocol Replay Fixture | 协议回放样本 | 不含真实画面与序列号的离线协议测试数据 |
-| Zero-Allocation NV12 Ring | 零分配 NV12 环形缓冲 | 直喂 `ui.Bitmap.UpdateYUV` 的双槽位可复用缓冲区 |
-| DeX Truth Verification | DeX 真伪校验 | 严格区分完整三星 DeX 与虚拟桌面兼容回退（`INV-06`） |
-| Overlay Mesh (EasyTier / VPN) | 异网组网（EasyTier / VPN） | 跨 Wi-Fi 或 5G 远程加密隧道（`--no-tun` 用户态模式避免与系统 `VpnService` 冲突） |
-| Android Emulator (AVD) | Android 模拟器（AVD） | 无真机期间用于线下迭代的本地 Android 虚拟设备（`emulator-*`） |
-| Mouse Mode | 鼠标模式 | 按 `display_id` 路由的 `PointerIDMouse` 悬停、左/右键点击与滚轮控制 |
-| Touch Mode | 触控模式 | `PointerIDGenericFinger` 触屏点击与滑动模拟 |
-| App Launcher Grid | 应用启动器网格 | 展示真实本地化 Android 应用名称与 96x96 PNG 缓存图标的瓷砖启动网格 |
-| Chromeless App Window | 无系统边框独立应用窗口 | 通过 `vd_system_decorations=false` 启动并绑定原生标题栏的虚拟屏应用窗口 |
-| Bounded Back | 有限返回 | 独立应用窗口中的受限返回控制：允许应用内返回，位于主页面时阻止退出成黑屏 |
-| Fragmented MP4 Recording | 分片 MP4 直存录屏 | 零重编码将 H.264 Annex-B 封装为 `ftyp`/`moov`/`moof`/`mdat` 分片 MP4 |
-| Background Standby | 后台待机 | 默认开启，由最低重要性前台服务保持伴侣在后台可被连接 |
-| Unrestricted (battery usage) | 不受限制 | 允许 AndroFuse 在后台运行的 Android 电池设置 |
-| Activity Lease | 活动租约 | 仅在传输期间持有、空闲 30 秒后释放的唤醒锁与 Wi-Fi 锁 |
-| Delay-Load | 延迟加载 | DLL 仅在首次调用其函数时才解析加载（如 `packet.dll`） |
-| Phone screen | 手机屏幕 | 界面中对手机镜像的叫法（V3） |
-| App window | 应用窗口 | 界面中对独立应用窗口的叫法（V3） |
-| Android desktop mode | Android 桌面模式 | 回退方案（Android 自带的虚拟屏桌面模式），绝不称作 DeX（`INV-06`） |
-| Cross-network | 跨网络 | 界面中对 EasyTier 网络的叫法（代替「组网」） |
-| Local assistant | 本机助手 | 可选的本地 MCP 控制（代替「MCP」） |
-| Android on this PC | 电脑上的 Android | 内建虚拟机（代替 AVD 名称） |
-| Android emulator | Android 模拟器 | 经 adb 发现的模拟器（不显示 AVD 名称） |
-| Direct / Relayed | 直连 / 中继 | 网络对端的连接方式 |
-| Remembered phones | 记住的手机 | `devices.json` |
-| Reload apps | 重新获取应用 | 应用选择器中重新拉取应用名称与图标的操作 |
-| Quick panel | 快捷面板 | 原生状态栏弹出窗口 |
-| Companion inbox | 伴侣收件箱 | 用于传输的应用私有存储 |
-| Isolated display | 隔离显示 | 已校验虚拟设备与独立显示组 |
-| Interactive window | 亮屏窗口 | 需要手机保持亮屏并解锁 |
-| Screen-off access | 息屏使用权限 | 在符合条件的手机上随伴侣配对授权 |
-| Enhance Wi-Fi security | 增强 Wi-Fi 安全性 | 可选的自动关闭无线调试功能 |
-| Shared folder | 共享文件夹 | 用户通过 Android 系统选择器指定的只读目录 |
-| Resumable upload | 断点续传 | 从手机已确认的最后偏移继续上传 |
-| Inline reply | 内联回复 | 通过通知的 Android `RemoteInput` 操作回复 |
-| Desktop shortcut | 桌面快捷方式 | 绑定一台手机和一个应用的 Windows 快捷方式 |
+| Display group | 显示组 | 实际的 `DisplayInfo.displayGroupId`，独立于请求标志位进行校验 |
+| Power group | 电源组 | 拥有独立唤醒状态的 Android `PowerGroup` |
+| Virtual device | 虚拟设备 | Android `VirtualDeviceManager` 中关联隔离显示的虚拟设备实例 |
+| Isolated display | 隔离显示 | 经校验绑定虚拟设备且拥有独立显示组（`DisplayGroup > 0`）的虚拟显示 |
+| Interactive window | 亮屏窗口 | 要求手机保持亮屏且已解锁的应用窗口模式 |
+| Screen-off access | 息屏使用权限 | 在符合条件的 Android 14+ 手机上随伴侣配对核码一并确认的权限 |
+| Simulated Display | 模拟显示 | Android `overlay_display_devices` 显示机制 |
+| Native DeX Loopback | 原生 DeX 回环 | 免 Root 的 `SemWifiDisplayConfig` `127.0.0.1:7236` 激活路径 |
+| DeX Truth Verification | DeX 真伪校验 | 校验真实 Samsung DeX 与 Android 桌面模式兼容回退 |
+| Miracast Sink | Miracast 接收端 | Wi-Fi Direct + RTSP + RTP/MPEG-TS + UIBC 接收链路（全平台已停用） |
+| Android Companion / Companion APK | Android 伴侣（Companion）/ 伴侣 APK | 同仓构建的可选 ARM64 Android 协同端应用 |
+| Enhanced mode | 增强协同 | 经伴侣桥接常驻 UID 2000 守护进程、无需保持无线调试开启的工作模式 |
+| Enhance Wi-Fi security | 增强 Wi-Fi 安全性 | 确认伴侣具备独立路由且无线任务空闲后自动关闭无线调试的可选设置 |
+| Companion inbox | 伴侣收件箱 | 用于双向传输最大 16 MiB 文件的应用私有存储区 |
+| Shared folder | 共享文件夹 | 用户通过 Android 系统存储访问框架（SAF）选择器指定的只读目录 |
+| Resumable upload | 断点续传 | 从手机已确认接收的最后字节偏移处继续分片上传 |
+| Inline reply | 内联回复 | 通过 Android 通知的 `RemoteInput` 动作直接回复消息 |
+| Desktop shortcut | 桌面快捷方式 | 绑定单台已记住手机与单个应用的 Windows `.lnk` 快捷方式 |
+| Cross-network | 跨网络 | 设置中内置的用户态（`no_tun`）EasyTier 网络 |
+| Direct / Relayed | 直连 / 中继 | 跨网络对端采用点对点直连还是经服务器中继 |
+| Android on this PC | 电脑上的 Android | 可选按需下载托管的无头 Android 16 虚拟机（`internal/vm`） |
+| Android emulator | Android 模拟器 | 经 ADB 发现的外部模拟器设备（`emulator-*`） |
+| Local assistant | 本机助手 | 默认关闭、仅绑定 `127.0.0.1` 的限时令牌与审批卡片 MCP 服务 |
+| Lease Ledger | 租约账本 | 崩溃安全的 `leases.json` 虚拟显示与端口转发追踪记录 |
+| Self-Check Diagnostics | 主机自检诊断 | 被动检测处理器架构、Media Foundation 硬解、Wi-Fi Direct 与 ADB 状态 |
+| Negotiated Resolution | 实际协商分辨率 | 编解码器实际协商传输的画面尺寸 |
+| Measured FPS | 实测帧率 | 实际解码并呈现的帧率（静止画面无新帧时真实归零） |
+| Zero-Allocation NV12 Ring | 零分配 NV12 环形缓冲 | 直连 Direct3D 11 `ui.Bitmap.UpdateYUV` 的可复用双缓冲平面 |
+| Protocol Replay Fixture | 协议回放样本 | 不含真实画面与序列号的离线合成 H.264 测试流 |
+| Mouse Mode / Touch Mode | 鼠标模式 / 触控模式 | `PointerIDMouse` 桌面悬停/左右键/滚轮模式与 `PointerIDGenericFinger` 触控模式 |
+| Chromeless App Window | 无系统边框独立应用窗口 | 通过 `vd_system_decorations=false` 启动的应用窗口 |
+| Bounded Back | 有限返回 | 在应用内部正常后退、到达应用主界面时自动停住防黑屏的返回控制 |
+| Fragmented MP4 Recording | 分片 MP4 直存录屏 | 零重编码将 H.264 Annex-B 封装为分片 `.mp4` 文件 |
+| Background Standby | 后台待机 | 默认开启、保持伴侣在后台可被连接的最低打扰度 `connectedDevice` 前台服务 |
+| Unrestricted (battery usage) | 不受限制 | 允许应用在锁屏息屏后台持续运行的 Android 电池设置 |
+| Activity Lease | 活动租约 | 仅在实际传输期间持有、空闲 30 秒后自动释放的唤醒锁与 Wi-Fi 锁 |
+| Delay-Load | 延迟加载 | 仅在首次调用符号时才解析加载的 DLL 导入项（如 `packet.dll`） |
+| Remembered phones | 记住的手机 | 持久化保存在 `devices.json` 中的已配对/已知手机记录 |
+| Reload apps | 重新获取应用 | 应用库中重新拉取本地化应用名称与高清图标的操作 |
+
+## 6. 审校清单
+
+- `go run ./tools/checkdocs` 检查通过（文件列表、标题数量、表格行数与围栏代码块完全一致）。
+- 术语与本对照表保持一致，中文行文自然通顺。
+- 文档内部的文件链接与章节锚点均指向 `doc/zh-cn/` 下对应的中文文档与标题。
