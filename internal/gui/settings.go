@@ -881,7 +881,7 @@ func (a *App) aboutSettings(k tokens) {
 			fmt.Sprintf("core ABI v%d", d.CoreABI),
 			"adb " + d.ADBVersion,
 			fmt.Sprintf("Media Foundation: H.264 HW %v, HEVC HW %v", d.SelfCheck.H264HWDecoder, d.SelfCheck.HEVCHWDecoder),
-			"EasyTier 2.7.1 (embedded, no TUN)",
+			"EasyTier 2.7.2 (embedded, no TUN)",
 			fmt.Sprintf("%s %s build %d", d.SelfCheck.OS, d.SelfCheck.NativeArch, d.SelfCheck.OSBuild),
 		}
 

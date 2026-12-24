@@ -332,7 +332,7 @@
   "NetCouldNot": "Couldn't connect: {reason}",
   "@NetCouldNot": {"placeholders": {"reason": {"type": "String"}}},
   "NetEngine": "Network engine",
-  "NetEngineSub": "EasyTier 2.7.1, built in and updated with AndroFuse",
+  "NetEngineSub": "EasyTier 2.7.2, built in and updated with AndroFuse",
   "NetEthernet": "Ethernet",
   "NetFormLabel": "Name shown here (optional)",
   "NetFormName": "Network name",

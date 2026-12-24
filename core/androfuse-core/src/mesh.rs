@@ -100,7 +100,7 @@ pub struct MeshStatus {
 }
 
 /// Engine label reported in status so the UI can name the embedded EasyTier build.
-pub const ENGINE: &str = "easytier 2.7.1 (embedded, no TUN)";
+pub const ENGINE: &str = "easytier 2.7.2 (embedded, no TUN)";
 
 /// Builds the EasyTier TOML config for cfg.
 ///

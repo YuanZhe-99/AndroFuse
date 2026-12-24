@@ -3610,13 +3610,13 @@ func (msgs Messages) NetEngine() string {
 	return Catalog.Format(msgs.locale, "NetEngine", nil)
 }
 
-// NetEngineSub says "EasyTier 2.7.1, built in and updated with AndroFuse"
+// NetEngineSub says "EasyTier 2.7.2, built in and updated with AndroFuse"
 // in the language the app shows.
 func NetEngineSub() string {
 	return Catalog.Say("NetEngineSub", nil)
 }
 
-// NetEngineSub says "EasyTier 2.7.1, built in and updated with AndroFuse"
+// NetEngineSub says "EasyTier 2.7.2, built in and updated with AndroFuse"
 // in the language of msgs.
 func (msgs Messages) NetEngineSub() string {
 	return Catalog.Format(msgs.locale, "NetEngineSub", nil)

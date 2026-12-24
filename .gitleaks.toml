@@ -11,3 +11,9 @@ description = "Fixture secrets in Go tests"
 condition = "AND"
 paths = ['''_test\.go$''']
 regexes = ['''^0123456789abcdef''', '''(?i)fixture|dummy|fake''']
+
+[[allowlists]]
+description = "Crate names following crypto_secretbox in Cargo.lock"
+condition = "AND"
+paths = ['''(^|[/\\])Cargo\.lock$''']
+regexes = ['''curve25519-dalek''']

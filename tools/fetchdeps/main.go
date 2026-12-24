@@ -34,9 +34,9 @@ const (
 
 	protocVersion = "36.2"
 
-	// easyTierTag and easyTierRev pin the embedded EasyTier release (PLAN §9.1-1).
-	easyTierTag  = "v2.7.1"
-	easyTierRev  = "0d9c52b169dc2112687ddefcf571cd01d383193c"
+	// easyTierTag and easyTierRev pin the embedded EasyTier release.
+	easyTierTag  = "v2.7.2"
+	easyTierRev  = "2d5d1c9ee8538dbed4e3111f4f19e73a279a7d3c"
 	easyTierRepo = "https://github.com/EasyTier/EasyTier"
 )
 

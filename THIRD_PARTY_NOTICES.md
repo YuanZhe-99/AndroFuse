@@ -2,7 +2,7 @@
 
 AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-only`). See [LICENSE](LICENSE).
 
-## Active Dependencies (M0–M1a)
+## Active Dependencies
 
 ### Go Modules
 - **MyGo-UI v0.1.1 and MyGo-Helper v0.1.0** (github.com/YuanZhe-99) use the following MIT License.
@@ -36,16 +36,15 @@ SOFTWARE.
 ### Rust Crates
 - **serde**, **serde_json** — MIT OR Apache-2.0.
 - **windows**, **windows-sys** — MIT OR Apache-2.0. Windows Media Foundation, D3D11/DXGI, Wi-Fi Direct WinRT, and Win32 system APIs.
-- **EasyTier** v2.7.1 (`easytier-ffi`, `easytier`, `easytier-core`, `easytier-proto`, and the EasyTier organisation's forks of `tun`, `tokio-websockets`, `kcp-sys`, `windivert`, `service-manager`, `thunk`) — LGPL-3.0, Copyright (C) EasyTier contributors (https://github.com/EasyTier/EasyTier). Statically linked into `androfuse_core` as the embedded no-TUN mesh; AndroFuse as a whole is distributed under GPL-3.0-only, and the corresponding source of the pinned revision is available upstream. Its transitive crates add 0BSD, CDLA-Permissive-2.0, bzip2-1.0.6, CC0-1.0 and WTFPL licences (see `core/deny.toml`).
+- **EasyTier** v2.7.2 (`easytier-ffi`, `easytier`, `easytier-core`, `easytier-proto`, and the EasyTier organisation's forks of `tun`, `tokio-websockets`, `kcp-sys`, `windivert`, `service-manager`, `thunk`) — LGPL-3.0, Copyright (C) EasyTier contributors (https://github.com/EasyTier/EasyTier). Statically linked into `androfuse_core` as the embedded no-TUN mesh; AndroFuse as a whole is distributed under GPL-3.0-only, and the corresponding source of the pinned revision is available upstream. Its transitive crates add 0BSD, CDLA-Permissive-2.0, bzip2-1.0.6, CC0-1.0 and WTFPL licences (see `core/deny.toml`).
 - **protoc** 36.2 (Protocol Buffers) — BSD-3-Clause. Build-time tool only, fetched by `tools/fetchdeps`; not distributed.
 
-## Integrated Protocols & Upstream References (M1a–M4)
+## Integrated Protocols & Upstream References
 
 Every reused or adapted component retains its upstream license text and attribution:
 - **AndroFuse app server** incorporates the Apache-2.0 sources of Genymobile/scrcpy v5.0.1. AndroFuse modifies `NewDisplayCapture.java` and `Controller.java` at build time to create a verified per-application display and restrict its controls. The bundled distribution includes the upstream Apache License in `licenses/scrcpy-LICENSE.txt`.
 - **Genymobile/scrcpy** (`scrcpy-server` v5.0.1 / wire protocol) — Apache-2.0. Downloaded dynamically into `.dev/cache/` by `tools/fetchdeps` with pinned SHA-256 verification.
 - **Android Platform Tools (`adb`)** — Apache-2.0. Minimal official runtime binaries (`adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `libwinpthread-1.dll`, `NOTICE.txt`) are bundled under `platform-tools/` in Windows release packages and downloaded on demand from `dl.google.com` when absent.
-- **EasyTier** (optional user-supplied external binary driven in `--no-tun` userspace mode via `internal/mesh`) — LGPL-3.0. Never statically linked or bundled directly inside the AndroFuse Go/Rust binaries.
 - **adirh3/DeXDesk** (Miracast / Wi-Fi Direct Sink, RTSP/RTP/MPEG-TS, UIBC, Media Foundation DXVA reference) — MIT License.
 - **Aureliano021/ScrcpyDex** (`SemWifiDisplayConfig` loopback DeX activator reference) — Apache-2.0 License.
 - **maze-mei/DX-Manager** (multi-session registry, initial DPI ≥ 160 bootstrap & companion UX reference) — MIT License.

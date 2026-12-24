@@ -10,7 +10,7 @@ targets = [
 
 [advisories]
 version = 2
-# Advisories inside the embedded EasyTier mesh (v2.7.1, rev 0d9c52b) that need dependency upgrades
+# Advisories inside the embedded EasyTier mesh (v2.7.2, rev 2d5d1c9) that need dependency upgrades
 # only EasyTier can make. AndroFuse follows EasyTier releases instead of patching its tree: when
 # the pinned revision moves, delete this list, rerun `cargo deny ... check advisories` and re-add
 # only what still applies. Any advisory not listed here still fails CI.
@@ -108,7 +108,7 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 
-# The embedded EasyTier mesh (PLAN §9.1-1, approved 2026-11-25) is pinned by rev and pulls its own
+# The embedded EasyTier mesh is pinned by rev and pulls its own
 # forks; only repositories of the EasyTier GitHub organisation are allowed as git sources.
 [sources.allow-org]
 github = ["EasyTier"]

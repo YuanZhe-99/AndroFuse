@@ -298,7 +298,7 @@
   "NetCellular": "移动网络",
   "NetCouldNot": "连接失败：{reason}",
   "NetEngine": "网络引擎",
-  "NetEngineSub": "内置 EasyTier 2.7.1，随 AndroFuse 更新",
+  "NetEngineSub": "内置 EasyTier 2.7.2，随 AndroFuse 更新",
   "NetEthernet": "以太网",
   "NetFormLabel": "显示名称（可选）",
   "NetFormName": "网络名称",
