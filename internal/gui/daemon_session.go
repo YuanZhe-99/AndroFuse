@@ -190,6 +190,7 @@ func (a *App) daemonAudio(st companion.DeviceStatus, relayed bool) bool {
 // Side effects: closes ds on failure.
 func (a *App) startDaemonScrcpy(lib *core.Lib, sw *SessionWindow, ds companion.DaemonStreams, cfg scrcpy.LaunchConfig, also func(core.NV12Frame)) (*scrcpy.Session, error) {
 	var vSess *scrcpy.Session
+	cfg.OnSession = sw.onRemoteSession
 	cfg.OnDecoded = sw.decoded
 	cfg.OnFrame = also
 	if cfg.VideoSource != "camera" {

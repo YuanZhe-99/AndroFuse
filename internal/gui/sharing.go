@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -282,8 +283,30 @@ func (a *App) sharingKey(hash string, rev *ui.Signal[uint64]) sharingViewKey {
 	return sharingViewKey{revision: version, paired: ok && r.Companion != nil, dark: ui.Current().Theme().Dark, name: p.name, apps: len(a.appsForDevice(hash))}
 }
 
-// sharingPage exposes real Companion actions and keeps permission failures visible.
-func (a *App) sharingPage(page string, p launcherPhone) {
+// sharingPane keeps the sharing ScrollView mounted across periodic notification syncs and file
+// transfer progress updates so scroll position never resets.
+func (a *App) sharingPane(page, hash string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
+	ui.Column().Key("share-pane-"+page).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(gap)).Children(func() {
+		ui.DynamicOn(func() sharingViewKey { return a.sharingKey(hash, rev) }, func(_ sharingViewKey) {
+			if p, ok := a.currentPhone(); ok && p.hash == hash {
+				a.sharingHeader(page, p)
+			}
+		})
+		scrolls.Track(ui.ScrollView().Key("share-scroll-"+page).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)), "share-"+hash+"-"+page).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
+				ui.DynamicOn(func() sharingViewKey { return a.sharingKey(hash, rev) }, func(_ sharingViewKey) {
+					if p, ok := a.currentPhone(); ok && p.hash == hash {
+						a.sharingPage(page, p)
+					}
+				})
+			})
+		})
+	})
+}
+
+// sharingHeader renders the page title, pairing notice, and live transfer/sync status above the
+// scrollable sharing body.
+func (a *App) sharingHeader(page string, p launcherPhone) {
 	hash := p.hash
 	a.mu.Lock()
 	st := a.sharing[hash]
@@ -308,207 +331,216 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 		}
 		ui.Text(st.Message).Style(s.TextColor(color))
 	}
-	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
-			switch page {
-			case pageFiles:
-				ui.Text(L.ShareInbox()).Style(s.TextColor(k.text2))
-				ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
-					ui.PrimaryButton(L.ActionSendFile()).Disabled(st.Busy || len(st.Paths) > 0).OnClick(func() {
-						a.chooseFiles(hash)
-					})
-					ui.Button(L.ShareRead()).Disabled(st.Busy).OnClick(func() {
-						a.shareCall(hash, pageFiles, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
-							files, err := c.Inbox(ctx)
-							return func(v *sharingState) {
-								v.Files = files
-								v.Trail = nil
-								v.Preview = nil
-								if len(files) == 0 {
-									v.Message = L.ShareEmpty()
-								}
-							}, err
-						})
-					})
-					ui.Button(L.SharedFolder()).Disabled(st.Busy).OnClick(func() { a.browseFolder(hash, []companion.InboxEntry{{Name: L.SharedFolder(), Folder: true}}) })
+}
+
+// sharingPage exposes real Companion actions and keeps permission failures visible inside the
+// mounted sharing ScrollView.
+func (a *App) sharingPage(page string, p launcherPhone) {
+	hash := p.hash
+	if r, ok := a.RememberedFor(hash); !ok || r.Companion == nil {
+		return
+	}
+	a.mu.Lock()
+	st := a.sharing[hash]
+	a.mu.Unlock()
+	k := tok()
+	switch page {
+	case pageFiles:
+		ui.Text(L.ShareInbox()).Style(s.TextColor(k.text2))
+		ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
+			ui.PrimaryButton(L.ActionSendFile()).Disabled(st.Busy || len(st.Paths) > 0).OnClick(func() {
+				a.chooseFiles(hash)
+			})
+			ui.Button(L.ShareRead()).Disabled(st.Busy).OnClick(func() {
+				a.shareCall(hash, pageFiles, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
+					files, err := c.Inbox(ctx)
+					return func(v *sharingState) {
+						v.Files = files
+						v.Trail = nil
+						v.Preview = nil
+						if len(files) == 0 {
+							v.Message = L.ShareEmpty()
+						}
+					}, err
 				})
-				if len(st.Trail) > 0 {
-					ui.Row().Style(s.Gap(gap), s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-						if len(st.Trail) > 1 {
-							iconBtn("parent", iconBack, L.ActionBack(), false).Disabled(st.Busy).OnClick(func() { a.browseFolder(hash, st.Trail[:len(st.Trail)-1]) })
-						}
-						ui.Text(st.Trail[len(st.Trail)-1].Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-						iconBtn("folder-refresh", iconRefresh, L.ShareRefresh(), false).Disabled(st.Busy).OnClick(func() { a.browseFolder(hash, st.Trail) })
-					})
-				}
-				if len(st.Paths) > 0 {
-					ui.Text(fmt.Sprintf("%s  ·  %d / %d", p.name, st.Completed, len(st.Paths))).Style(s.FontWeight(s.Bold))
-					if st.TotalBytes > 0 {
-						ui.ProgressBar(float32(st.Acknowledged) / float32(st.TotalBytes)).Style(s.Width(s.Fill))
-					}
-					ui.Row().Style(s.Gap(gap)).Children(func() {
-						if st.operation == batchUpload {
-							ui.Button(L.SharePause()).Disabled(st.Paused).OnClick(func() { a.changeShare(hash, func(v *sharingState) { v.Paused = true }) })
-						} else {
-							label := L.ShareSend()
-							if st.Failed || st.Paused {
-								label = L.ShareResume()
-							}
-							ui.PrimaryButton(label).Disabled(st.Busy).OnClick(func() { a.sendBatch(hash) })
-						}
-						ui.Button(L.ActionCancel()).OnClick(func() {
-							a.changeShare(hash, func(v *sharingState) {
-								v.Paths = nil
-								v.Message = ""
-								v.Paused = true
-								v.Acknowledged, v.TotalBytes = 0, 0
-							})
-						})
-					})
-					for _, path := range st.Paths[st.Completed:] {
-						ui.Text(filepath.Base(path)).Style(s.SingleLine(true))
-					}
-				}
-				if st.Preview != nil {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
-						ui.Text(st.PreviewName).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-						iconBtn("dismiss-preview", winClose, L.PaneClose(), false).OnClick(func() { a.changeShare(hash, func(v *sharingState) { v.Preview = nil; v.PreviewName = "" }) })
-					})
-					ui.Image(st.Preview).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(260), s.Radius(radiusMD))
-				}
-				for _, file := range st.Files {
-					if file.Folder {
-						ui.Button(file.Name).Disabled(st.Busy || file.Handle == "").OnClick(func() { a.browseFolder(hash, append(slices.Clone(st.Trail), file)) })
-						continue
-					}
-					ui.Row().Style(s.Align(s.Center), s.Gap(gap), s.Width(s.Fill)).Children(func() {
-						ui.Text(file.Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-						ui.Text(fmt.Sprintf("%d KB", (file.Size+1023)/1024))
-						switch strings.ToLower(filepath.Ext(file.Name)) {
-						case ".jpg", ".jpeg", ".png":
-							iconBtn("preview-"+file.Handle+file.Name, iconEye, L.SharePreview(), false).Disabled(st.Busy || file.Size > companion.MaxFilePushBytes).OnClick(func() { a.previewFile(hash, file) })
-						}
-						ui.Button(L.ActionSave()).Disabled(st.Busy || file.Size > companion.MaxFilePushBytes).OnClick(func() { go a.saveInbox(hash, file) })
-					})
-				}
-			case pageClips:
-				ui.Text(L.ShareClipsNote()).Style(s.TextColor(k.text2))
-				ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
-					ui.PrimaryButton(L.ActionSendClipboard()).Disabled(st.Busy).OnClick(func() {
-						text := ui.Current().Clipboard().Text()
-						if text != "" {
-							a.sendTextTo(hash, text)
-						}
-					})
-					ui.Button(L.ShareRead()).Disabled(st.Busy).OnClick(func() {
-						a.shareCall(hash, pageClips, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
-							text, err := c.PhoneClipboard(ctx)
-							return rememberClip(text), err
-						})
-					})
-					ui.Button(L.ShareClear()).OnClick(func() {
-						a.changeShare(hash, func(v *sharingState) {
-							if v.operation == pageClips {
-								v.stopRequest()
-							}
-							v.History = nil
-						})
-					})
-				})
-				for i, text := range st.History {
-					ui.Row().Key(fmt.Sprint("clip-", i)).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(gap)).Children(func() {
-						ui.Text(text).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-						ui.Button(L.ActionCopy()).OnClick(func() { ui.Current().Clipboard().SetText(text) })
-					})
-				}
-			case pageAlerts:
-				ui.Row().Key("notification-actions").Style(s.Gap(gap), s.Wrap(true), s.Width(s.Fill)).Children(func() {
-					label := L.SyncAlerts()
-					if st.SyncNotices {
-						label = L.ShareRefresh()
-					}
-					ui.PrimaryButton(label).Key("sync-alerts").Disabled(st.Busy).OnClick(func() {
-						a.shareCall(hash, pageAlerts, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
-							items, err := c.Notifications(ctx)
-							return func(v *sharingState) {
-								v.SyncNotices = true
-								v.setNotices(items)
-								if len(items) == 0 {
-									v.Message = L.ShareEmpty()
-								}
-							}, err
-						})
-					})
-					if !st.SyncNotices {
-						return
-					}
-					ui.Button(L.ShareReadAll()).Key("mark-read").Disabled(len(st.Notices) == 0).OnClick(func() {
-						a.changeShare(hash, func(v *sharingState) {
-							v.Read = map[string]bool{}
-							for _, n := range v.Notices {
-								v.Read[n.ID] = true
-							}
-						})
-					})
-					ui.Button(L.StopAlerts()).Key("stop-alerts").OnClick(func() { a.changeShare(hash, (*sharingState).stopNotifications) })
-				})
-				for _, n := range st.Notices {
-					card().Key("notice-" + n.ID).Children(func() {
-						title := n.Title
-						if title == "" {
-							title = n.AppLabel
-						} else if n.AppLabel != "" && title != n.AppLabel {
-							title = n.AppLabel + " · " + title
-						}
-						if title == "" {
-							title = L.Alerts()
-						}
-						if !st.Read[n.ID] {
-							title = "●  " + title
-						}
-						ui.Text(title).Style(s.FontWeight(s.Bold))
-						if n.Text != "" {
-							ui.Text(n.Text)
-						}
-						if ap, ok := a.findCachedApp(hash, n.Package); ok {
-							ui.Button(ap.Label).OnClick(func() { a.launchSelected(p, ap, OpenDefault) })
-						}
-						if n.CanReply {
-							ui.Row().Style(s.Gap(gap), s.Width(s.Fill)).Children(func() {
-								reply := ui.NewSignal(st.Drafts[n.ID])
-								ui.Watch(reply.Get, func(text, _ string) {
-									a.mu.Lock()
-									defer a.mu.Unlock()
-									v, ok := a.sharing[hash]
-									if !ok || !v.SyncNotices || v.Drafts[n.ID] == text || !slices.ContainsFunc(v.Notices, func(item companion.NotificationEvent) bool { return item.ID == n.ID }) {
-										return
-									}
-									v.Drafts = maps.Clone(v.Drafts)
-									if v.Drafts == nil {
-										v.Drafts = map[string]string{}
-									}
-									v.Drafts[n.ID] = text
-									a.sharing[hash] = v
-								})
-								ui.TextInput(reply).Placeholder(L.ShareReplyHint()).Key("reply-"+n.ID).Label(L.ShareReplyHint()).Style(s.Grow(1), s.MinWidth(0))
-								ui.Button(L.ShareReply()).Disabled(func() bool { return st.Busy || strings.TrimSpace(reply.Get()) == "" }).OnClick(func() {
-									text := reply.Peek()
-									a.shareCall(hash, pageAlerts, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
-										return func(v *sharingState) {
-											if v.Drafts[n.ID] == text {
-												v.Drafts = maps.Clone(v.Drafts)
-												delete(v.Drafts, n.ID)
-											}
-										}, c.ReplyNotification(ctx, n.ID, text)
-									})
-								})
-							})
-						}
-					})
-				}
-			}
+			})
+			ui.Button(L.SharedFolder()).Disabled(st.Busy).OnClick(func() { a.browseFolder(hash, []companion.InboxEntry{{Name: L.SharedFolder(), Folder: true}}) })
 		})
-	})
+		if len(st.Trail) > 0 {
+			ui.Row().Style(s.Gap(gap), s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				if len(st.Trail) > 1 {
+					iconBtn("parent", iconBack, L.ActionBack(), false).Disabled(st.Busy).OnClick(func() { a.browseFolder(hash, st.Trail[:len(st.Trail)-1]) })
+				}
+				ui.Text(st.Trail[len(st.Trail)-1].Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				iconBtn("folder-refresh", iconRefresh, L.ShareRefresh(), false).Disabled(st.Busy).OnClick(func() { a.browseFolder(hash, st.Trail) })
+			})
+		}
+		if len(st.Paths) > 0 {
+			ui.Text(fmt.Sprintf("%s  ·  %d / %d", p.name, st.Completed, len(st.Paths))).Style(s.FontWeight(s.Bold))
+			if st.TotalBytes > 0 {
+				ui.ProgressBar(float32(st.Acknowledged) / float32(st.TotalBytes)).Style(s.Width(s.Fill))
+			}
+			ui.Row().Style(s.Gap(gap)).Children(func() {
+				if st.operation == batchUpload {
+					ui.Button(L.SharePause()).Disabled(st.Paused).OnClick(func() { a.changeShare(hash, func(v *sharingState) { v.Paused = true }) })
+				} else {
+					label := L.ShareSend()
+					if st.Failed || st.Paused {
+						label = L.ShareResume()
+					}
+					ui.PrimaryButton(label).Disabled(st.Busy).OnClick(func() { a.sendBatch(hash) })
+				}
+				ui.Button(L.ActionCancel()).OnClick(func() {
+					a.changeShare(hash, func(v *sharingState) {
+						v.Paths = nil
+						v.Message = ""
+						v.Paused = true
+						v.Acknowledged, v.TotalBytes = 0, 0
+					})
+				})
+			})
+			for _, path := range st.Paths[st.Completed:] {
+				ui.Text(filepath.Base(path)).Style(s.SingleLine(true))
+			}
+		}
+		if st.Preview != nil {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
+				ui.Text(st.PreviewName).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				iconBtn("dismiss-preview", winClose, L.PaneClose(), false).OnClick(func() { a.changeShare(hash, func(v *sharingState) { v.Preview = nil; v.PreviewName = "" }) })
+			})
+			ui.Image(st.Preview).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(260), s.Radius(radiusMD))
+		}
+		for _, file := range st.Files {
+			if file.Folder {
+				ui.Button(file.Name).Disabled(st.Busy || file.Handle == "").OnClick(func() { a.browseFolder(hash, append(slices.Clone(st.Trail), file)) })
+				continue
+			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(gap), s.Width(s.Fill)).Children(func() {
+				ui.Text(file.Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				ui.Text(fmt.Sprintf("%d KB", (file.Size+1023)/1024))
+				switch strings.ToLower(filepath.Ext(file.Name)) {
+				case ".jpg", ".jpeg", ".png":
+					iconBtn("preview-"+file.Handle+file.Name, iconEye, L.SharePreview(), false).Disabled(st.Busy || file.Size > companion.MaxFilePushBytes).OnClick(func() { a.previewFile(hash, file) })
+				}
+				ui.Button(L.ActionSave()).Disabled(st.Busy || file.Size > companion.MaxFilePushBytes).OnClick(func() { go a.saveInbox(hash, file) })
+			})
+		}
+	case pageClips:
+		ui.Text(L.ShareClipsNote()).Style(s.TextColor(k.text2))
+		ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
+			ui.PrimaryButton(L.ActionSendClipboard()).Disabled(st.Busy).OnClick(func() {
+				text := ui.Current().Clipboard().Text()
+				if text != "" {
+					a.sendTextTo(hash, text)
+				}
+			})
+			ui.Button(L.ShareRead()).Disabled(st.Busy).OnClick(func() {
+				a.shareCall(hash, pageClips, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
+					text, err := c.PhoneClipboard(ctx)
+					return rememberClip(text), err
+				})
+			})
+			ui.Button(L.ShareClear()).OnClick(func() {
+				a.changeShare(hash, func(v *sharingState) {
+					if v.operation == pageClips {
+						v.stopRequest()
+					}
+					v.History = nil
+				})
+			})
+		})
+		for i, text := range st.History {
+			ui.Row().Key(fmt.Sprint("clip-", i)).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(gap)).Children(func() {
+				ui.Text(text).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Button(L.ActionCopy()).OnClick(func() { ui.Current().Clipboard().SetText(text) })
+			})
+		}
+	case pageAlerts:
+		ui.Row().Key("notification-actions").Style(s.Gap(gap), s.Wrap(true), s.Width(s.Fill)).Children(func() {
+			label := L.SyncAlerts()
+			if st.SyncNotices {
+				label = L.ShareRefresh()
+			}
+			ui.PrimaryButton(label).Key("sync-alerts").Disabled(st.Busy).OnClick(func() {
+				a.shareCall(hash, pageAlerts, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
+					items, err := c.Notifications(ctx)
+					return func(v *sharingState) {
+						v.SyncNotices = true
+						v.setNotices(items)
+						if len(items) == 0 {
+							v.Message = L.ShareEmpty()
+						}
+					}, err
+				})
+			})
+			if !st.SyncNotices {
+				return
+			}
+			ui.Button(L.ShareReadAll()).Key("mark-read").Disabled(len(st.Notices) == 0).OnClick(func() {
+				a.changeShare(hash, func(v *sharingState) {
+					v.Read = map[string]bool{}
+					for _, n := range v.Notices {
+						v.Read[n.ID] = true
+					}
+				})
+			})
+			ui.Button(L.StopAlerts()).Key("stop-alerts").OnClick(func() { a.changeShare(hash, (*sharingState).stopNotifications) })
+		})
+		for _, n := range st.Notices {
+			card().Key("notice-" + n.ID).Children(func() {
+				title := n.Title
+				if title == "" {
+					title = n.AppLabel
+				} else if n.AppLabel != "" && title != n.AppLabel {
+					title = n.AppLabel + " · " + title
+				}
+				if title == "" {
+					title = L.Alerts()
+				}
+				if !st.Read[n.ID] {
+					title = "●  " + title
+				}
+				ui.Text(title).Style(s.FontWeight(s.Bold))
+				if n.Text != "" {
+					ui.Text(n.Text)
+				}
+				if ap, ok := a.findCachedApp(hash, n.Package); ok {
+					ui.Button(ap.Label).OnClick(func() { a.launchSelected(p, ap, OpenDefault) })
+				}
+				if n.CanReply {
+					ui.Row().Style(s.Gap(gap), s.Width(s.Fill)).Children(func() {
+						reply := ui.NewSignal(st.Drafts[n.ID])
+						ui.Watch(reply.Get, func(text, _ string) {
+							a.mu.Lock()
+							defer a.mu.Unlock()
+							v, ok := a.sharing[hash]
+							if !ok || !v.SyncNotices || v.Drafts[n.ID] == text || !slices.ContainsFunc(v.Notices, func(item companion.NotificationEvent) bool { return item.ID == n.ID }) {
+								return
+							}
+							v.Drafts = maps.Clone(v.Drafts)
+							if v.Drafts == nil {
+								v.Drafts = map[string]string{}
+							}
+							v.Drafts[n.ID] = text
+							a.sharing[hash] = v
+						})
+						ui.TextInput(reply).Placeholder(L.ShareReplyHint()).Key("reply-"+n.ID).Label(L.ShareReplyHint()).Style(s.Grow(1), s.MinWidth(0))
+						ui.Button(L.ShareReply()).Disabled(func() bool { return st.Busy || strings.TrimSpace(reply.Get()) == "" }).OnClick(func() {
+							text := reply.Peek()
+							a.shareCall(hash, pageAlerts, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
+								return func(v *sharingState) {
+									if v.Drafts[n.ID] == text {
+										v.Drafts = maps.Clone(v.Drafts)
+										delete(v.Drafts, n.ID)
+									}
+								}, c.ReplyNotification(ctx, n.ID, text)
+							})
+						})
+					})
+				}
+			})
+		}
+	}
 }
 
 // setNotices retains read status and drafts only for notifications that still exist.

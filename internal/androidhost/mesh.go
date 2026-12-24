@@ -114,6 +114,10 @@ func (h *Host) resumeMesh() {
 func (h *Host) onNetworkChanged(kind string) {
 	h.mu.Lock()
 	prev := h.network
+	if prev == kind {
+		h.mu.Unlock()
+		return
+	}
 	h.network = kind
 	shouldRebind := prev != "" && prev != kind && kind != "" && kind != "none" && h.cfg.Mesh != nil
 	if shouldRebind {
@@ -374,8 +378,9 @@ func (h *Host) editMesh() {
 	if s := h.cfg.Mesh; s != nil {
 		f.Name, f.Label, f.Servers = s.NetworkName, s.Label, strings.Join(s.Peers, "\n")
 	}
-	h.mu.Unlock()
 	h.meshForm = f
+	h.mu.Unlock()
+	h.notify()
 }
 
 // saveMeshForm joins the network the phone's person typed, in place of the one a computer handed

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -310,15 +311,20 @@ func (a *App) startActivatePoll(ctx context.Context, hash string) {
 					sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
 					if gst, serr := c.GetStatus(sctx); serr == nil {
 						st = gst
-						a.update(func() {
-							if a.peerStatus == nil {
-								a.peerStatus = make(map[string]companion.DeviceStatus)
-							}
-							a.peerStatus[hash] = gst
-							if a.compHash == hash {
-								a.compStatus = gst
-							}
-						})
+						a.mu.Lock()
+						if a.peerStatus == nil {
+							a.peerStatus = make(map[string]companion.DeviceStatus)
+						}
+						prev, had := a.peerStatus[hash]
+						changed := !had || !companionStatusEqual(prev, gst)
+						a.peerStatus[hash] = gst
+						if a.compHash == hash {
+							a.compStatus = gst
+						}
+						a.mu.Unlock()
+						if changed {
+							a.refreshViews()
+						}
 					}
 					scancel()
 					_ = c.Close()
@@ -567,26 +573,25 @@ func (a *App) ActivatePairAndBootstrap() {
 	}()
 }
 
-// addWizardModal renders the guided "+ Add a phone" 3-tab modal dialog.
-func (a *App) addWizardModal(k tokens) {
+// addWizardModal renders the guided "+ Add a phone" 3-tab modal dialog while keeping its
+// ScrollView and active pairing inputs mounted across background refreshes.
+func (a *App) addWizardModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	a.mu.Lock()
-	wiz := a.addWizard
+	open := a.addWizard.Open
 	a.mu.Unlock()
-	if !wiz.Open {
+	if !open {
 		return
 	}
+	k := tok()
 
 	ui.DialogBase(a.overlay(&a.addWizard.Open), func(backdrop, panel ui.Element) {
-
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.28)), style.Align(style.Center), style.Justify(style.Center))
-
 		panel.Style(dialogSize(580), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 18, Blur: 48, Color: paneShadow}), style.Overflow(style.Clip))
 
 		// Header
 		ui.Row().Key("wiz-head").Style(style.Width(style.Fill), style.Padding(18, 22, 14, 22), style.Gap(12), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 				ui.Text(L.WizardTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeTitle))
-
 				ui.Text(L.WizardSubtitle()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 			})
 			iconBtn("wiz-close", winClose, L.PaneClose(), false).OnClick(func() {
@@ -595,35 +600,41 @@ func (a *App) addWizardModal(k tokens) {
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 
-		ui.ScrollView().Key("wiz-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(18, 22)).Children(func() {
+		scrolls.Track(ui.ScrollView().Key("wiz-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(18, 22)), "wiz-scroll").Children(func() {
 			ui.Column().Key("wiz-body").Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
+				tabSig := a.selection(&a.addWizard.Tab)
+				ui.Segmented(tabSig, L.WizardTabUSB(), L.WizardTabWifi(), L.WizardTabMesh()).Key("wiz-tabs")
 
-				ui.Segmented(a.selection(&a.addWizard.Tab), L.WizardTabUSB(), L.WizardTabWifi(), L.WizardTabMesh()).Key("wiz-tabs")
+				ui.DynamicOn(tabSig.Get, func(tab int) {
+					switch tab {
+					case 0:
+						ui.Dynamic(func() { rev.Get(); a.wizardUSBTab(k) })
+					case 1:
+						a.wizardWifiTab(k, rev)
+					default:
+						ui.Dynamic(func() { rev.Get(); a.wizardMeshTab(k) })
+					}
+				})
 
-				switch wiz.Tab {
-				case 0:
-					a.wizardUSBTab(k)
-				case 1:
-					a.wizardWifiTab(k, wiz)
-				default:
-					a.wizardMeshTab(k)
-				}
-
-				if wiz.Notice != "" {
-
-					ui.Text(wiz.Notice).Key("wiz-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
-				}
+				ui.DynamicOn(func() string {
+					rev.Get()
+					a.mu.Lock()
+					defer a.mu.Unlock()
+					return a.addWizard.Notice
+				}, func(notice string) {
+					if notice != "" {
+						ui.Text(notice).Key("wiz-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
+					}
+				})
 
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 
 				ui.Collapsible(L.WizardAdvancedTitle(), a.toggleValue(&a.addWizard.ManualOpen), func() {
-					a.connectAdvancedBody(k)
+					a.connectAdvancedBody(k, rev)
 				}).Key("wiz-adv")
-
 			})
 		})
 	})
-
 }
 
 func (a *App) wizardStepRow(k tokens, key string, num int, title, sub string) {
@@ -675,56 +686,66 @@ func (a *App) wizardUSBTab(k tokens) {
 	})
 }
 
-func (a *App) wizardWifiTab(k tokens, wiz addWizardState) {
-
+func (a *App) wizardWifiTab(k tokens, rev *ui.Signal[uint64]) {
 	ui.Text(L.WizardTabWifiSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 	a.wizardStepRow(k, "wiz-wifi-1", 1, L.WizardWifiStep1Title(), L.WizardWifiStep1Sub())
-	svcs := a.unpairedPairMDNSServices()
 
-	if len(svcs) == 0 {
-		ui.Row().Key("wiz-wifi-none").Style(style.Width(style.Fill), style.Padding(14), style.Gap(10), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
-			ui.Spinner().Style(style.Width(16), style.Height(16))
-
-			ui.Text(L.WizardWifiNone()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.Grow(1))
-			ui.Button(L.DevicesRefresh()).Key("wiz-wifi-scan").OnClick(func() {
-				a.RefreshDevices()
-			})
-		})
-		return
+	type wifiPairKey struct {
+		addrs string
+		busy  bool
 	}
-
-	for i, s := range svcs {
-		s := s
-		key := fmt.Sprintf("wiz-mdns-%d", i)
-
-		ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(14), style.Gap(10), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(k.brand)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-
-				ui.Icon(iconWifi).Style(style.Width(18), style.Height(18), style.TextColor(k.brand))
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-					ui.Text(L.HomeDiscoveredSameWifi()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
-
-					ui.Text(L.WizardWifiPairFound()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+	ui.DynamicOn(func() wifiPairKey {
+		rev.Get()
+		svcs := a.unpairedPairMDNSServices()
+		addrs := make([]string, len(svcs))
+		for i, s := range svcs {
+			addrs[i] = s.Addr
+		}
+		a.mu.Lock()
+		busy := a.addWizard.Busy
+		a.mu.Unlock()
+		return wifiPairKey{addrs: strings.Join(addrs, ","), busy: busy}
+	}, func(wk wifiPairKey) {
+		svcs := a.unpairedPairMDNSServices()
+		if len(svcs) == 0 {
+			ui.Row().Key("wiz-wifi-none").Style(style.Width(style.Fill), style.Padding(14), style.Gap(10), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
+				ui.Spinner().Style(style.Width(16), style.Height(16))
+				ui.Text(L.WizardWifiNone()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.Grow(1))
+				ui.Button(L.DevicesRefresh()).Key("wiz-wifi-scan").OnClick(func() {
+					a.RefreshDevices()
 				})
 			})
-			ui.Row().Key(key+"-in").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+			return
+		}
 
-				pin := a.draft(&a.addWizard.WifiPairCode)
-				in := ui.TextInput(pin)
-				in.Placeholder(L.PairCodeLabel()).Key(key+"-code").Style(style.Grow(1), style.MinWidth(0))
-				valid := func() bool { return validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", "")) }
-
-				in.OnSubmit(func() {
-					if valid() && !wiz.Busy {
+		for i, s := range svcs {
+			s := s
+			key := fmt.Sprintf("wiz-mdns-%d", i)
+			ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(14), style.Gap(10), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(k.brand)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconWifi).Style(style.Width(18), style.Height(18), style.TextColor(k.brand))
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+						ui.Text(L.HomeDiscoveredSameWifi()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+						ui.Text(L.WizardWifiPairFound()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+					})
+				})
+				ui.Row().Key(key+"-in").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+					pin := a.draft(&a.addWizard.WifiPairCode)
+					in := ui.TextInput(pin)
+					in.Placeholder(L.PairCodeLabel()).Key(key+"-code").Style(style.Grow(1), style.MinWidth(0))
+					valid := func() bool { return validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", "")) }
+					in.OnSubmit(func() {
+						if valid() && !wk.busy {
+							a.PairWifiMDNS(s, pin.Peek())
+						}
+					})
+					ui.PrimaryButton(L.PairAndConnect()).Key(key + "-go").Disabled(func() bool { return wk.busy || !valid() }).OnClick(func() {
 						a.PairWifiMDNS(s, pin.Peek())
-					}
-				})
-				ui.PrimaryButton(L.PairAndConnect()).Key(key + "-go").Disabled(func() bool { return wiz.Busy || !valid() }).OnClick(func() {
-					a.PairWifiMDNS(s, pin.Peek())
+					})
 				})
 			})
-		})
-	}
+		}
+	})
 }
 
 func (a *App) wizardMeshTab(k tokens) {
@@ -774,11 +795,11 @@ func (a *App) wizardMeshTab(k tokens) {
 }
 
 // activateModal renders the guided one-time "Activate Enhanced mode" or manual
-// "Pair Wireless debugging (ADB)" dialog with live status chips.
-func (a *App) activateModal(k tokens) {
+// "Pair Wireless debugging (ADB)" dialog with live status chips while keeping its ScrollView and
+// pairing-code input mounted across the 2 s status polls.
+func (a *App) activateModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	a.mu.Lock()
 	act := a.activate
-	svcs := append([]adb.MDNSService(nil), a.mdnsServices...)
 	a.mu.Unlock()
 	if !act.Open {
 		return
@@ -787,25 +808,24 @@ func (a *App) activateModal(k tokens) {
 	if !ok {
 		return
 	}
-	st, hasSt := a.peerStatusFor(act.Hash)
 
+	k := tok()
 	name := r.displayName()
 	adbOnly := act.PairADBOnly
+	hash := act.Hash
+	thenOpen := act.ThenOpen
 	title, sub := L.ActivateTitle(name), L.ActivateSub()
 	if adbOnly {
 		title, sub = L.PairADBModalTitle(name), L.PairADBModalSub()
 	}
 
 	ui.DialogBase(a.overlay(&a.activate.Open), func(backdrop, panel ui.Element) {
-
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.28)), style.Align(style.Center), style.Justify(style.Center))
-
 		panel.Style(dialogSize(560), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 18, Blur: 48, Color: paneShadow}), style.Overflow(style.Clip))
 
 		ui.Row().Key("act-head").Style(style.Width(style.Fill), style.Padding(18, 22, 14, 22), style.Gap(12), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 				ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeTitle))
-
 				ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 			})
 			iconBtn("act-close", winClose, L.PaneClose(), false).OnClick(func() {
@@ -814,138 +834,185 @@ func (a *App) activateModal(k tokens) {
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 
-		ui.ScrollView().Key("act-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(18, 22)).Children(func() {
+		scrolls.Track(ui.ScrollView().Key("act-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(18, 22)), "act-scroll").Children(func() {
 			ui.Column().Key("act-body").Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
-
-				if act.Done {
-					doneTitle, doneSub, btnLabel := L.ActivateDoneTitle(), L.ActivateDoneSub(), L.ActivateOpenNow()
-					if adbOnly {
-						doneTitle, doneSub, btnLabel = L.PairADBDoneTitle(), L.PairADBDoneSub(), L.ActionDone()
-					}
-
-					ui.Column().Key("act-done").Style(style.Width(style.Fill), style.Padding(16), style.Gap(10), style.Radius(radiusMD), style.Background(k.good.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(k.good)).Children(func() {
-						ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-
-							ui.Icon(iconCheck).Style(style.Width(18), style.Height(18), style.TextColor(k.goodText))
-
-							ui.Text(doneTitle).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.TextColor(k.goodText))
-						})
-
-						ui.Text(doneSub).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
-						ui.Row().Style(style.Padding(4, 0, 0, 0), style.Gap(8)).Children(func() {
-							ui.PrimaryButton(btnLabel).Key("act-cont").OnClick(func() {
-								thenOpen := act.ThenOpen
-								hash := act.Hash
-								a.CloseActivateModal()
-								if !adbOnly {
-									a.runAfterEnhanced(hash, thenOpen)
-								}
-							})
-						})
-					})
-					return
+				type chipsKey struct {
+					done       bool
+					hasSt      bool
+					wifi       bool
+					wirelessOn bool
+					hasPairWin bool
 				}
-
-				// Live phone state chips
-				ui.Row().Key("act-chips").Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
-					if hasSt {
-						if st.NetworkType == "wifi" {
-							pill("act-net-chip", L.ChipWifiOn(), k.good.Alpha(0.14), k.goodText)
-						} else {
-							pill("act-net-chip", L.ChipCellularOn(), k.warn.Alpha(0.16), k.warnText)
-						}
-						if st.WirelessDebugOn || st.WirelessADBPort > 0 {
-							pill("act-adb-chip", L.ChipWirelessADBOn(), k.good.Alpha(0.14), k.goodText)
-						} else {
-							pill("act-adb-chip", L.ChipWirelessADBOff(), k.sunk, k.text2)
-						}
+				ui.DynamicOn(func() chipsKey {
+					rev.Get()
+					a.mu.Lock()
+					done := a.activate.Done
+					svcs := append([]adb.MDNSService(nil), a.mdnsServices...)
+					a.mu.Unlock()
+					if done {
+						return chipsKey{done: true}
 					}
+					st, hasSt := a.peerStatusFor(hash)
 					hasPairWin := hasSt && st.WirelessADBPairPort > 0
 					if !hasPairWin {
 						for _, s := range svcs {
-							if s.CanPair && ((s.HardwareHash != "" && s.HardwareHash == act.Hash) || (hasSt && sameIPHost(s.Addr, st.WifiIPv4))) {
+							if s.CanPair && ((s.HardwareHash != "" && s.HardwareHash == hash) || (hasSt && sameIPHost(s.Addr, st.WifiIPv4))) {
 								hasPairWin = true
 								break
 							}
 						}
 					}
-					if hasPairWin {
-						pill("act-pair-chip", L.ChipPairWindowFound(), k.brandSoft, k.brandSoftText)
+					return chipsKey{
+						hasSt:      hasSt,
+						wifi:       hasSt && st.NetworkType == "wifi",
+						wirelessOn: hasSt && (st.WirelessDebugOn || st.WirelessADBPort > 0),
+						hasPairWin: hasPairWin,
+					}
+				}, func(ck chipsKey) {
+					if ck.done {
+						return
+					}
+					ui.Row().Key("act-chips").Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
+						if ck.hasSt {
+							if ck.wifi {
+								pill("act-net-chip", L.ChipWifiOn(), k.good.Alpha(0.14), k.goodText)
+							} else {
+								pill("act-net-chip", L.ChipCellularOn(), k.warn.Alpha(0.16), k.warnText)
+							}
+							if ck.wirelessOn {
+								pill("act-adb-chip", L.ChipWirelessADBOn(), k.good.Alpha(0.14), k.goodText)
+							} else {
+								pill("act-adb-chip", L.ChipWirelessADBOff(), k.sunk, k.text2)
+							}
+						}
+						if ck.hasPairWin {
+							pill("act-pair-chip", L.ChipPairWindowFound(), k.brandSoft, k.brandSoftText)
+						}
+					})
+				})
+
+				type bodyModeKey struct {
+					mode int // 0 done, 1 cellular, 2 wifiPair, 3 usbFirst
+					busy bool
+				}
+				ui.DynamicOn(func() bodyModeKey {
+					rev.Get()
+					a.mu.Lock()
+					done, busy := a.activate.Done, a.activate.Busy
+					a.mu.Unlock()
+					if done {
+						return bodyModeKey{mode: 0}
+					}
+					st, hasSt := a.peerStatusFor(hash)
+					wirelessOn := hasSt && (st.WirelessDebugOn || st.WirelessADBPort > 0 || st.WirelessADBPairPort > 0)
+					switch {
+					case hasSt && st.NetworkType != "wifi":
+						return bodyModeKey{mode: 1, busy: busy}
+					case adbOnly || !hasSt || wirelessOn:
+						return bodyModeKey{mode: 2, busy: busy}
+					default:
+						return bodyModeKey{mode: 3, busy: busy}
+					}
+				}, func(bk bodyModeKey) {
+					switch bk.mode {
+					case 0:
+						doneTitle, doneSub, btnLabel := L.ActivateDoneTitle(), L.ActivateDoneSub(), L.ActivateOpenNow()
+						if adbOnly {
+							doneTitle, doneSub, btnLabel = L.PairADBDoneTitle(), L.PairADBDoneSub(), L.ActionDone()
+						}
+						ui.Column().Key("act-done").Style(style.Width(style.Fill), style.Padding(16), style.Gap(10), style.Radius(radiusMD), style.Background(k.good.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(k.good)).Children(func() {
+							ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+								ui.Icon(iconCheck).Style(style.Width(18), style.Height(18), style.TextColor(k.goodText))
+								ui.Text(doneTitle).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.TextColor(k.goodText))
+							})
+							ui.Text(doneSub).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+							ui.Row().Style(style.Padding(4, 0, 0, 0), style.Gap(8)).Children(func() {
+								ui.PrimaryButton(btnLabel).Key("act-cont").OnClick(func() {
+									a.CloseActivateModal()
+									if !adbOnly {
+										a.runAfterEnhanced(hash, thenOpen)
+									}
+								})
+							})
+						})
+					case 1:
+						ui.Column().Key("act-cell").Style(style.Width(style.Fill), style.Padding(14), style.Gap(6), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+							ui.Text(L.ActivateCellularTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+							ui.Text(L.ActivateCellularBody()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+						})
+						if !adbOnly {
+							a.wizardStepRow(k, "act-cell-usb", 1, L.WizardUSBStep1Title(), L.ActivateUSBSub())
+							a.wizardStepRow(k, "act-cell-wifi", 2, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
+						} else {
+							a.wizardStepRow(k, "act-cell-wifi", 1, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
+						}
+					case 2:
+						stepTitle, stepSub, btnText := L.ActivateWifiPairStep1(), L.ActivateWifiPairStep1Sub(), L.ActivateWifiPairBtn()
+						if adbOnly {
+							stepTitle, stepSub, btnText = L.WizardWifiStep1Title(), L.WizardWifiStep1Sub(), L.PairADBModalBtn()
+						}
+						a.wizardStepRow(k, "act-w-1", 1, stepTitle, stepSub)
+						ui.Column().Key("act-w-pair").Style(style.Width(style.Fill), style.Padding(14), style.Gap(8), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+							ui.Text(L.ActivateWifiPairStep2()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+							ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+								pin := a.draft(&a.activate.PairCode)
+								in := ui.TextInput(pin)
+								in.Placeholder("123456").Key("act-code").Style(style.Grow(1), style.MinWidth(0))
+								valid := func() bool { return validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", "")) }
+								in.OnSubmit(func() {
+									if valid() && !bk.busy {
+										a.ActivatePairAndBootstrap()
+									}
+								})
+								ui.PrimaryButton(btnText).Key("act-go").Disabled(func() bool { return bk.busy || !valid() }).OnClick(func() {
+									a.ActivatePairAndBootstrap()
+								})
+							})
+						})
+						if !adbOnly {
+							a.wizardStepRow(k, "act-w-usb", 2, L.ActivateOptionUSBBrief(), L.ActivateUSBSub())
+						}
+					default:
+						// USB first: it needs nothing left open on the phone afterwards.
+						a.wizardStepRow(k, "act-off-1", 1, L.WizardUSBStep1Title(), L.ActivateUSBSub())
+						a.wizardStepRow(k, "act-off-2", 2, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
 					}
 				})
 
-				wirelessOn := hasSt && (st.WirelessDebugOn || st.WirelessADBPort > 0 || st.WirelessADBPairPort > 0)
-
-				switch {
-				case hasSt && st.NetworkType != "wifi":
-					ui.Column().Key("act-cell").Style(style.Width(style.Fill), style.Padding(14), style.Gap(6), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
-						ui.Text(L.ActivateCellularTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
-
-						ui.Text(L.ActivateCellularBody()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
-					})
-					if !adbOnly {
-						a.wizardStepRow(k, "act-cell-usb", 1, L.WizardUSBStep1Title(), L.ActivateUSBSub())
-						a.wizardStepRow(k, "act-cell-wifi", 2, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
-					} else {
-						a.wizardStepRow(k, "act-cell-wifi", 1, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
+				ui.DynamicOn(func() bool {
+					rev.Get()
+					a.mu.Lock()
+					defer a.mu.Unlock()
+					return a.activate.Done
+				}, func(done bool) {
+					if done {
+						return
 					}
-				case adbOnly || !hasSt || wirelessOn:
-					stepTitle, stepSub, btnText := L.ActivateWifiPairStep1(), L.ActivateWifiPairStep1Sub(), L.ActivateWifiPairBtn()
 					if adbOnly {
-						stepTitle, stepSub, btnText = L.WizardWifiStep1Title(), L.WizardWifiStep1Sub(), L.PairADBModalBtn()
+						ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+						ui.Collapsible(L.WizardAdvancedTitle(), a.toggleValue(&a.activate.AdvOpen), func() {
+							a.connectAdvancedBody(k, rev)
+						}).Key("act-adv")
 					}
-					a.wizardStepRow(k, "act-w-1", 1, stepTitle, stepSub)
-					ui.Column().Key("act-w-pair").Style(style.Width(style.Fill), style.Padding(14), style.Gap(8), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
-						ui.Text(L.ActivateWifiPairStep2()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
-						ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-
-							pin := a.draft(&a.activate.PairCode)
-							in := ui.TextInput(pin)
-							in.Placeholder("123456").Key("act-code").Style(style.Grow(1), style.MinWidth(0))
-							valid := func() bool { return validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", "")) }
-
-							in.OnSubmit(func() {
-								if valid() && !act.Busy {
-									a.ActivatePairAndBootstrap()
-								}
-							})
-							ui.PrimaryButton(btnText).Key("act-go").Disabled(func() bool { return act.Busy || !valid() }).OnClick(func() {
-								a.ActivatePairAndBootstrap()
-							})
-						})
+					ui.DynamicOn(func() string {
+						rev.Get()
+						a.mu.Lock()
+						defer a.mu.Unlock()
+						return a.activate.Notice
+					}, func(notice string) {
+						if notice != "" {
+							ui.Text(notice).Key("act-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
+						}
 					})
-					if !adbOnly {
-						a.wizardStepRow(k, "act-w-usb", 2, L.ActivateOptionUSBBrief(), L.ActivateUSBSub())
-					}
-				default:
-					// USB first: it needs nothing left open on the phone afterwards.
-					a.wizardStepRow(k, "act-off-1", 1, L.WizardUSBStep1Title(), L.ActivateUSBSub())
-					a.wizardStepRow(k, "act-off-2", 2, L.ActivateWifiOffOptionA(), L.ActivateWifiOffOptionASub())
-				}
-
-				if adbOnly {
-					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
-
-					ui.Collapsible(L.WizardAdvancedTitle(), a.toggleValue(&a.activate.AdvOpen), func() {
-						a.connectAdvancedBody(k)
-					}).Key("act-adv")
-
-				}
-
-				if act.Notice != "" {
-
-					ui.Text(act.Notice).Key("act-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
-				}
-				ui.Row().Key("act-foot").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.Spinner().Style(style.Width(14), style.Height(14))
-
-					ui.Text(L.ChipWaitingPairWindow()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Grow(1))
-					ui.Button(L.ActionLater()).Key("act-later").OnClick(func() {
-						a.CloseActivateModal()
+					ui.Row().Key("act-foot").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Spinner().Style(style.Width(14), style.Height(14))
+						ui.Text(L.ChipWaitingPairWindow()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Grow(1))
+						ui.Button(L.ActionLater()).Key("act-later").OnClick(func() {
+							a.CloseActivateModal()
+						})
 					})
 				})
 			})
 		})
 	})
-
 }

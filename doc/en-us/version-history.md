@@ -1,5 +1,15 @@
 # Version History
 
+## v0.3.2 (2026-12-23)
+
+- **Landscape Video Auto-Fit & Rotation Handling**:
+  - Wired `scrcpy.LaunchConfig.OnSession` and `SessionStats.LastClientResized` into `SessionWindow` so standalone Independent App Windows, Phone Mirroring, and Camera windows automatically resize and recenter within the hosting monitor's work area on non-client orientation changes (`client_resized=false`), fixing landscape videos appearing nested inside a portrait frame with large top/bottom black bars.
+  - Canceled pending flex-display resize timers immediately upon app/device rotation, suppressed bounce-back `s.Resize` calls during auto-fit settle, ignored trailing pre-rotation decoded frames, replaced independent width/height clamping with proportional orientation-aware `fitRemoteSize` (`2560×1600` landscape / `1600×2560` portrait), matched `PopOut` and initial standalone window dimensions to stream orientation, and exposed **Rotate** (`rotateAppWindow`) in Independent App Window menus.
+- **Persistent Scroll Position Across Background Updates (Windows & Android Companion)**:
+  - Fixed periodic scroll resets to the top on both desktop and mobile by mounting scrollable containers once outside reactive blocks and tracking scroll state per window with `MyGo-UI` `reactive.ScrollRegistry` across the Android Companion (`companion-scroll`, removing the outer full-view `ui.Dynamic` wrapper) and desktop views (sidebar `side-scroll`, `+` picker `picker-list` / `apps-grid`, `home-scroll`, `apps-scroll`, Sharing `share-scroll`, Settings `set-nav` / `set-page`, Add Phone & Activate modals `wiz-scroll` / `act-scroll`, Command search `search-list`, and Tray Quick panel `tray-scroll`).
+  - Preserved keyboard focus inside open dialogs and forms (`netForm`, Wi-Fi/Activate pairing code inputs, manual connect fields, Companion mesh editor, and computer rename editor) across background refreshes, and suppressed no-op view refreshes on unchanged EasyTier network polls, Companion health polls, VM status checks, and Android Companion daemon/port/network callbacks.
+- **Checked Upstreams**: Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1` (`2026-12-23`).
+
 ## v0.3.1 (2026-12-23)
 
 - **Embedded EasyTier v2.7.2**: Updated the built-in userspace (`no_tun`) cross-network engine (`easytier-ffi`) from `v2.7.1` to stable `v2.7.2`, incorporating upstream fixes for mixed-case hostname false-offline states and repeated reconnections, prompt TCP/KCP proxy connection teardown, lower idle memory and offline-peer retry overhead, and handshake/session security hardening (`sha2` updated to `0.11.3`).

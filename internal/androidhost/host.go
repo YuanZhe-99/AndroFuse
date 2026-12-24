@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
@@ -23,7 +24,44 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
+	"github.com/YuanZhe-99/MyGo-UI/tray"
+	"github.com/egoist/mygo/ui"
 )
+
+// hostViews delivers Companion state changes to mounted mobile views without rebuilding their scroll containers.
+type hostViews struct{ mounts tray.FlyoutHost[hostMount] }
+
+type hostMount struct {
+	context        *ui.Context
+	revision       *ui.Signal[uint64]
+	queued, closed atomic.Bool
+}
+
+// mount subscribes the current window to Host notifications and theme changes until unmount.
+func (v *hostViews) mount() *ui.Signal[uint64] {
+	m := v.mounts.Mount(func() *hostMount { return &hostMount{context: ui.Current(), revision: ui.NewSignal(uint64(0))} })
+	ui.Watch(func() bool { return m.context.Theme().Dark }, func(dark, old bool) {
+		if old != dark {
+			m.revision.Set(m.revision.Peek() + 1)
+		}
+	})
+	ui.OnCleanup(func() { m.closed.Store(true) })
+	return m.revision
+}
+
+// refresh coalesces background Host updates onto each live window's UI thread.
+func (v *hostViews) refresh() {
+	for _, m := range v.mounts.Snapshot() {
+		if !m.closed.Load() && !m.queued.Swap(true) {
+			m.context.Post(func() {
+				m.queued.Store(false)
+				if !m.closed.Load() {
+					m.revision.Set(m.revision.Peek() + 1)
+				}
+			})
+		}
+	}
+}
 
 // legacyListenPort is the fixed TCP port builds before random ports used and saved.
 const legacyListenPort = 27189
@@ -67,6 +105,7 @@ type Config struct {
 type Host struct {
 	stateDir string
 	onChange func()
+	views    hostViews
 
 	srvOpMu              sync.Mutex
 	mu                   sync.Mutex
@@ -192,6 +231,7 @@ func (h *Host) appendAuditLocked(line string) {
 }
 
 func (h *Host) notify() {
+	h.views.refresh()
 	if h.onChange != nil {
 		h.onChange()
 	}
@@ -771,19 +811,27 @@ func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 	h.mu.Lock()
 	wasReady := h.daemonReady
 	sameDaemon := wasReady && h.daemonPID == st.PID
+	nextProto := 0
+	if st.Ready {
+		nextProto = max(st.Proto, 1)
+	}
+	nextFD := h.daemonFDVerified
+	if !st.Ready || !sameDaemon {
+		nextFD = false
+	}
+	if st.Ready && st.FDVerified {
+		nextFD = true
+	}
+	changed := h.daemonReady != st.Ready ||
+		h.daemonPID != st.PID ||
+		h.daemonTrustedDisplay != st.HasTrustedDisplay ||
+		h.daemonProto != nextProto ||
+		h.daemonFDVerified != nextFD
 	h.daemonReady = st.Ready
 	h.daemonPID = st.PID
 	h.daemonTrustedDisplay = st.HasTrustedDisplay
-	h.daemonProto = 0
-	if st.Ready {
-		h.daemonProto = max(st.Proto, 1)
-	}
-	if !st.Ready || !sameDaemon {
-		h.daemonFDVerified = false
-	}
-	if st.Ready && st.FDVerified {
-		h.daemonFDVerified = true
-	}
+	h.daemonProto = nextProto
+	h.daemonFDVerified = nextFD
 	verifyNow := !sameDaemon && st.Ready
 	if verifyNow {
 		h.appendAuditLocked(fmt.Sprintf("uid=2000 daemon attached (pid=%d, trusted_display=%v)", st.PID, st.HasTrustedDisplay))
@@ -791,7 +839,9 @@ func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 		h.appendAuditLocked("uid=2000 daemon detached")
 	}
 	h.mu.Unlock()
-	h.notify()
+	if changed {
+		h.notify()
+	}
 
 	if verifyNow {
 		go func() {
@@ -918,6 +968,10 @@ func (h *Host) SetWirelessADBPort(port int) {
 		return
 	}
 	h.mu.Lock()
+	if h.cfg.WirelessADBPort == port {
+		h.mu.Unlock()
+		return
+	}
 	h.cfg.WirelessADBPort = port
 	running := h.running
 	if port > 0 {

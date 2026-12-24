@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -1327,6 +1328,42 @@ func (a *App) pollCompanionHealth(ctx context.Context) {
 	}
 }
 
+// companionStatusEqual reports whether two Companion status payloads carry the same UI-visible
+// device state, ignoring Timestamp and sub-degree temperature jitter so idle health polls do not
+// trigger redundant view refreshes.
+func companionStatusEqual(x, y companion.DeviceStatus) bool {
+	if (x.Permissions == nil) != (y.Permissions == nil) {
+		return false
+	}
+	if x.Permissions != nil && *x.Permissions != *y.Permissions {
+		return false
+	}
+	return x.BatteryPct == y.BatteryPct &&
+		x.Charging == y.Charging &&
+		int(math.Round(x.TempC)) == int(math.Round(y.TempC)) &&
+		x.ThermalWarning == y.ThermalWarning &&
+		x.NetworkType == y.NetworkType &&
+		x.WifiIPv4 == y.WifiIPv4 &&
+		x.ForegroundPackage == y.ForegroundPackage &&
+		x.WirelessADBPort == y.WirelessADBPort &&
+		x.WirelessADBPairPort == y.WirelessADBPairPort &&
+		x.USBDebugOn == y.USBDebugOn &&
+		x.WirelessDebugOn == y.WirelessDebugOn &&
+		x.ADBTunnelAllowed == y.ADBTunnelAllowed &&
+		x.ScreenShareAllowed == y.ScreenShareAllowed &&
+		x.MeshNetwork == y.MeshNetwork &&
+		x.MeshRunning == y.MeshRunning &&
+		x.DaemonReady == y.DaemonReady &&
+		x.DaemonPID == y.DaemonPID &&
+		x.DaemonTrustedDisplay == y.DaemonTrustedDisplay &&
+		x.DaemonFDVerified == y.DaemonFDVerified &&
+		x.DaemonProto == y.DaemonProto &&
+		x.AppVersion == y.AppVersion &&
+		x.AppBuildHash == y.AppBuildHash &&
+		x.CompanionPort == y.CompanionPort &&
+		x.StandbyRunning == y.StandbyRunning
+}
+
 // checkCompanionHealthOnce updates one paired phone's capabilities, connectivity and shared data.
 func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) {
 	if r.Companion == nil {
@@ -1347,16 +1384,26 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 	}
 	if err != nil || c == nil {
 		_ = c.Close()
-		a.update(func() {
-			if !a.samePairingLocked(r.HardwareHash, *r.Companion) {
-				return
+		changed := false
+		a.mu.Lock()
+		if a.samePairingLocked(r.HardwareHash, *r.Companion) {
+			if _, hadInd := a.independent[r.HardwareHash]; hadInd {
+				delete(a.independent, r.HardwareHash)
+				changed = true
 			}
-			delete(a.independent, r.HardwareHash)
-			delete(a.companionSeen, r.HardwareHash)
-			if a.compHash == r.HardwareHash {
+			if _, hadSeen := a.companionSeen[r.HardwareHash]; hadSeen {
+				delete(a.companionSeen, r.HardwareHash)
+				changed = true
+			}
+			if a.compHash == r.HardwareHash && a.compConnected {
 				a.compConnected = false
+				changed = true
 			}
-		})
+		}
+		a.mu.Unlock()
+		if changed {
+			a.refreshViews()
+		}
 		return
 	}
 	permissions := c.PeerInfo().Permissions
@@ -1387,11 +1434,11 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 	}
 	_ = c.Close()
 	current := false
-	a.update(func() {
-		current = a.samePairingLocked(r.HardwareHash, *r.Companion)
-		if !current {
-			return
-		}
+	changed := false
+	a.mu.Lock()
+	current = a.samePairingLocked(r.HardwareHash, *r.Companion)
+	if current {
+		wasLive := a.companionLiveLocked(r.HardwareHash)
 		if a.companionSeen == nil {
 			a.companionSeen = map[string]time.Time{}
 		}
@@ -1399,12 +1446,23 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 		if a.peerStatus == nil {
 			a.peerStatus = make(map[string]companion.DeviceStatus)
 		}
+		prev, hadPrev := a.peerStatus[r.HardwareHash]
+		if !wasLive || !hadPrev || !companionStatusEqual(prev, st) {
+			changed = true
+		}
 		a.peerStatus[r.HardwareHash] = st
 		if a.compHash == r.HardwareHash {
+			if !a.compConnected {
+				changed = true
+			}
 			a.compConnected = true
 			a.compStatus = st
 		}
-	})
+	}
+	a.mu.Unlock()
+	if changed {
+		a.refreshViews()
+	}
 	if !current {
 		return
 	}

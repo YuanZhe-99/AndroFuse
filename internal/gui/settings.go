@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -98,15 +99,18 @@ func settingsIndex() []settingEntry {
 
 // settingsSheet is Settings: a sheet over the whole window (Kyokai's), its sections on the left
 // under a search, the page on the right; Escape, × or a click outside closes it.
-func (a *App) settingsSheet(k tokens) {
+// Navigation and per-page ScrollViews stay mounted across background refreshes so scrolling never
+// jumps back to the top.
+func (a *App) settingsSheet(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	c := ui.Current()
 	a.mu.Lock()
-	open, page := a.settingsOpen, a.settingsPage
+	open := a.settingsOpen
 	a.mu.Unlock()
 	if !open {
 		return
 	}
 
+	k := tok()
 	bounds := c.Size().Peek()
 	w, h := bounds.Width, bounds.Height
 	mx := min(sheetMarginX, max(16, (w-760)/2))
@@ -116,18 +120,30 @@ func (a *App) settingsSheet(k tokens) {
 		pad = gap
 	}
 
+	currentPage := func() string {
+		rev.Get()
+		a.mu.Lock()
+		p := a.settingsPage
+		a.mu.Unlock()
+		if p == "" {
+			return setGeneral
+		}
+		return p
+	}
+
 	ui.DialogBase(a.overlay(&a.settingsOpen), func(backdrop, panel ui.Element) {
-
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.28)))
-
 		panel.Style(style.Width(w-2*mx), style.Height(h-sheetMarginT-sheetMarginB), style.Radius(cardRadius), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 16, Blur: 40, Color: paneShadow}), style.Overflow(style.Clip))
 		ui.Row().Key("set-head").Style(style.Width(style.Fill), style.Height(52), style.NoShrink(true), style.Padding(0, 8, 0, 20), style.Align(style.Center)).Children(func() {
 			if compact {
-				ui.PopoverMenuButton(settingsPageName(page), func(m *ui.Menu) {
-					for _, id := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout} {
-						m.Item(settingsPageName(id)).Checked(id == page).OnClick(func() { a.update(func() { a.settingsPage = id }) })
-					}
-				}).Key("category")
+				ui.DynamicOn(currentPage, func(page string) {
+					ui.PopoverMenuButton(settingsPageName(page), func(m *ui.Menu) {
+						for _, id := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout} {
+							id := id
+							m.Item(settingsPageName(id)).Checked(id == page).OnClick(func() { a.update(func() { a.settingsPage = id }) })
+						}
+					}).Key("category")
+				})
 				ui.Box().Style(style.Grow(1))
 			} else {
 				ui.Text(L.NavSettings()).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.Grow(1))
@@ -139,29 +155,30 @@ func (a *App) settingsSheet(k tokens) {
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 		ui.Row().Key("set-body").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0)).Children(func() {
 			if !compact {
-				ui.ScrollView().Key("set-nav").Style(style.Width(sheetNavW), style.NoShrink(true), style.Height(style.Fill), style.Padding(12, 10)).Children(func() {
+				scrolls.Track(ui.ScrollView().Key("set-nav").Style(style.Width(sheetNavW), style.NoShrink(true), style.Height(style.Fill), style.Padding(12, 10)), "set-nav").Children(func() {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-
 						search := a.draft(&a.settingsQuery)
 						ui.TextInput(search).Placeholder(L.SetSearch()).Key("set-search").Style(style.Width(style.Fill))
-						ui.Dynamic(func() {
-							query := strings.TrimSpace(search.Get())
-							if query != "" {
-								a.settingsHits(k, query)
+						type navKey struct {
+							query string
+							page  string
+						}
+						ui.DynamicOn(func() navKey {
+							return navKey{query: strings.TrimSpace(search.Get()), page: currentPage()}
+						}, func(nk navKey) {
+							if nk.query != "" {
+								a.settingsHits(k, nk.query, func() { search.Set("") })
 								return
 							}
 							group := func(key, label string) {
-
 								ui.Text(label).Key(key).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Padding(12, 10, 4, 10))
 							}
 							item := func(id string, icon *ui.SVG) {
-								on := page == id
+								on := nk.page == id
 								b := ui.ButtonBase().Key("set-nav-"+id).Style(style.Width(style.Fill), style.Height(36), style.Padding(0, 10), style.Radius(radiusMD)).Label(settingsPageName(id))
 								fg := style.Palette.Text
-
 								switch {
 								case on:
-
 									b.Style(style.Background(k.brandSoft))
 									fg = k.brandSoftText
 								default:
@@ -193,34 +210,35 @@ func (a *App) settingsSheet(k tokens) {
 				})
 				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(style.Palette.Border))
 			}
-			ui.ScrollView().Key("set-page").Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Padding(pad, pad, 40, pad)).Children(func() {
-				ui.Column().Key("set-page-"+page).Style(style.Width(style.Fill), style.MaxWidth(pageMaxW), style.Gap(0)).Children(func() {
-					switch page {
-					case setPhones:
-						a.phonesSettings(k)
-					case setCamera:
-						a.cameraSettings(k)
-					case setNetwork:
-						a.networkSettings(k)
-					case setVM:
-						a.vmSettings(k)
-					case setSecurity:
-						a.securitySettings(k)
-					case setAbout:
-						a.aboutSettings(k)
-					default:
-						a.generalSettings(k)
-					}
+			ui.DynamicOn(currentPage, func(page string) {
+				scrolls.Track(ui.ScrollView().Key("set-page").Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Padding(pad, pad, 40, pad)), "set-page-"+page).Children(func() {
+					ui.Column().Key("set-page-"+page).Style(style.Width(style.Fill), style.MaxWidth(pageMaxW), style.Gap(0)).Children(func() {
+						switch page {
+						case setPhones:
+							ui.Dynamic(func() { rev.Get(); a.phonesSettings(k) })
+						case setCamera:
+							ui.Dynamic(func() { rev.Get(); a.cameraSettings(k) })
+						case setNetwork:
+							a.networkSettings(k, rev)
+						case setVM:
+							ui.Dynamic(func() { rev.Get(); a.vmSettings(k) })
+						case setSecurity:
+							ui.Dynamic(func() { rev.Get(); a.securitySettings(k) })
+						case setAbout:
+							ui.Dynamic(func() { rev.Get(); a.aboutSettings(k) })
+						default:
+							ui.Dynamic(func() { rev.Get(); a.generalSettings(k) })
+						}
+					})
 				})
 			})
 		})
 	})
-
 }
 
 // settingsHits replaces the sections while the search holds words: each matching setting with its
 // page; choosing one opens that page.
-func (a *App) settingsHits(k tokens, query string) {
+func (a *App) settingsHits(k tokens, query string, clearSearch func()) {
 	words := strings.Fields(strings.ToLower(query))
 
 	for _, e := range settingsIndex() {
@@ -244,6 +262,9 @@ func (a *App) settingsHits(k tokens, query string) {
 			})
 		})
 		b.OnClick(func() {
+			if clearSearch != nil {
+				clearSearch()
+			}
 			a.update(func() { a.settingsPage, a.settingsQuery = e.page, "" })
 		})
 	}
@@ -900,119 +921,143 @@ func (a *App) aboutSettings(k tokens) {
 
 // networkSettings is Kyokai's Network page: how the networks are doing, the networks with their
 // Join switches, peers and the Add / Edit form, the network new phones join, direct connections and
-// the advanced choices.
-func (a *App) networkSettings(k tokens) {
-	nets := a.networks()
-	a.mu.Lock()
-	views := make(map[string]netView, len(a.netViews))
-	for id, v := range a.netViews {
-		views[id] = v
-	}
-	form, formErr := a.netForm, a.netFormErr
-	mp := MeshPrefs{}
-	if a.prefs.Mesh != nil {
-		mp = *a.prefs.Mesh
-	}
-	a.mu.Unlock()
+// the advanced choices. While the Add/Edit form is open, background peer polls pause rebuilding the
+// network list so typing in the form never loses focus.
+func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 	pageHead(k, L.SettingsNetwork(), L.NetLead())
-	dot, words := a.networkSummary(k)
-	up := 0
-	for _, n := range nets {
-		if views[n.ID].Status.Running {
-			up++
+	ui.Dynamic(func() {
+		rev.Get()
+		nets := a.networks()
+		a.mu.Lock()
+		views := make(map[string]netView, len(a.netViews))
+		for id, v := range a.netViews {
+			views[id] = v
 		}
-	}
-	ui.Column().Key("net-sum").Style(style.Width(style.Fill), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
-		srow(k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(len(nets), up), func() { statusDot(dot) })
-	})
-
-	section(k, "net-list", L.SetNetworks(), func() {
-		ui.Button(L.NetAdd()).Key("net-add").Disabled(len(nets) >= maxNetworks).OnClick(func() {
-			a.update(func() { a.netForm, a.netFormErr = &netForm{}, "" })
-		})
-	}, func() {
-		if form != nil && form.ID == "" {
-			a.networkForm(k, formErr, true)
-		}
-		if len(nets) == 0 && form == nil {
-			srow(k, "net-none", true, iconGlobe, L.NetNone(), L.NetNoneSub(), nil)
-		}
-		for i, n := range nets {
-			a.networkRow(k, n, views[n.ID], i == 0 && (form == nil || form.ID != ""))
-			if form != nil && form.ID == n.ID {
-				a.networkForm(k, formErr, false)
-			}
-		}
-	})
-
-	section(k, "net-new", L.NetNewPhones(), nil, func() {
-		pairName := L.NetNoNetwork()
+		a.mu.Unlock()
+		dot, words := a.networkSummary(k)
+		up := 0
 		for _, n := range nets {
-			if n.ID == mp.PairNetwork {
-				pairName = n.shownName()
+			if views[n.ID].Status.Running {
+				up++
 			}
 		}
-		srow(k, "net-pair", true, iconLink, L.NetPairJoins(), L.NetPairJoinsSub(), func() {
-			ui.PopoverMenuButton(pairName, func(m *ui.Menu) {
-				m.Item(L.NetNoNetwork()).Radio(mp.PairNetwork == "").OnClick(func() {
-					a.SetNetworkOptions(func(p *MeshPrefs) { p.PairNetwork = "" })
-				})
-				for _, n := range nets {
-					m.Item(n.shownName()).Radio(mp.PairNetwork == n.ID).OnClick(func() {
-						a.SetNetworkOptions(func(p *MeshPrefs) { p.PairNetwork = n.ID })
+		ui.Column().Key("net-sum").Style(style.Width(style.Fill), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+			srow(k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(len(nets), up), func() { statusDot(dot) })
+		})
+	})
+
+	type netListKey struct {
+		form    *netForm
+		formErr string
+		rev     uint64
+	}
+	ui.DynamicOn(func() netListKey {
+		r := rev.Get()
+		a.mu.Lock()
+		f, fe := a.netForm, a.netFormErr
+		a.mu.Unlock()
+		if f != nil {
+			r = 0
+		}
+		return netListKey{form: f, formErr: fe, rev: r}
+	}, func(_ netListKey) {
+		nets := a.networks()
+		a.mu.Lock()
+		views := make(map[string]netView, len(a.netViews))
+		for id, v := range a.netViews {
+			views[id] = v
+		}
+		form, formErr := a.netForm, a.netFormErr
+		a.mu.Unlock()
+		section(k, "net-list", L.SetNetworks(), func() {
+			ui.Button(L.NetAdd()).Key("net-add").Disabled(len(nets) >= maxNetworks).OnClick(func() {
+				a.update(func() { a.netForm, a.netFormErr = &netForm{}, "" })
+			})
+		}, func() {
+			if form != nil && form.ID == "" {
+				a.networkForm(k, formErr, true)
+			}
+			if len(nets) == 0 && form == nil {
+				srow(k, "net-none", true, iconGlobe, L.NetNone(), L.NetNoneSub(), nil)
+			}
+			for i, n := range nets {
+				a.networkRow(k, n, views[n.ID], i == 0 && (form == nil || form.ID != ""))
+				if form != nil && form.ID == n.ID {
+					a.networkForm(k, formErr, false)
+				}
+			}
+		})
+	})
+
+	ui.Dynamic(func() {
+		rev.Get()
+		nets := a.networks()
+		a.mu.Lock()
+		mp := MeshPrefs{}
+		if a.prefs.Mesh != nil {
+			mp = *a.prefs.Mesh
+		}
+		a.mu.Unlock()
+		section(k, "net-new", L.NetNewPhones(), nil, func() {
+			pairName := L.NetNoNetwork()
+			for _, n := range nets {
+				if n.ID == mp.PairNetwork {
+					pairName = n.shownName()
+				}
+			}
+			srow(k, "net-pair", true, iconLink, L.NetPairJoins(), L.NetPairJoinsSub(), func() {
+				ui.PopoverMenuButton(pairName, func(m *ui.Menu) {
+					m.Item(L.NetNoNetwork()).Radio(mp.PairNetwork == "").OnClick(func() {
+						a.SetNetworkOptions(func(p *MeshPrefs) { p.PairNetwork = "" })
+					})
+					for _, n := range nets {
+						n := n
+						m.Item(n.shownName()).Radio(mp.PairNetwork == n.ID).OnClick(func() {
+							a.SetNetworkOptions(func(p *MeshPrefs) { p.PairNetwork = n.ID })
+						})
+					}
+				}).Key("net-pair-menu")
+			})
+		})
+		section(k, "net-in", L.NetOtherWays(), nil, func() {
+			srow(k, "net-accept", true, iconDex, L.SetAcceptDirect(), L.SetAcceptDirectSub(), func() {
+				on := mp.Accept
+				{
+					choice := ui.NewSignal(on)
+					ui.Switch(choice, "").Key("accept-sw").Label(L.SetAcceptDirect()).OnChange(func() {
+						on = choice.Peek()
+						a.SetNetworkOptions(func(p *MeshPrefs) { p.Accept = on })
+						a.refreshViews()
 					})
 				}
-			}).Key("net-pair-menu")
-
+			})
 		})
-	})
-	section(k, "net-in", L.NetOtherWays(), nil, func() {
-		srow(k, "net-accept", true, iconDex, L.SetAcceptDirect(), L.SetAcceptDirectSub(), func() {
-			on := mp.Accept
-
-			{
-				choice := ui.NewSignal(on)
-				ui.Switch(choice, "").Key("accept-sw").Label(L.SetAcceptDirect()).OnChange(func() {
-					on = choice.Peek()
-
-					a.SetNetworkOptions(func(p *MeshPrefs) { p.Accept = on })
-
-					a.refreshViews()
-				})
-			}
-		})
-	})
-	section(k, "net-adv", L.NetAdvanced(), nil, func() {
-		srow(k, "net-p2p", true, iconPulse, L.SetTryDirect(), L.SetTryDirectSub(), func() {
-			on := !mp.NoDirect
-
-			{
-				choice := ui.NewSignal(on)
-				ui.Switch(choice, "").Key("p2p-sw").Label(L.SetTryDirect()).OnChange(func() {
-					on = choice.Peek()
-
-					a.SetNetworkOptions(func(p *MeshPrefs) { p.NoDirect = !on })
-
-					a.refreshViews()
-				})
-			}
-		})
-		srow(k, "net-lat", false, iconGlobe, L.SetLatencyFirst(), L.SetLatencyFirstSub(), func() {
-			on := mp.LatencyFirst
-
-			{
-				choice := ui.NewSignal(on)
-				ui.Switch(choice, "").Key("lat-sw").Label(L.SetLatencyFirst()).OnChange(func() {
-					on = choice.Peek()
-
-					a.SetNetworkOptions(func(p *MeshPrefs) { p.LatencyFirst = on })
-
-					a.refreshViews()
-				})
-			}
-		})
-		srow(k, "net-engine", false, iconCPU, L.NetEngine(), L.NetEngineSub(), func() {
-			pill("net-engine-p", L.NetBuiltIn(), k.sunk, k.text2)
+		section(k, "net-adv", L.NetAdvanced(), nil, func() {
+			srow(k, "net-p2p", true, iconPulse, L.SetTryDirect(), L.SetTryDirectSub(), func() {
+				on := !mp.NoDirect
+				{
+					choice := ui.NewSignal(on)
+					ui.Switch(choice, "").Key("p2p-sw").Label(L.SetTryDirect()).OnChange(func() {
+						on = choice.Peek()
+						a.SetNetworkOptions(func(p *MeshPrefs) { p.NoDirect = !on })
+						a.refreshViews()
+					})
+				}
+			})
+			srow(k, "net-lat", false, iconGlobe, L.SetLatencyFirst(), L.SetLatencyFirstSub(), func() {
+				on := mp.LatencyFirst
+				{
+					choice := ui.NewSignal(on)
+					ui.Switch(choice, "").Key("lat-sw").Label(L.SetLatencyFirst()).OnChange(func() {
+						on = choice.Peek()
+						a.SetNetworkOptions(func(p *MeshPrefs) { p.LatencyFirst = on })
+						a.refreshViews()
+					})
+				}
+			})
+			srow(k, "net-engine", false, iconCPU, L.NetEngine(), L.NetEngineSub(), func() {
+				pill("net-engine-p", L.NetBuiltIn(), k.sunk, k.text2)
+			})
 		})
 	})
 }

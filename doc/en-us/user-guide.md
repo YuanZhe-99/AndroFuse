@@ -39,7 +39,7 @@ Select a connected phone in the sidebar to browse its workspace:
 
 ### Independent App Windows (`Apps`)
 - **Browse, search & organize**: **Apps** loads your phone's launchable apps with localized titles and icons (click **Reload apps** if you recently installed new apps). Filter by app name or package ID, switch between **Grid view** and **List view**, right-click any app to **Add to favorites**, or choose **Create desktop shortcut** to place a Windows `.lnk` launcher on your Desktop.
-- **Window layout**: By default, apps open in separate chromeless Windows windows (`vd_system_decorations=false`) that integrate with Windows Snap Layouts, `Alt+Tab`, and multi-monitor DPI scaling. You can also dock streams inside the main window, **Split right** / **Split down** beside another stream, or pop a docked pane out without reconnecting (configure defaults in **Settings › General › Where things open**).
+- **Window layout & landscape rotation**: By default, apps open in separate chromeless Windows windows (`vd_system_decorations=false`) that integrate with Windows Snap Layouts, `Alt+Tab`, and multi-monitor DPI scaling. Standalone app windows automatically adapt between portrait and landscape when video players or games rotate (eliminating top/bottom letterboxing), and the `⋯` menu also includes **Rotate** to swap portrait/landscape manually when an app keeps a letterboxed layout. You can also dock streams inside the main window, **Split right** / **Split down** beside another stream, or pop a docked pane out without reconnecting (configure defaults in **Settings › General › Where things open**).
 - **Bounded Back**: App window headers provide a single **Back** button (plus right-click Back) that navigates backward inside the app and stops at the app's main screen instead of exiting to a black virtual display.
 - **Awake vs. screen-off app windows**:
   - **Without the Companion**: App windows run while your phone is awake and unlocked. Locking the phone or turning off its screen closes the window until you unlock and reconnect.
@@ -52,7 +52,7 @@ Select a connected phone in the sidebar to browse its workspace:
 - **Note on Miracast**: Direct Windows Miracast receiver mode is intentionally disabled across all platforms because third-party Miracast sinks require an undocumented Windows WLAN API that triggers kernel crashes in certain Wi-Fi drivers. Wireless DeX uses encrypted Wi-Fi ADB or Companion Enhanced mode instead.
 
 ### Phone Screen Mirroring & Capture (`Mirror`)
-- Click **Mirror** (or **Phone screen**) to stream and control your phone's primary screen (`Display 0`).
+- Click **Mirror** (or **Phone screen**) to stream and control your phone's primary screen (`Display 0`). Standalone mirror windows automatically follow portrait/landscape rotation (such as full-screen video playback) without top/bottom black bars.
 - Use the header controls to trigger **Back**, **Home**, **Recents**, **Rotate**, **Phone screen off** (turns off the physical OLED/LCD panel while mirroring continues), **Play sound / Mute**, **Fullscreen (`F11`)**, **Save PNG Screenshot**, or **Record MP4** (saves zero-reencode fragmented `.mp4` video).
 - Press `Ctrl+Alt+Esc` at any time to release keyboard and mouse focus from a stream window.
 

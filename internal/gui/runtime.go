@@ -220,6 +220,33 @@ func (a *App) RunCompanionDisplayGuard() {
 	}()
 }
 
+// vmStatusEqual reports whether two built-in Android VM status snapshots are identical so periodic
+// refreshes skip redrawing when nothing changed.
+func vmStatusEqual(x, y vm.Status) bool {
+	return x.State == y.State &&
+		x.NativeABI == y.NativeABI &&
+		x.SystemImagePkg == y.SystemImagePkg &&
+		x.VMRoot == y.VMRoot &&
+		x.AVDName == y.AVDName &&
+		slices.Equal(x.AvailableAVDs, y.AvailableAVDs) &&
+		x.RunningSerial == y.RunningSerial &&
+		x.UsingHostSDK == y.UsingHostSDK &&
+		x.StorageBytes == y.StorageBytes &&
+		x.ProgressPct == y.ProgressPct &&
+		x.ProgressMsg == y.ProgressMsg &&
+		x.LastError == y.LastError
+}
+
+func (a *App) setVMStatus(st vm.Status) {
+	a.mu.Lock()
+	changed := !vmStatusEqual(a.vmStatus, st)
+	a.vmStatus = st
+	a.mu.Unlock()
+	if changed {
+		a.refreshViews()
+	}
+}
+
 func (a *App) ensureVMManager() *vm.Manager {
 	a.rt.coreMu.Lock()
 	if a.rt.vmMgr != nil {
@@ -234,11 +261,7 @@ func (a *App) ensureVMManager() *vm.Manager {
 			client = c
 		}
 	}
-	m := vm.NewManager(vm.DefaultVMRoot(), client, func(st vm.Status) {
-		a.update(func() {
-			a.vmStatus = st
-		})
-	})
+	m := vm.NewManager(vm.DefaultVMRoot(), client, a.setVMStatus)
 	a.rt.vmMgr = m
 	a.rt.coreMu.Unlock()
 	return m
@@ -251,9 +274,7 @@ func (a *App) RefreshVMStatus() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		st := mgr.Status(ctx)
 		cancel()
-		a.update(func() {
-			a.vmStatus = st
-		})
+		a.setVMStatus(st)
 	}()
 }
 
@@ -829,6 +850,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 				Audio:         sp.audio,
 				InitialWidth:  uint32(ready.Width),
 				InitialHeight: uint32(ready.Height),
+				OnSession:     sw.onRemoteSession,
 				OnDecoded:     sw.decoded,
 				OnClipboard:   sw.OnDeviceClipboard,
 				OnAudioPCM:    sw.PushAudioPCM,
@@ -880,6 +902,7 @@ func (a *App) LaunchDeX(d DiscoveredDevice, forceFallback bool, open OpenIn) {
 			Audio:         sp.audio,
 			InitialWidth:  1600,
 			InitialHeight: 900,
+			OnSession:     sw.onRemoteSession,
 			OnDecoded:     sw.decoded,
 			OnClipboard:   sw.OnDeviceClipboard,
 			OnAudioPCM:    sw.PushAudioPCM,
@@ -962,6 +985,7 @@ func (a *App) LaunchMirror(d DiscoveredDevice, open OpenIn) {
 			Audio:         sp.audio,
 			InitialWidth:  1080,
 			InitialHeight: 1920,
+			OnSession:     sw.onRemoteSession,
 			OnDecoded:     sw.decoded,
 			OnClipboard:   sw.OnDeviceClipboard,
 			OnAudioPCM:    sw.PushAudioPCM,
@@ -1080,6 +1104,7 @@ func (a *App) LaunchAppWindow(d DiscoveredDevice, app adb.AppEntry, open OpenIn)
 			Audio:                 sp.audio,
 			InitialWidth:          uint32(w),
 			InitialHeight:         uint32(h),
+			OnSession:             sw.onRemoteSession,
 			OnDecoded:             sw.decoded,
 			OnClipboard:           sw.OnDeviceClipboard,
 			OnAudioPCM:            sw.PushAudioPCM,
@@ -1466,6 +1491,7 @@ func (a *App) startCameraStream(ctx context.Context, sw *SessionWindow, facing s
 		InitialWidth:  1280,
 		InitialHeight: 720,
 		OnFrame:       pushBridge,
+		OnSession:     sw.onRemoteSession,
 		OnDecoded:     sw.decoded,
 		OnAudioPCM:    sw.PushAudioPCM,
 	}

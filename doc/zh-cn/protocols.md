@@ -10,7 +10,7 @@ AndroFuse 直接在 Rust（`core/androfuse-core`）、Go（`internal/adb`、`int
    - 首条套接字可选读取 1 字节 `0x00` 占位字节（`tunnel_forward=true`），随后读取 64 字节 NUL 填充的 UTF-8 设备名与 4 字节大端序视频 `codec_id`（`0x68323634` H.264、`0x68323635` H.265）。
    - 请求 `audio=true audio_codec=raw` 时，音频套接字读取 4 字节 `codec_id`（`0x00726177` 原始 48 kHz 立体声 `s16le` PCM）；若设备返回 `0x00000000`（已禁用）或 `0x00000001`（系统不支持）则平滑关闭音频通道。
 2. **12 字节媒体与会话包头格式**：
-   - **会话控制包**（`byte[0] & 0x80 != 0`）：`client_resized = (byte[3] & 1) != 0`、`width = BE u32(4..8)`、`height = BE u32(8..12)`。
+   - **会话控制包**（`byte[0] & 0x80 != 0`）：`client_resized = (byte[3] & 1) != 0`、`width = BE u32(4..8)`、`height = BE u32(8..12)`。`LaunchConfig.OnSession` 会在收到会话控制包时立即回调，使独立应用、手机镜像和摄像头窗口能够准确区分设备/应用主动横竖屏切换（`client_resized=false`）与客户端拖拽缩放（`client_resized=true`），及时取消过期的待发缩放请求、忽略旋转前的尾帧，并按新宽高比自适应调整窗口边界。
    - **媒体数据包**（`byte[0] & 0x80 == 0`）：`is_config`（第 62 位）、`is_keyframe`（第 61 位）、`pts_us`（低 61 位微秒时间戳）、`size = BE u32(8..12)`。编解码参数集（CSD）配置包会被缓存，自动拼接到后续关键帧前并同步传给 `MP4Recorder`。
 3. **隔离显示与亮屏交互显示（`AFAPP2` 回执机制）**：
    - 独立应用窗口以 16 像素对齐的尺寸启动（默认 `640x1120/220`，调整窗口大小时按 `1.5x` 密度动态计算但不超过当前链路尺寸上限：中继链路上限 `960` px，慢速直连组网链路上限 `1080` px），固定开启 `flex_display=true`、`vd_system_decorations=false` 与 `power_on=false`。严禁同时传入 `display_id` 与 `new_display`，且必须在发送任何控制包前先启动视频读取协程。

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -33,45 +34,93 @@ const (
 
 // RenderCompanionView renders the Android Companion: a pairing prompt above three tabs, Home,
 // Permissions and Security, in one column on phones and two on unfolded foldables (`INV-09`).
+// Notes: Keeps the ScrollView mounted and tracked in a window-owned ScrollRegistry so periodic
+// background updates never reset scroll position back to the top.
 func RenderCompanionView(h *Host) {
-	ui.DynamicOn(func() bool { return ui.Current().Size().Get().Width >= phoneTwoColumnMin }, func(wide bool) { renderPhone(h, wide) })
-}
-
-// renderPhone lays out the Companion for the current fold state.
-func renderPhone(h *Host, wide bool) {
 	if h == nil {
 		return
 	}
+	rev := h.views.mount()
+	scrolls := reactive.ScrollRegistry{}
+	type phoneLayout struct {
+		wide bool
+		tab  string
+		lang string
+	}
+	layout := func() phoneLayout {
+		rev.Get()
+		wide := ui.Current().Size().Get().Width >= phoneTwoColumnMin
+		h.mu.Lock()
+		tab := h.tab
+		h.mu.Unlock()
+		if tab == "" {
+			tab = tabHome
+		}
+		return phoneLayout{wide: wide, tab: tab, lang: h.language()}
+	}
+	ui.DynamicOn(layout, func(l phoneLayout) { renderPhone(h, l.wide, l.tab, rev, scrolls) })
+}
 
-	h.mu.Lock()
-	tab := h.tab
-	h.mu.Unlock()
-	if tab == "" {
-		tab = tabHome
+// phoneBodyState keeps active mobile text editors mounted across background status updates.
+type phoneBodyState struct {
+	editing bool
+	form    *meshForm
+	formErr string
+	rename  string
+	refresh uint64
+}
+
+// renderPhone lays out the Companion for the current fold state and active tab without
+// unmounting its ScrollView when background updates arrive.
+func renderPhone(h *Host, wide bool, tab string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
+	if h == nil {
+		return
+	}
+	scrollKey := "tab-" + tab
+	if wide {
+		scrollKey = "wide"
+	}
+	bodyKey := func() phoneBodyState {
+		current := rev.Get()
+		h.mu.Lock()
+		form := h.meshForm
+		formErr := ""
+		if form != nil {
+			formErr = form.Err
+		}
+		renaming := h.renaming
+		h.mu.Unlock()
+		st := phoneBodyState{editing: form != nil || renaming != "", form: form, formErr: formErr, rename: renaming}
+		if !st.editing {
+			st.refresh = current
+		}
+		return st
 	}
 
 	ui.Column().Key("companion-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
-		ui.ScrollView().Key("companion-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(16)).Children(func() {
+		scrolls.Track(ui.ScrollView().Key("companion-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(16)), scrollKey).Children(func() {
 			ui.Column().Key("companion-body").Style(style.Width(style.Fill), style.Gap(phoneGap)).Children(func() {
-				h.pairPrompt()
+				ui.DynamicOn(bodyKey, func(_ phoneBodyState) {
+					h.pairPrompt()
 
-				switch {
-				case wide:
-					// Unfolded: Home beside Permissions, Security below.
-					ui.Row().Key("companion-cols").Style(style.Width(style.Fill), style.Gap(phoneGap), style.Align(style.Start)).Children(func() {
-						ui.Column().Key("col-a").Style(style.Grow(1), style.Basis(0), style.Gap(phoneGap)).Children(func() { h.homeTab(true) })
-						ui.Column().Key("col-b").Style(style.Grow(1), style.Basis(0), style.Gap(phoneGap)).Children(func() {
-							h.permissionsTab()
-							h.securityTab()
+					switch {
+					case wide:
+						// Unfolded: Home beside Permissions, Security below.
+						ui.Row().Key("companion-cols").Style(style.Width(style.Fill), style.Gap(phoneGap), style.Align(style.Start)).Children(func() {
+							ui.Column().Key("col-a").Style(style.Grow(1), style.Basis(0), style.Gap(phoneGap)).Children(func() { h.homeTab(true) })
+							ui.Column().Key("col-b").Style(style.Grow(1), style.Basis(0), style.Gap(phoneGap)).Children(func() {
+								h.permissionsTab()
+								h.securityTab()
+							})
 						})
-					})
-				case tab == tabPermissions:
-					h.permissionsTab()
-				case tab == tabSecurity:
-					h.securityTab()
-				default:
-					h.homeTab(false)
-				}
+					case tab == tabPermissions:
+						h.permissionsTab()
+					case tab == tabSecurity:
+						h.securityTab()
+					default:
+						h.homeTab(false)
+					}
+				})
 			})
 		})
 		if !wide {
@@ -302,6 +351,7 @@ func (h *Host) settingsCard() {
 					h.langIndex = choice.Peek()
 
 					h.setLanguage(phoneLangs[h.langIndex])
+					h.notify()
 				})
 			}
 		})
@@ -666,19 +716,26 @@ func (h *Host) computersCard() {
 
 		for _, pc := range list {
 			key := "comp-pc-" + pc.ID
-			if h.renaming == pc.ID {
+			h.mu.Lock()
+			renaming := h.renaming
+			h.mu.Unlock()
+			if renaming == pc.ID {
 				ui.Row().Key(key+"-edit").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 
 					ui.TextInput(phoneDraft(&h.renameText)).Key(key+"-name").Style(style.Grow(1), style.MinWidth(0))
 
 					ui.Button(L.ActionCancel()).Key(key + "-cancel").OnClick(func() {
-						defer h.notify()
+						h.mu.Lock()
 						h.renaming = ""
+						h.mu.Unlock()
+						h.notify()
 					})
 					ui.PrimaryButton(L.ActionSave()).Key(key + "-save").OnClick(func() {
+						h.mu.Lock()
 						id, text := pc.ID, h.renameText
-						defer h.notify()
 						h.renaming = ""
+						h.mu.Unlock()
+						h.notify()
 						go h.RenameComputer(id, text)
 					})
 				})
@@ -701,7 +758,9 @@ func (h *Host) computersCard() {
 				more.PopoverMenuButton(func(m *ui.Menu) {
 
 					m.Item(L.ActionRename()).OnClick(func() {
+						h.mu.Lock()
 						h.renaming, h.renameText = pc.ID, pc.shownName()
+						h.mu.Unlock()
 						h.notify()
 					})
 					m.Item(L.PhoneComputerForget()).Danger().OnClick(func() {

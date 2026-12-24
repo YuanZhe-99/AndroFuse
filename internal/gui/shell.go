@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/YuanZhe-99/MyGo-UI/chrome"
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -18,13 +19,13 @@ const pageHome = "home"
 
 // view subscribes each native window for its lifetime. Video has a separate paint path.
 func (a *App) view() {
-	c := ui.Current()
-	rev := a.views.mount()
 	if runtime.GOOS == "android" {
-		host := a.ensureAndroidHost()
-		ui.Dynamic(func() { rev.Get(); androidhost.RenderCompanionView(host) })
+		androidhost.RenderCompanionView(a.ensureAndroidHost())
 		return
 	}
+	c := ui.Current()
+	rev := a.views.mount()
+	scrolls := reactive.ScrollRegistry{}
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.toggleSearch)
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.openSettings("") })
 	ui.Shortcut(0, ui.KeyF2, func() {
@@ -33,7 +34,7 @@ func (a *App) view() {
 		}
 	})
 	c.Root().Style(style.Background(func() style.Color { rev.Get(); return tok().canvas }))
-	sidebar := func(rail bool) { ui.Dynamic(func() { rev.Get(); a.sidebar(tok(), rail) }) }
+	sidebar := func(rail bool) { a.sidebar(rail, rev, scrolls) }
 	chrome.DesktopShell(chrome.Shell{Margin: paneMargin, Layout: func() chrome.Layout {
 		rev.Get()
 		a.mu.Lock()
@@ -51,38 +52,35 @@ func (a *App) view() {
 		}
 		ui.DynamicOn(func() destination { rev.Get(); a.mu.Lock(); defer a.mu.Unlock(); return destination{a.page, a.split} }, func(dst destination) {
 			if !a.paneArea() {
-				a.workspace(dst.page, rev)
+				a.workspace(dst.page, rev, scrolls)
 			}
 		})
 	}})
 	ui.DynamicOn(func() overlayState { return a.overlayKey(rev) }, func(_ overlayState) {
 		k := tok()
-		a.settingsSheet(k)
-		a.searchPalette(k)
-		a.addWizardModal(k)
-		a.activateModal(k)
+		a.settingsSheet(rev, scrolls)
+		a.searchPalette(k, scrolls)
+		a.addWizardModal(rev, scrolls)
+		a.activateModal(rev, scrolls)
 	})
 }
 
-// sidebar keeps device selection, daily actions, grouped sessions and settings in the same order.
-func (a *App) sidebar(k tokens, rail bool) {
+// sidebar keeps device selection, daily actions, grouped sessions and settings in the same order
+// while keeping the + picker anchor and open-session scroll view mounted across background refreshes.
+func (a *App) sidebar(rail bool, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	width := sidebarW
 	if rail {
 		width = railW
 	}
-	a.mu.Lock()
-	page := a.page
-	a.mu.Unlock()
 	align := style.Stretch
 	if rail {
 		align = style.Center
 	}
 	ui.Column().Key("sidebar").Style(style.Width(width), style.NoShrink(true), style.Height(style.Fill), style.Padding(paneMargin), style.Gap(2), style.Align(align)).Children(func() {
 		ui.Row().Key("side-top").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Align(style.Center), style.Gap(4)).DragWindow().Children(func() {
-
 			if !rail {
 				appMark(24)
-				ui.Text(L.AppName()).Style(style.FontSize(sizeBody), style.FontWeight(style.Bold), style.Grow(1))
+				ui.Text(func() string { rev.Get(); return L.AppName() }).Style(style.FontSize(sizeBody), style.FontWeight(style.Bold), style.Grow(1))
 			}
 			iconBtn("side-toggle", iconSidebar, L.SidebarToggle(), false).OnClick(func() {
 				a.mu.Lock()
@@ -92,55 +90,93 @@ func (a *App) sidebar(k tokens, rail bool) {
 				a.mu.Unlock()
 			})
 			if !rail {
-
-				a.plusButton("side-plus")
+				a.plusButton("side-plus", rev, scrolls)
 			}
 		})
 		if rail {
-			a.plusButton("side-plus")
+			a.plusButton("side-plus", rev, scrolls)
 		}
-		if !rail {
-			if p, ok := a.currentPhone(); ok {
-				ui.Row().Key("side-phone").Style(style.Width(style.Fill), style.Padding(gap, 6, homeGap, 6), style.Gap(6), style.Align(style.Center)).Children(func() {
-					phoneAvatar(avatarSize, phoneLogo(p.device.Profile.Manufacturer), nil, p.name)
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
-						a.phoneSelector(p, nil)
-						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-							statusDot(k.brand)
-							ui.Text(p.route).Style(style.SingleLine(true), style.TextColor(k.text3), style.FontSize(sizeSmall), style.Shrink(1))
+		ui.Dynamic(func() {
+			rev.Get()
+			k := tok()
+			a.mu.Lock()
+			page := a.page
+			a.mu.Unlock()
+			if !rail {
+				if p, ok := a.currentPhone(); ok {
+					ui.Row().Key("side-phone").Style(style.Width(style.Fill), style.Padding(gap, 6, homeGap, 6), style.Gap(6), style.Align(style.Center)).Children(func() {
+						phoneAvatar(avatarSize, phoneLogo(p.device.Profile.Manufacturer), nil, p.name)
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+							a.phoneSelector(p, nil)
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								statusDot(k.brand)
+								ui.Text(p.route).Style(style.SingleLine(true), style.TextColor(k.text3), style.FontSize(sizeSmall), style.Shrink(1))
+							})
 						})
 					})
-				})
+				}
 			}
-		}
-		for _, item := range navigation()[:4] {
-			badge := ""
-			if item.id == pageAlerts {
-				badge = a.unreadBadge()
+			for _, item := range navigation()[:4] {
+				badge := ""
+				if item.id == pageAlerts {
+					badge = a.unreadBadge()
+				}
+				a.navRow(k, "nav-"+item.id, rail, page == item.id, func() { ui.Icon(item.icon).Style(style.Width(18), style.Height(18), style.TextColor(k.brandSoftText)) }, item.name, badge, func() { a.choosePage(item.id) })
 			}
-			a.navRow(k, "nav-"+item.id, rail, page == item.id, func() { ui.Icon(item.icon).Style(style.Width(18), style.Height(18), style.TextColor(k.brandSoftText)) }, item.name, badge, func() { a.choosePage(item.id) })
-		}
+		})
 
-		ui.ScrollView().Key("side-scroll").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+		scrolls.Track(ui.ScrollView().Key("side-scroll").Style(style.Grow(1), style.Width(style.Fill)), "side-scroll").Children(func() {
 			ui.Column().Key("side-open").Style(style.Width(style.Fill), style.Gap(2), style.Align(align)).Children(func() {
-				a.openEntries(k, rail, page)
+				ui.Dynamic(func() {
+					rev.Get()
+					a.mu.Lock()
+					page := a.page
+					a.mu.Unlock()
+					a.openEntries(tok(), rail, page)
+				})
 			})
 		})
-		a.navRow(k, "nav-phones", rail, page == pagePhones, func() { ui.Icon(iconDevices).Style(style.Width(18), style.Height(18)) }, L.HomeMyPhones(), "", func() { a.choosePage(pagePhones) })
-		a.sidebarFoot(k, rail)
+		ui.Dynamic(func() {
+			rev.Get()
+			k := tok()
+			a.mu.Lock()
+			page := a.page
+			a.mu.Unlock()
+			a.navRow(k, "nav-phones", rail, page == pagePhones, func() { ui.Icon(iconDevices).Style(style.Width(18), style.Height(18)) }, L.HomeMyPhones(), "", func() { a.choosePage(pagePhones) })
+			a.sidebarFoot(k, rail)
+		})
 	})
 }
 
-// plusButton opens the + picker below it.
-func (a *App) plusButton(key string) {
-	a.mu.Lock()
-	open := a.picker.Open
-	a.mu.Unlock()
-	b := iconBtn(key, iconPlus, L.PickerOpen(), open)
+// plusButton opens the + picker below it and stays mounted across background refreshes.
+func (a *App) plusButton(key string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
+	b := ui.ButtonBase().Key(key).Style(style.Width(iconButton), style.Height(iconButton), style.NoShrink(true), style.Radius(radiusSM), style.Align(style.Center), style.Justify(style.Center), style.Background(func() style.Color {
+		rev.Get()
+		a.mu.Lock()
+		open := a.picker.Open
+		a.mu.Unlock()
+		if open {
+			return tok().brandSoft
+		}
+		return style.Transparent
+	}), style.Hover(style.Background(style.Palette.SurfaceHover))).Label(L.PickerOpen()).Tooltip(L.PickerOpen())
+	b.Children(func() {
+		ui.Icon(iconPlus).Style(style.Width(18), style.Height(18), style.TextColor(func() style.Color {
+			rev.Get()
+			k := tok()
+			a.mu.Lock()
+			open := a.picker.Open
+			a.mu.Unlock()
+			if open {
+				return k.brandSoftText
+			}
+			return k.text2
+		}))
+	})
 	b.OnClick(func() {
 		a.openPicker(a.picker.Kind, "")
 	})
-	a.pickerPopover(b)
+	a.pickerPopover(b, rev, scrolls)
 }
 
 // navRow is one sidebar entry: an icon (or avatar), a title and a muted word after it.

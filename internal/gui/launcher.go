@@ -248,10 +248,11 @@ func (a *App) launchSelected(p launcherPhone, ap adb.AppEntry, where OpenIn) {
 	}
 }
 
-// workspace leaves the main search editor mounted during device discovery and inventory changes.
-func (a *App) workspace(page string, rev *ui.Signal[uint64]) {
+// workspace leaves the main search editor and scroll containers mounted during device discovery
+// and inventory changes.
+func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	if page == pagePhones {
-		ui.Dynamic(func() { rev.Get(); ui.Current().Size().Get(); a.homePane(tok()) })
+		a.homePane(rev, scrolls)
 		return
 	}
 	phone := func() string {
@@ -263,7 +264,7 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64]) {
 	}
 	ui.DynamicOn(phone, func(hash string) {
 		if hash == "" {
-			ui.Dynamic(func() { rev.Get(); ui.Current().Size().Get(); a.homePane(tok()) })
+			a.homePane(rev, scrolls)
 			return
 		}
 		search := a.draft(&a.launcherQuery)
@@ -329,11 +330,7 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64]) {
 					}
 				})
 				if page != pageHome {
-					ui.DynamicOn(func() sharingViewKey { return a.sharingKey(hash, rev) }, func(_ sharingViewKey) {
-						if p, ok := a.currentPhone(); ok && p.hash == hash {
-							a.sharingPage(page, p)
-						}
-					})
+					a.sharingPane(page, hash, rev, scrolls)
 					return
 				}
 				ui.Row().Key("launcher-header").Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
@@ -373,14 +370,13 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64]) {
 				if p, ok := a.currentPhone(); ok && p.remote && len(a.appsForDevice(p.hash)) == 0 {
 					go a.fetchApps(hash, false)
 				}
-				positions := reactive.ScrollRegistry{}
 				ui.Dynamic(func() {
 					rev.Get()
 					p, ok := a.currentPhone()
 					if !ok || p.hash != hash {
 						return
 					}
-					a.libraryBody(p, search.Get(), positions)
+					a.libraryBody(p, search.Get(), scrolls)
 				})
 			})
 		})
@@ -594,7 +590,7 @@ func (a *App) libraryBody(p launcherPhone, q string, positions reactive.ScrollRe
 	}
 	grid := a.appGrid(p, matches, lib.List, false, false, nil).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
 	if q == "" {
-		positions.Track(grid, "all")
+		positions.Track(grid, "apps-"+p.hash)
 	}
 }
 

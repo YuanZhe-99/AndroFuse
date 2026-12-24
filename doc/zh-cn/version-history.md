@@ -1,5 +1,15 @@
 # 版本历史
 
+## v0.3.2（2026-12-23）
+
+- **横屏视频自适应窗口与旋转逻辑修复**：
+  - 将 `scrcpy.LaunchConfig.OnSession` 与 `SessionStats.LastClientResized` 接入 `SessionWindow`，使独立的**独立应用窗口**、**手机屏幕镜像**与**摄像头**窗口在收到设备或应用触发的方向切换（`client_resized=false`）时，自动在所在显示器工作区内居中调整窗口宽高比，彻底修复视频类应用全屏横屏播放时「竖屏里套横屏、上下超大黑边」的问题。
+  - 检测到应用或手机主动旋转时立即取消待发的旧方向缩放定时器、在窗口自适应期间抑制回弹 `s.Resize`、忽略解码管线中旋转前的尾帧，将远端尺寸计算改为保比例且区分横竖屏上限的 `fitRemoteSize`（横屏 `2560×1600` / 竖屏 `1600×2560`），让弹出独立窗口（`PopOut`）与初始开窗尺寸遵循当前画面方向，并在独立应用窗口 `⋯` 菜单中补充**旋转**操作（`rotateAppWindow`）。
+- **修复桌面端与手机端滚动界面定时刷新回到顶部的问题**：
+  - 移除 Android 伴侣最外层导致整页重建的 `ui.Dynamic` 包裹，并将 Android 伴侣（`companion-scroll`）及 Windows 桌面端所有可滚动区域（侧边栏 `side-scroll`、`+` 选择器 `picker-list` / `apps-grid`、我的手机 `home-scroll`、应用库 `apps-scroll`、协同页面 `share-scroll`、设置 `set-nav` / `set-page`、添加手机与激活弹窗 `wiz-scroll` / `act-scroll`、全局搜索 `search-list` 及托盘快捷面板 `tray-scroll`）统一单次挂载于响应式内容块外并通过 `MyGo-UI` `reactive.ScrollRegistry` 持久保留滚动位置。
+  - 在后台轮询期间保持已打开弹窗与表单输入焦点不被打断（网络配置表单 `netForm`、无线配对码输入框、高级连接输入框以及手机端组网与重命名编辑器），同时对无可见变化的 EasyTier 组网轮询、伴侣健康检查、虚拟机状态刷新以及手机端守护进程/端口/网络回调跳过无效重绘。
+- **已核对上游版本**：Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1`（`2026-12-23`）。
+
 ## v0.3.1（2026-12-23）
 
 - **内嵌 EasyTier 升级至 v2.7.2**：将内置的用户态（`no_tun`）跨网络组网引擎（`easytier-ffi`）从 `v2.7.1` 更新至正式版 `v2.7.2`，包含上游针对含大写字母主机名误报离线与重复重连、TCP/KCP 代理连接及时释放、空闲内存与离线节点重试开销优化以及握手/会话安全加固的多项修复（同时将 `sha2` 更新至 `0.11.3`）。

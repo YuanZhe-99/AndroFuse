@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
@@ -853,5 +854,203 @@ func TestUpdateBlocksADBAndCancelsWork(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("expected cancelADBWork to cancel active adbWorkContext")
+	}
+}
+
+// TestLandscapeAutoFitAndRemoteResize verifies standalone window orientation fitting, aspect-preserving
+// remote resize bounds, stale resize cancellation on app rotation, and trailing-frame protection.
+func TestLandscapeAutoFitAndRemoteResize(t *testing.T) {
+	// shouldAutoFitWindow: non-client updates on Mirror/App/Camera fit; client resizes & DeX do not.
+	if shouldAutoFitWindow(SessionModeApp, true, 688, 1216, 1216, 688, true) {
+		t.Fatal("client-initiated resize must not trigger auto window fit")
+	}
+	if !shouldAutoFitWindow(SessionModeApp, true, 688, 1216, 1216, 688, false) {
+		t.Fatal("app landscape rotation must trigger auto window fit")
+	}
+	if shouldAutoFitWindow(SessionModeApp, false, 0, 0, 624, 1088, false) {
+		t.Fatal("initial portrait app stream must keep default/restored portrait window size")
+	}
+	if !shouldAutoFitWindow(SessionModeApp, false, 0, 0, 1088, 624, false) {
+		t.Fatal("initial landscape app stream must auto-fit landscape")
+	}
+	if !shouldAutoFitWindow(SessionModeMirror, true, 1080, 2340, 2340, 1080, false) {
+		t.Fatal("mirror landscape rotation must trigger auto window fit")
+	}
+	if shouldAutoFitWindow(SessionModeDeX, true, 1920, 1080, 1280, 720, false) ||
+		shouldAutoFitWindow(SessionModeDeXFallback, true, 1600, 900, 1280, 720, false) {
+		t.Fatal("desktop modes must remain user-sized")
+	}
+
+	// Portrait -> Landscape -> Portrait round trip eliminates top/bottom letterboxing without drift.
+	chromeH := int(paneHeaderH) + 1
+	work := mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1040}
+	stageH := 840 - chromeH
+	stageW := int(math.Round(float64(stageH) * 688.0 / 1216.0))
+	outer := mygo.Rectangle{X: 500, Y: 100, Width: stageW + 16, Height: 856}
+	content := mygo.Rectangle{X: 508, Y: 108, Width: stageW, Height: 840}
+	stage := ui.Rect{W: float32(stageW), H: float32(stageH)}
+
+	landCB, landStage := fitWindowContentBounds(outer, content, stage, work, 688, 1216, 1216, 688, appMinResizePx, appMinResizePx)
+	if landCB.Width <= landCB.Height || landStage.W <= landStage.H {
+		t.Fatalf("expected landscape bounds after rotation, got cb=%+v stage=%+v", landCB, landStage)
+	}
+	gotRatio := float64(landStage.W) / float64(landStage.H)
+	wantRatio := 1216.0 / 688.0
+	if math.Abs(gotRatio-wantRatio) > 0.02 {
+		t.Fatalf("landscape stage aspect ratio = %.4f, want %.4f (cb=%+v stage=%+v)", gotRatio, wantRatio, landCB, landStage)
+	}
+	// Verify centered on previous window center.
+	if absDiff((landCB.X+landCB.Width/2)-(content.X+content.Width/2), 0) > 2 ||
+		absDiff((landCB.Y+landCB.Height/2)-(content.Y+content.Height/2), 0) > 2 {
+		t.Fatalf("landscape window not centered: old=%+v new=%+v", content, landCB)
+	}
+
+	landOuter := mygo.Rectangle{X: landCB.X - 8, Y: landCB.Y - 8, Width: landCB.Width + 16, Height: landCB.Height + 16}
+	portCB, portStage := fitWindowContentBounds(landOuter, landCB, landStage, work, 1216, 688, 688, 1216, appMinResizePx, appMinResizePx)
+	if absDiff(portCB.Width, content.Width) > 4 || absDiff(portCB.Height, content.Height) > 4 {
+		t.Fatalf("portrait round trip drifted: start=%+v end=%+v stage=%+v", content, portCB, portStage)
+	}
+
+	// Secondary monitor with negative coordinates keeps window completely inside work area.
+	negWork := mygo.Rectangle{X: -1920, Y: -120, Width: 1920, Height: 1040}
+	negOuter := mygo.Rectangle{X: -1910, Y: -100, Width: 476, Height: 856}
+	negContent := mygo.Rectangle{X: -1902, Y: -92, Width: 460, Height: 840}
+	negCB, _ := fitWindowContentBounds(negOuter, negContent, stage, negWork, 688, 1216, 1216, 688, appMinResizePx, appMinResizePx)
+	if negCB.X-8 < negWork.X || negCB.Y-8 < negWork.Y || negCB.X+negCB.Width+8 > negWork.X+negWork.Width || negCB.Y+negCB.Height+8 > negWork.Y+negWork.Height {
+		t.Fatalf("negative-monitor bounds escaped work area: cb=%+v work=%+v", negCB, negWork)
+	}
+
+	// popOutSize matches landscape video aspect ratio rather than hardcoding portrait or 1180x720.
+	pw, ph := popOutSize(SessionModeApp, 1920, 1080)
+	if pw <= ph || math.Abs(float64(pw)/float64(ph-chromeH)-16.0/9.0) > 0.03 {
+		t.Fatalf("unexpected landscape app popOutSize: %dx%d", pw, ph)
+	}
+	mw, mh := popOutSize(SessionModeMirror, 2340, 1080)
+	if mw <= mh || math.Abs(float64(mw)/float64(mh-chromeH)-2340.0/1080.0) > 0.03 {
+		t.Fatalf("unexpected landscape mirror popOutSize: %dx%d", mw, mh)
+	}
+
+	// fitRemoteSize uses orientation-aware caps and preserves aspect ratio cleanly.
+	rw, rh := fitRemoteSize(460, 807, 1.5, appMinResizePx, appMinResizePx, 0)
+	if rw >= rh || rw%2 != 0 || rh%2 != 0 {
+		t.Fatalf("portrait fitRemoteSize invalid: %dx%d", rw, rh)
+	}
+	lw, lh := fitRemoteSize(807, 460, 1.5, appMinResizePx, appMinResizePx, 0)
+	if lw <= lh || lw%2 != 0 || lh%2 != 0 || lw > 2560 || lh > 1600 {
+		t.Fatalf("landscape fitRemoteSize invalid: %dx%d", lw, lh)
+	}
+	capW, capH := fitRemoteSize(1200, 675, 1.5, appMinResizePx, appMinResizePx, 1080)
+	if max(capW, capH) > 1080 || math.Abs(float64(capW)/float64(capH)-16.0/9.0) > 0.03 {
+		t.Fatalf("capped fitRemoteSize distorted ratio: %dx%d", capW, capH)
+	}
+
+	// onRemoteSession cancels pending portrait resizeTimer and ignores trailing old-orientation frames.
+	sw := newSessionWindow(testApp(t), SessionSpec{
+		ID:          "app-rot",
+		Mode:        SessionModeApp,
+		AllowResize: true,
+	})
+	sess := &scrcpy.Session{}
+	sw.scrcpySess = sess
+	sw.negotiatedW, sw.negotiatedH, sw.hasVideoSize = 688, 1216, true
+	fired := make(chan struct{}, 1)
+	sw.resizeTimer = time.AfterFunc(200*time.Millisecond, func() { fired <- struct{}{} })
+
+	sw.onRemoteSession(sess, 1216, 688, false)
+	if sw.resizeTimer != nil {
+		t.Fatal("onRemoteSession(!clientResized) did not cancel pending resizeTimer")
+	}
+	if sw.negotiatedW != 1216 || sw.negotiatedH != 688 || !sw.hasSessionSize {
+		t.Fatalf("unexpected session state after rotation: %dx%d hasSession=%v", sw.negotiatedW, sw.negotiatedH, sw.hasSessionSize)
+	}
+	// Trailing portrait frame from MFT pipeline must not revert negotiatedW/H to portrait.
+	trailing := core.NV12Frame{Width: 688, Height: 1216, YStride: 688, UVStride: 688, Y: make([]byte, 688*1216), UV: make([]byte, 688*608)}
+	sw.decoded(sess, trailing, scrcpy.SessionStats{LastClientResized: false})
+	if sw.negotiatedW != 1216 || sw.negotiatedH != 688 {
+		t.Fatalf("trailing portrait frame overwrote landscape session dimensions: %dx%d", sw.negotiatedW, sw.negotiatedH)
+	}
+	// Auto-resize settle suppresses bounce-back resize scheduling in onStageBounds.
+	sw.autoResizeStage = ui.Rect{W: 808, H: 463}
+	sw.autoResizeUntil = time.Now().Add(time.Second)
+	sw.autoResizePending = true
+	sw.onStageBounds(ui.Rect{W: 808, H: 463})
+	if sw.resizeTimer != nil {
+		sw.resizeTimer.Stop()
+		t.Fatal("auto-resize settle scheduled a bounce-back remote resize")
+	}
+	select {
+	case <-fired:
+		t.Fatal("canceled portrait resize timer still fired")
+	default:
+	}
+
+	// App window header exposes the Rotate action in its tools menu so users can rotate letterboxed players too.
+	i18n.SetLocaleFunc(func() string { return "en" })
+	tt := ui.NewTester(sw.view, 460, 840)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click(L.PaneMore()); err != nil {
+		t.Fatalf("failed to open app window menu: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(L.ActionRotate()) {
+		t.Fatalf("expected Rotate action in Independent App Window menu, got texts=%v menu=%v", tt.Texts(), tt.Menu())
+	}
+}
+
+// TestNoOpPollEqualityHelpers checks that idle background poll comparators ignore timestamp and
+// sub-unit noise while still detecting every user-visible change.
+func TestNoOpPollEqualityHelpers(t *testing.T) {
+	nv1 := netView{
+		Status: mesh.Status{Running: true},
+		Info: mesh.Info{
+			IPv4: "10.126.126.1",
+			NAT:  "FullCone",
+			Peers: []mesh.Peer{
+				{Hostname: "AF-p-01234567 Fold", IPv4: "10.126.126.2", Direct: true, Latency: 12.2},
+			},
+		},
+	}
+	nv2 := nv1
+	nv2.Info.Peers = []mesh.Peer{{Hostname: "AF-p-01234567 Fold", IPv4: "10.126.126.2", Direct: true, Latency: 12.4}}
+	if !netViewVisibleEqual(nv1, nv2) {
+		t.Fatal("sub-ms latency jitter should compare equal")
+	}
+	nv2.Info.Peers[0].Latency = 18.0
+	if netViewVisibleEqual(nv1, nv2) {
+		t.Fatal("rounded latency change must compare unequal")
+	}
+	nv2.Info.Peers[0].Latency = 12.2
+	nv2.Info.Peers[0].Direct = false
+	if netViewVisibleEqual(nv1, nv2) {
+		t.Fatal("direct/relayed switch must compare unequal")
+	}
+
+	p1 := companion.Permissions{Notifications: true, Clipboard: true, FileTransfer: true, ScreenShare: true}
+	p2 := p1
+	cs1 := companion.DeviceStatus{Permissions: &p1, BatteryPct: 80, TempC: 33.2, NetworkType: "wifi", DaemonReady: true, Timestamp: 100}
+	cs2 := companion.DeviceStatus{Permissions: &p2, BatteryPct: 80, TempC: 33.4, NetworkType: "wifi", DaemonReady: true, Timestamp: 200}
+	if !companionStatusEqual(cs1, cs2) {
+		t.Fatal("Timestamp and sub-degree TempC jitter should compare equal")
+	}
+	cs2.BatteryPct = 79
+	if companionStatusEqual(cs1, cs2) {
+		t.Fatal("battery change must compare unequal")
+	}
+	cs2.BatteryPct = 80
+	p2.FileTransfer = false
+	if companionStatusEqual(cs1, cs2) {
+		t.Fatal("permission change must compare unequal")
+	}
+
+	vs1 := vm.Status{State: vm.StateStopped, AVDName: "Pixel", AvailableAVDs: []string{"Pixel"}}
+	vs2 := vm.Status{State: vm.StateStopped, AVDName: "Pixel", AvailableAVDs: []string{"Pixel"}}
+	if !vmStatusEqual(vs1, vs2) {
+		t.Fatal("identical vm.Status must compare equal")
+	}
+	vs2.State = vm.StateRunning
+	if vmStatusEqual(vs1, vs2) {
+		t.Fatal("VM state change must compare unequal")
 	}
 }

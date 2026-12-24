@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	shared "github.com/YuanZhe-99/MyGo-UI/tray"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -125,15 +126,16 @@ func (tr *Tray) hidePanel() {
 	}
 }
 
-// panelView exposes live devices, favorites, running sessions and immediate controls.
+// panelView exposes live devices, favorites, running sessions and immediate controls while keeping
+// its session list scroll view mounted across background refreshes.
 func (tr *Tray) panelView() {
 	a := tr.app
 	rev := a.views.mount()
+	scrolls := reactive.ScrollRegistry{}
 	ui.Shortcut(0, ui.KeyEscape, tr.hidePanel)
 	ui.Column().Key("quick").Style(shared.TrayPanelSurface(false, runtime.GOOS, panelWidth, cardPad, radiusLG), s.Width(s.Fill), s.Height(s.Fill), s.Gap(gap)).Children(func() {
 		ui.Dynamic(func() {
 			rev.Get()
-			k := tok()
 			p, ok := a.currentPhone()
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				appMark(22)
@@ -166,9 +168,15 @@ func (tr *Tray) panelView() {
 			} else {
 				ui.PrimaryButton(L.NavAddPhone()).OnClick(func() { tr.hidePanel(); a.OpenAddWizard(0) })
 			}
-			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		})
+		scrolls.Track(ui.ScrollView().Key("tray-scroll").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)), "tray-scroll").Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				ui.Dynamic(func() {
+					rev.Get()
+					k := tok()
+					_, ok := a.currentPhone()
 					for _, sw := range a.sessionsSorted() {
+						sw := sw
 						a.navRow(k, "jump-"+sw.spec.ID, false, false, func() { a.sessionIcon(sw, avatarSmall) }, a.paneLabel(sw), a.sessionPhone(sw), func() { tr.hidePanel(); sw.FocusWindow() })
 					}
 					if !ok {
@@ -176,6 +184,7 @@ func (tr *Tray) panelView() {
 						phones := append([]RememberedDevice(nil), a.remembered...)
 						a.mu.Unlock()
 						for _, r := range phones {
+							r := r
 							if r.Companion != nil {
 								ui.Button(r.displayName() + " · " + L.ActionReconnectNow()).OnClick(func() { a.ReconnectCompanion(r.HardwareHash) })
 							}
@@ -183,6 +192,10 @@ func (tr *Tray) panelView() {
 					}
 				})
 			})
+		})
+		ui.Dynamic(func() {
+			rev.Get()
+			p, ok := a.currentPhone()
 			a.mu.Lock()
 			on := a.mcpStatus.Enabled
 			a.mu.Unlock()
@@ -194,6 +207,7 @@ func (tr *Tray) panelView() {
 					iconBtn("quick-send", iconSend, L.ActionSendFile(), false).OnClick(func() { tr.hidePanel(); a.chooseFiles(p.hash) })
 				}
 				for _, item := range navigation()[1:] {
+					item := item
 					iconBtn("quick-"+item.id, item.icon, item.name, false).OnClick(func() { tr.hidePanel(); a.choosePage(item.id); a.Focus() })
 				}
 				iconBtn("quick-settings", iconSettings, L.NavSettings(), false).OnClick(func() { tr.hidePanel(); a.openSettings("") })

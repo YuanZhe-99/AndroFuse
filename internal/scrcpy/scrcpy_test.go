@@ -3,6 +3,7 @@ package scrcpy
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
 	"net"
 	"os"
@@ -425,5 +426,89 @@ func TestVerifiedAppDisplay(t *testing.T) {
 	}
 	if !appInputAllowed(EncodeResizeDisplay(640, 1120)) {
 		t.Fatal("resize rejected")
+	}
+}
+
+// TestSessionCallbackAndLastClientResized verifies that scrcpy v5.0.1 Session packets deliver
+// OnSession callbacks and keep LastClientResized accurate across app rotations and client resizes.
+func TestSessionCallbackAndLastClientResized(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	type event struct {
+		w, h          uint32
+		clientResized bool
+	}
+	var mu sync.Mutex
+	var events []event
+	done := make(chan struct{}, 4)
+
+	s := &Session{
+		cfg: LaunchConfig{
+			OnSession: func(src *Session, w, h uint32, clientResized bool) {
+				mu.Lock()
+				events = append(events, event{w: w, h: h, clientResized: clientResized})
+				mu.Unlock()
+				done <- struct{}{}
+			},
+		},
+		videoConn: client,
+		doneCh:    make(chan struct{}),
+		vdReadyCh: make(chan struct{}),
+	}
+	go s.videoLoop()
+
+	writeSession := func(w, h uint32, clientResized bool) {
+		var hdr [PacketHeaderLen]byte
+		hdr[0] = 0x80
+		if clientResized {
+			hdr[3] = 0x01
+		}
+		binary.BigEndian.PutUint32(hdr[4:8], w)
+		binary.BigEndian.PutUint32(hdr[8:12], h)
+		if _, err := server.Write(hdr[:]); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for OnSession callback")
+		}
+	}
+
+	writeSession(624, 1088, false)
+	if st := s.Stats(); st.NegotiatedWidth != 624 || st.NegotiatedHeight != 1088 || st.LastClientResized || st.ClientResizedAck {
+		t.Fatalf("after initial session: %+v", st)
+	}
+	writeSession(688, 1216, true)
+	if st := s.Stats(); st.NegotiatedWidth != 688 || st.NegotiatedHeight != 1216 || !st.LastClientResized || !st.ClientResizedAck {
+		t.Fatalf("after client resize: %+v", st)
+	}
+	writeSession(1216, 688, false)
+	if st := s.Stats(); st.NegotiatedWidth != 1216 || st.NegotiatedHeight != 688 || st.LastClientResized || !st.ClientResizedAck {
+		t.Fatalf("after app landscape rotation: %+v", st)
+	}
+	_ = server.Close()
+	select {
+	case <-s.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("videoLoop did not exit after EOF")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []event{
+		{624, 1088, false},
+		{688, 1216, true},
+		{1216, 688, false},
+	}
+	if len(events) != len(want) {
+		t.Fatalf("got %+v, want %+v", events, want)
+	}
+	for i := range want {
+		if events[i] != want[i] {
+			t.Fatalf("event[%d] = %+v, want %+v", i, events[i], want[i])
+		}
 	}
 }

@@ -3,36 +3,38 @@ package gui
 import (
 	"sync/atomic"
 
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/YuanZhe-99/MyGo-UI/tray"
 	"github.com/egoist/mygo/ui"
 )
 
-// overlayState makes form lifetime independent of unrelated background refreshes.
+// overlayState tracks modal visibility, theme, locale, and window geometry so unrelated
+// background refreshes never remount open dialogs or reset their scroll positions.
 type overlayState struct {
 	settings, search, wizard, activation bool
-	page, networkError                   string
-	form                                 *netForm
+	lang                                 string
 	dark                                 bool
 	width, height                        float32
-	refresh                              uint64
 }
 
-// overlayKey preserves the active editor and its selection while devices or networks are polled.
+// overlayKey keeps open sheets and wizards mounted while devices or networks are polled.
 func (a *App) overlayKey(rev *ui.Signal[uint64]) overlayState {
-	current := rev.Get()
+	rev.Get()
 	ctx := ui.Current()
 	size := ctx.Size().Get()
 	dark := ctx.Theme().Dark
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	key := overlayState{settings: a.settingsOpen, search: a.searchOpen, wizard: a.addWizard.Open, activation: a.activate.Open, page: a.settingsPage, form: a.netForm, networkError: a.netFormErr, width: size.Width, height: size.Height, dark: dark}
-	switch {
-	case a.addWizard.Open || a.activate.Open:
-		key.refresh = current
-	case a.settingsOpen && a.netForm == nil:
-		key.refresh = current
+	return overlayState{
+		settings:   a.settingsOpen,
+		search:     a.searchOpen,
+		wizard:     a.addWizard.Open,
+		activation: a.activate.Open,
+		lang:       a.prefs.Language,
+		width:      size.Width,
+		height:     size.Height,
+		dark:       dark,
 	}
-	return key
 }
 
 // viewSet delivers model changes to each window without sharing its signal or context.
@@ -115,6 +117,34 @@ func (a *App) toggleValue(value *bool) *ui.Signal[bool] {
 	open := ui.NewSignal(*value)
 	a.mu.Unlock()
 	ui.Watch(open.Get, func(v, _ bool) { a.mu.Lock(); *value = v; a.mu.Unlock() })
+	return open
+}
+
+// syncedOverlay binds a long-lived popover or dialog signal to both Go-side state updates and
+// user dismissal (Escape or outside click) without remounting its anchor subtree.
+func (a *App) syncedOverlay(value *bool, rev *ui.Signal[uint64]) *ui.Signal[bool] {
+	open := reactive.SyncedSignal(func() bool {
+		rev.Get()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return *value
+	})
+	ui.Watch(open.Get, func(v, previous bool) {
+		a.mu.Lock()
+		changed := *value != v
+		*value = v
+		a.mu.Unlock()
+		if !v && previous && changed {
+			switch value {
+			case &a.addWizard.Open:
+				a.CloseAddWizard()
+			case &a.activate.Open:
+				a.CloseActivateModal()
+			default:
+				a.refreshViews()
+			}
+		}
+	})
 	return open
 }
 

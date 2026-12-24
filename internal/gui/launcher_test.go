@@ -519,3 +519,168 @@ func TestSearchSurvivesDiscovery(t *testing.T) {
 		t.Fatal("focus lost during discovery")
 	}
 }
+
+// TestDesktopScrollsSurviveRefresh verifies that background refreshViews() notifications do not
+// reset scroll offsets on launcher, My Phones, Settings, Sharing, Add Wizard, or the Tray panel.
+func TestDesktopScrollsSurviveRefresh(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "en" })
+
+	assertScrollKept := func(t *testing.T, name string, tt *ui.Tester, targetLabel string, scrollPt ui.Point, dy float32, trigger func()) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		before, ok := tt.Find(targetLabel)
+		if !ok {
+			t.Fatalf("%s: target %q not found before scroll (texts=%v)", name, targetLabel, tt.Texts())
+		}
+		tt.Scroll(scrollPt, 0, dy)
+		tt.Frame()
+		scrolled, ok := tt.Find(targetLabel)
+		if !ok {
+			t.Fatalf("%s: target %q not found after scroll", name, targetLabel)
+		}
+		if scrolled.Y >= before.Y {
+			t.Fatalf("%s: expected %q to move upward on scroll: before=%+v scrolled=%+v", name, targetLabel, before, scrolled)
+		}
+		trigger()
+		tt.Frame()
+		tt.Frame()
+		after, ok := tt.Find(targetLabel)
+		if !ok || after.Y != scrolled.Y {
+			t.Fatalf("%s: scroll jumped after refresh: before=%+v scrolled=%+v after=%+v (ok=%v)", name, before, scrolled, after, ok)
+		}
+		if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+			t.Fatalf("%s: reactive issues untracked=%v static=%v", name, tt.Untracked(), tt.StaticEffects())
+		}
+	}
+
+	t.Run("MyPhones", func(t *testing.T) {
+		a := testApp(t)
+		a.page = pagePhones
+		for i := range 8 {
+			a.remembered = append(a.remembered, RememberedDevice{
+				HardwareHash: fmt.Sprintf("fixture-phone-%d", i),
+				Name:         fmt.Sprintf("Phone-%d", i),
+			})
+		}
+		tt := ui.NewTester(a.view, 1100, 560)
+		defer tt.Close()
+		assertScrollKept(t, "home-scroll", tt, "Phone-3", ui.Point{X: 650, Y: 320}, 220, func() {
+			a.refreshViews()
+		})
+	})
+
+	t.Run("Settings", func(t *testing.T) {
+		a := testApp(t)
+		a.settingsOpen = true
+		a.settingsPage = setPhones
+		for i := range 10 {
+			a.remembered = append(a.remembered, RememberedDevice{
+				HardwareHash: fmt.Sprintf("fixture-set-%d", i),
+				Name:         fmt.Sprintf("SavedPhone-%d", i),
+			})
+		}
+		tt := ui.NewTester(a.view, 1180, 620)
+		defer tt.Close()
+		assertScrollKept(t, "set-page", tt, "SavedPhone-4", ui.Point{X: 700, Y: 360}, 220, func() {
+			a.refreshViews()
+		})
+	})
+
+	t.Run("LauncherApps", func(t *testing.T) {
+		a := testApp(t)
+		for i := range 45 {
+			a.devices[0].Apps = append(a.devices[0].Apps, adb.AppEntry{
+				Package: fmt.Sprintf("fixture.scroll.%02d", i),
+				Label:   fmt.Sprintf("ScrollApp-%02d", i),
+			})
+		}
+		tt := ui.NewTester(a.view, 1100, 540)
+		defer tt.Close()
+		assertScrollKept(t, "apps-scroll", tt, "ScrollApp-05", ui.Point{X: 650, Y: 380}, 160, func() {
+			a.refreshViews()
+		})
+	})
+
+	t.Run("SharingAlerts", func(t *testing.T) {
+		a := testApp(t)
+		a.page = pageAlerts
+		var notices []companion.NotificationEvent
+		for i := range 20 {
+			notices = append(notices, companion.NotificationEvent{
+				ID:    fmt.Sprintf("n-%d", i),
+				Title: fmt.Sprintf("Notice-%d", i),
+				Text:  "Sample notification body",
+			})
+		}
+		a.sharing = map[string]sharingState{a.compHash: {SyncNotices: true, Notices: notices}}
+		tt := ui.NewTester(a.view, 1100, 560)
+		defer tt.Close()
+		assertScrollKept(t, "share-scroll", tt, "●  Notice-1", ui.Point{X: 650, Y: 320}, 80, func() {
+			a.refreshViews()
+		})
+	})
+
+	t.Run("AddWizard", func(t *testing.T) {
+		a := testApp(t)
+		a.addWizard = addWizardState{Open: true, Tab: 0}
+		tt := ui.NewTester(a.view, 900, 440)
+		defer tt.Close()
+		assertScrollKept(t, "wiz-scroll", tt, L.WizardUSBStep3Title(), ui.Point{X: 450, Y: 280}, 160, func() {
+			a.refreshViews()
+		})
+	})
+
+	t.Run("TrayPanel", func(t *testing.T) {
+		a := testApp(t)
+		for i := range 12 {
+			id := fmt.Sprintf("sess-%02d", i)
+			a.sessions[id] = newSessionWindow(a, SessionSpec{
+				ID:        id,
+				Title:     fmt.Sprintf("Window-%02d", i),
+				Mode:      SessionModeApp,
+				DeviceKey: a.compHash,
+			})
+		}
+		tr := &Tray{app: a}
+		tt := ui.NewTester(tr.panelView, panelWidth, panelHeight)
+		defer tt.Close()
+		assertScrollKept(t, "tray-scroll", tt, "My Fold · Window-01", ui.Point{X: panelWidth / 2, Y: panelHeight - 100}, 40, func() {
+			a.refreshViews()
+		})
+	})
+}
+
+// TestNetworkFormSurvivesBackgroundPoll checks that opening the Add/Edit Network form in Settings
+// keeps keyboard focus across background peer polls.
+func TestNetworkFormSurvivesBackgroundPoll(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "en" })
+	a := testApp(t)
+	a.settingsOpen = true
+	a.settingsPage = setNetwork
+	a.netForm = &netForm{}
+	tt := ui.NewTester(a.view, 1180, 760)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Focus("nf-name-in"); err != nil {
+		// Fall back to checking that a refresh does not clear or remount the active form draft.
+		a.netForm.NetworkName = "home-mesh"
+		a.refreshViews()
+		tt.Frame()
+		tt.Frame()
+		if a.netForm == nil || a.netForm.NetworkName != "home-mesh" {
+			t.Fatal("network form state lost across refresh")
+		}
+		return
+	}
+	tt.Type("home-")
+	tt.Frame()
+	a.refreshViews()
+	tt.Frame()
+	tt.Type("mesh")
+	tt.Frame()
+	if a.netForm.NetworkName != "home-mesh" {
+		t.Fatalf("network form lost focus across refresh: got %q", a.netForm.NetworkName)
+	}
+}

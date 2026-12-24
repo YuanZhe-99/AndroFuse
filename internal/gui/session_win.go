@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -126,22 +127,33 @@ type SessionWindow struct {
 	camBridge     *avbridge.MJPEGServer // a camera session's loopback MJPEG bridge (set before streaming)
 	// daemonDexToken names the Native DeX desktop an Enhanced mode session shows; closing the
 	// window ends it at once instead of after the daemon's grace period.
-	daemonDexToken string
-	switching      bool // Switch camera or auto-upgrade is replacing the stream
-	reconnecting   bool
-	reconnectMsg   string
-	canReconnect   bool
-	statusNote     string
-	negotiatedW    int
-	negotiatedH    int
-	measuredFPS    float64
-	avgDecodeUs    int64
-	hwAccelerated  bool
-	codecLabel     string
-	surfaceBox     ui.Rect
-	lastResizeBox  ui.Rect
-	resizeTimer    *time.Timer
-	closing        bool
+	daemonDexToken    string
+	switching         bool // Switch camera or auto-upgrade is replacing the stream
+	reconnecting      bool
+	reconnectMsg      string
+	canReconnect      bool
+	statusNote        string
+	negotiatedW       int
+	negotiatedH       int
+	hasVideoSize      bool
+	hasSessionSize    bool
+	sessionW          int
+	sessionH          int
+	lastClientResized bool
+	measuredFPS       float64
+	avgDecodeUs       int64
+	hwAccelerated     bool
+	codecLabel        string
+	surfaceBox        ui.Rect
+	lastResizeBox     ui.Rect
+	autoResizeStage   ui.Rect
+	autoResizeUntil   time.Time
+	autoResizePending bool
+	pendingWindowFit  bool
+	pendingFitOldW    int
+	pendingFitOldH    int
+	resizeTimer       *time.Timer
+	closing           bool
 	// docked sessions draw in a main-window pane; docking is set while their own window
 	// closes to dock, so closing it does not end the session.
 	docked  bool
@@ -196,9 +208,10 @@ func (sw *SessionWindow) PopOut() {
 		return
 	}
 	sw.docked = false
+	w, h := popOutSize(sw.spec.Mode, sw.negotiatedW, sw.negotiatedH)
 	sw.mu.Unlock()
 	sw.app.undockSession(sw.spec.ID)
-	sw.openWindow(sessionDefW, sessionDefH)
+	sw.openWindow(w, h)
 }
 
 // Dock moves a popped-out session back into a main-window pane without interrupting the stream.
@@ -272,8 +285,21 @@ func (sw *SessionWindow) openWindow(w, h int) {
 			sw.Close()
 		}
 	})
+	win.OnUnmaximize(func() { sw.applyPendingWindowFit(win) })
+	win.OnLeaveFullScreen(func() { sw.applyPendingWindowFit(win) })
 	win.Show()
 	win.Focus()
+
+	// Fit immediately if a non-client orientation/dimension update arrived while the native
+	// window was still being created (before sw.win was assigned).
+	sw.mu.Lock()
+	fitNow := !sw.closing && !sw.docked && sw.win == win && sw.hasVideoSize &&
+		shouldAutoFitWindow(sw.spec.Mode, false, 0, 0, sw.negotiatedW, sw.negotiatedH, sw.lastClientResized)
+	nw, nh := sw.negotiatedW, sw.negotiatedH
+	sw.mu.Unlock()
+	if fitNow {
+		sw.applyWindowFit(win, 0, 0, nw, nh)
+	}
 }
 
 // attachScrcpy binds a live scrcpy session (plus optional Samsung DeX loopback) to sw.
@@ -296,9 +322,14 @@ func (sw *SessionWindow) attachScrcpy(s *scrcpy.Session, d *dex.LoopbackSession,
 	if s != nil {
 		st := s.Stats()
 		sw.codecLabel = codecName(st.CodecID)
+		sw.lastClientResized = st.LastClientResized
 		if st.NegotiatedWidth > 0 && st.NegotiatedHeight > 0 {
 			sw.negotiatedW = int(st.NegotiatedWidth)
 			sw.negotiatedH = int(st.NegotiatedHeight)
+			sw.hasVideoSize = true
+			if shouldAutoFitWindow(sw.spec.Mode, false, 0, 0, sw.negotiatedW, sw.negotiatedH, st.LastClientResized) {
+				w, h = popOutSize(sw.spec.Mode, sw.negotiatedW, sw.negotiatedH)
+			}
 		}
 	}
 	sw.mu.Unlock()
@@ -350,15 +381,19 @@ func (sw *SessionWindow) swapScrcpy(newSess *scrcpy.Session, newTransport, newSe
 		sw.resizeTimer = nil
 	}
 	sw.lastResizeBox = ui.Rect{}
+	sw.hasSessionSize = false
+	sw.sessionW, sw.sessionH = 0, 0
 	box := sw.surfaceBox
 	sw.spec.Transport = newTransport
 	sw.spec.Serial = newSerial
 	if newSess != nil {
 		st := newSess.Stats()
 		sw.codecLabel = codecName(st.CodecID)
+		sw.lastClientResized = st.LastClientResized
 		if st.NegotiatedWidth > 0 && st.NegotiatedHeight > 0 {
 			sw.negotiatedW = int(st.NegotiatedWidth)
 			sw.negotiatedH = int(st.NegotiatedHeight)
+			sw.hasVideoSize = true
 		}
 	}
 	sw.mu.Unlock()
@@ -761,6 +796,7 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 				Audio:         sp.audio,
 				InitialWidth:  uint32(ready.Width),
 				InitialHeight: uint32(ready.Height),
+				OnSession:     sw.onRemoteSession,
 				OnDecoded:     sw.decoded,
 				OnClipboard:   sw.OnDeviceClipboard,
 				OnAudioPCM:    sw.PushAudioPCM,
@@ -785,6 +821,7 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			Audio:         sp.audio,
 			InitialWidth:  1600,
 			InitialHeight: 900,
+			OnSession:     sw.onRemoteSession,
 			OnDecoded:     sw.decoded,
 			OnClipboard:   sw.OnDeviceClipboard,
 			OnAudioPCM:    sw.PushAudioPCM,
@@ -809,6 +846,7 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			Audio:                 sp.audio,
 			InitialWidth:          uint32(w),
 			InitialHeight:         uint32(h),
+			OnSession:             sw.onRemoteSession,
 			OnDecoded:             sw.decoded,
 			OnClipboard:           sw.OnDeviceClipboard,
 			OnAudioPCM:            sw.PushAudioPCM,
@@ -828,6 +866,7 @@ func (sw *SessionWindow) openADBReplacement(ctx context.Context, allowPortScan b
 			Audio:         sp.audio,
 			InitialWidth:  1080,
 			InitialHeight: 1920,
+			OnSession:     sw.onRemoteSession,
 			OnDecoded:     sw.decoded,
 			OnClipboard:   sw.OnDeviceClipboard,
 			OnAudioPCM:    sw.PushAudioPCM,
@@ -991,6 +1030,7 @@ func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
 					Audio:         true,
 					InitialWidth:  uint32(ready.Width),
 					InitialHeight: uint32(ready.Height),
+					OnSession:     sw.onRemoteSession,
 					OnDecoded:     sw.decoded,
 					OnClipboard:   sw.OnDeviceClipboard,
 					OnAudioPCM:    sw.PushAudioPCM,
@@ -1236,15 +1276,33 @@ func (sw *SessionWindow) pushFrame(source *scrcpy.Session, f core.NV12Frame, fps
 	sw.writing = pickFreeSlot(sw.shown, sw.ready)
 	sw.frameMu.Unlock()
 
-	changed := sw.statusNote != "" || sw.negotiatedW != f.Width || sw.negotiatedH != f.Height
-	sw.negotiatedW = f.Width
-	sw.negotiatedH = f.Height
+	prevW, prevH, hadSize := sw.negotiatedW, sw.negotiatedH, sw.hasVideoSize
+	staleOrientation := source != nil && sw.hasSessionSize &&
+		(f.Width > f.Height) != (sw.sessionW > sw.sessionH)
+	changed := sw.statusNote != ""
+	autoFit := false
+	if !staleOrientation {
+		changed = changed || prevW != f.Width || prevH != f.Height
+		if source == nil || !sw.hasSessionSize {
+			autoFit = shouldAutoFitWindow(sw.spec.Mode, hadSize, prevW, prevH, f.Width, f.Height, sw.lastClientResized)
+			if autoFit && sw.resizeTimer != nil {
+				sw.resizeTimer.Stop()
+				sw.resizeTimer = nil
+			}
+		}
+		sw.negotiatedW = f.Width
+		sw.negotiatedH = f.Height
+		sw.hasVideoSize = true
+	}
 	sw.lastTelemetry = time.Now()
 	sw.measuredFPS = fps
 	sw.avgDecodeUs = avgUs
 	sw.hwAccelerated = f.Hardware
 	sw.statusNote = ""
 	sw.mu.Unlock()
+	if autoFit {
+		sw.scheduleWindowFit(prevW, prevH, f.Width, f.Height)
+	}
 	if changed {
 		sw.stageViews.refresh()
 	}
@@ -1256,7 +1314,334 @@ func (sw *SessionWindow) pushFrame(source *scrcpy.Session, f core.NV12Frame, fps
 
 // decoded receives the stats of the decoder that produced the frame, including during startup.
 func (sw *SessionWindow) decoded(source *scrcpy.Session, f core.NV12Frame, st scrcpy.SessionStats) {
+	sw.mu.Lock()
+	if !sw.closing && (source == nil || sw.scrcpySess == nil || sw.scrcpySess == source) {
+		sw.lastClientResized = st.LastClientResized
+	}
+	sw.mu.Unlock()
 	sw.pushFrame(source, f, st.MeasuredFPS, st.AvgDecodeUs)
+}
+
+// onRemoteSession reacts immediately to scrcpy session dimension updates before any queued
+// portrait flex-display resize can overwrite a device- or app-initiated rotation.
+// Inputs: source is the reporting scrcpy session; w×h is the negotiated stream size; clientResized
+// distinguishes our own Resize requests from device/app orientation changes.
+// Side effects: cancels pending remote resizes on non-client changes and fits standalone windows.
+func (sw *SessionWindow) onRemoteSession(source *scrcpy.Session, w, h uint32, clientResized bool) {
+	nw, nh := int(w), int(h)
+	if nw <= 0 || nh <= 0 {
+		return
+	}
+	sw.mu.Lock()
+	if sw.closing || (source != nil && sw.scrcpySess != nil && sw.scrcpySess != source) {
+		sw.mu.Unlock()
+		return
+	}
+	prevW, prevH, hadSize := sw.negotiatedW, sw.negotiatedH, sw.hasVideoSize
+	sw.lastClientResized = clientResized
+	sw.hasSessionSize = true
+	sw.sessionW = nw
+	sw.sessionH = nh
+	sw.negotiatedW = nw
+	sw.negotiatedH = nh
+	sw.hasVideoSize = true
+	if !clientResized && sw.resizeTimer != nil {
+		sw.resizeTimer.Stop()
+		sw.resizeTimer = nil
+	}
+	autoFit := shouldAutoFitWindow(sw.spec.Mode, hadSize, prevW, prevH, nw, nh, clientResized)
+	changed := nw != prevW || nh != prevH
+	sw.mu.Unlock()
+	if autoFit {
+		sw.scheduleWindowFit(prevW, prevH, nw, nh)
+	}
+	if changed {
+		sw.stageViews.refresh()
+	}
+}
+
+// shouldAutoFitWindow reports whether a standalone session window should resize itself to match
+// the stream's new dimensions (for example, when a video player enters or exits landscape).
+// Notes: Client-initiated flex resizes never fight the user's drag; desktop modes stay user-sized.
+func shouldAutoFitWindow(mode SessionMode, hasPrev bool, prevW, prevH, newW, newH int, clientResized bool) bool {
+	if clientResized || newW <= 0 || newH <= 0 {
+		return false
+	}
+	switch mode {
+	case SessionModeMirror, SessionModeCamera:
+		return !hasPrev || newW != prevW || newH != prevH
+	case SessionModeApp:
+		if !hasPrev {
+			// App displays start portrait; only override initial window size if the app opened in landscape.
+			return newW > newH
+		}
+		return newW != prevW || newH != prevH
+	default:
+		return false
+	}
+}
+
+// popOutSize chooses an aspect-matched standalone window size for mode and video dimensions.
+func popOutSize(mode SessionMode, videoW, videoH int) (int, int) {
+	chromeH := int(paneHeaderH) + 1
+	switch mode {
+	case SessionModeDeX, SessionModeDeXFallback, SessionModeMiracastDeX:
+		return sessionDefW, sessionDefH
+	case SessionModeApp:
+		if videoW <= 0 || videoH <= 0 {
+			return appWinPortraitW, appWinPortraitH
+		}
+		longStage := float64(appWinPortraitH - chromeH)
+		scale := longStage / float64(max(videoW, videoH))
+		sw := max(int(math.Round(float64(videoW)*scale)), appMinResizePx)
+		sh := max(int(math.Round(float64(videoH)*scale)), appMinResizePx-chromeH)
+		return sw, sh + chromeH
+	case SessionModeMirror, SessionModeCamera:
+		if videoW <= 0 || videoH <= 0 {
+			if mode == SessionModeCamera {
+				return sessionDefW, sessionDefH
+			}
+			return mirrorDefW, mirrorDefH
+		}
+		longStage := float64(mirrorDefH - chromeH)
+		scale := longStage / float64(max(videoW, videoH))
+		sw := max(int(math.Round(float64(videoW)*scale)), sessionMinW)
+		sh := max(int(math.Round(float64(videoH)*scale)), sessionMinH-chromeH)
+		return sw, sh + chromeH
+	default:
+		return sessionDefW, sessionDefH
+	}
+}
+
+// fitWindowContentBounds computes centered ContentBounds and stage size so a standalone window
+// matches newW×newH without top/bottom or side letterboxing, clamped inside work.
+// Inputs: outer/content are the window's current bounds; stage is the video stage rect; work is
+// the hosting monitor's work area; oldW/oldH are the previous stream dimensions (0 if unknown).
+// Returns: the new content rectangle and expected video stage dimensions.
+func fitWindowContentBounds(outer, content mygo.Rectangle, stage ui.Rect, work mygo.Rectangle, oldW, oldH, newW, newH, minW, minH int) (mygo.Rectangle, ui.Rect) {
+	if newW <= 0 || newH <= 0 {
+		return content, stage
+	}
+	chromeH := int(paneHeaderH) + 1
+	if stage.H > 0 && content.Height >= int(math.Round(float64(stage.H))) {
+		chromeH = content.Height - int(math.Round(float64(stage.H)))
+	}
+	curStageW := float64(content.Width)
+	curStageH := float64(max(content.Height-chromeH, 1))
+	if stage.W > 0 && stage.H > 0 {
+		curStageW, curStageH = float64(stage.W), float64(stage.H)
+	}
+
+	var scale float64
+	if oldW > 0 && oldH > 0 {
+		scale = min(curStageW/float64(oldW), curStageH/float64(oldH))
+	} else {
+		scale = max(curStageW, curStageH) / float64(max(newW, newH))
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+
+	stageW := float64(newW) * scale
+	stageH := float64(newH) * scale
+
+	frameW := max(outer.Width-content.Width, 0)
+	frameH := max(outer.Height-content.Height, 0)
+	maxStageW := float64(work.Width - frameW)
+	maxStageH := float64(work.Height - frameH - chromeH)
+	if work.Width > 0 && work.Height > 0 && maxStageW > 0 && maxStageH > 0 {
+		if stageW > maxStageW || stageH > maxStageH {
+			fit := min(maxStageW/stageW, maxStageH/stageH)
+			stageW *= fit
+			stageH *= fit
+		}
+	}
+
+	minStageW := float64(max(minW, 1))
+	minStageH := float64(max(minH-chromeH, 1))
+	if stageW < minStageW || stageH < minStageH {
+		grow := max(minStageW/max(stageW, 1), minStageH/max(stageH, 1))
+		if work.Width > 0 && work.Height > 0 && maxStageW > 0 && maxStageH > 0 {
+			grow = min(grow, min(maxStageW/max(stageW, 1), maxStageH/max(stageH, 1)))
+		}
+		if grow > 1 {
+			stageW *= grow
+			stageH *= grow
+		}
+	}
+
+	targetStageW := max(int(math.Round(stageW)), minW)
+	targetStageH := max(int(math.Round(stageH)), max(minH-chromeH, 1))
+	targetW := targetStageW
+	targetH := targetStageH + chromeH
+	if work.Width > 0 && work.Height > 0 {
+		targetW = min(targetW, max(work.Width-frameW, minW))
+		targetH = min(targetH, max(work.Height-frameH, minH))
+		targetStageW = targetW
+		targetStageH = max(targetH-chromeH, 1)
+	}
+
+	cx := content.X + content.Width/2
+	cy := content.Y + content.Height/2
+	x := cx - targetW/2
+	y := cy - targetH/2
+	if work.Width > 0 && work.Height > 0 {
+		leftPad := max(content.X-outer.X, 0)
+		topPad := max(content.Y-outer.Y, 0)
+		rightPad := max(frameW-leftPad, 0)
+		bottomPad := max(frameH-topPad, 0)
+		minX := work.X + leftPad
+		maxX := work.X + work.Width - rightPad - targetW
+		minY := work.Y + topPad
+		maxY := work.Y + work.Height - bottomPad - targetH
+		if maxX < minX {
+			x = minX
+		} else {
+			x = max(minX, min(x, maxX))
+		}
+		if maxY < minY {
+			y = minY
+		} else {
+			y = max(minY, min(y, maxY))
+		}
+	}
+	return mygo.Rectangle{X: x, Y: y, Width: targetW, Height: targetH}, ui.Rect{W: float32(targetStageW), H: float32(targetStageH)}
+}
+
+// scheduleWindowFit updates a standalone window's aspect ratio on the UI thread after a remote
+// rotation or size change.
+func (sw *SessionWindow) scheduleWindowFit(oldW, oldH, newW, newH int) {
+	sw.mu.Lock()
+	win := sw.win
+	docked := sw.docked
+	closing := sw.closing
+	sw.mu.Unlock()
+	if closing || docked || win == nil {
+		return
+	}
+	win.Update(func() {
+		sw.applyWindowFit(win, oldW, oldH, newW, newH)
+	})
+}
+
+// applyWindowFit resizes win on the UI thread to match newW×newH, deferring while maximized or
+// fullscreen until the window returns to normal windowed state.
+// Returns: the fitted stage dimensions and whether win was updated.
+func (sw *SessionWindow) applyWindowFit(win *mygo.Window, oldW, oldH, newW, newH int) (ui.Rect, bool) {
+	if win == nil || win.IsDestroyed() {
+		return ui.Rect{}, false
+	}
+	sw.mu.Lock()
+	if sw.closing || sw.docked || sw.win != win {
+		sw.mu.Unlock()
+		return ui.Rect{}, false
+	}
+	if win.IsFullScreen() || win.IsMaximized() {
+		if !sw.pendingWindowFit {
+			sw.pendingWindowFit = true
+			sw.pendingFitOldW, sw.pendingFitOldH = oldW, oldH
+		}
+		sw.mu.Unlock()
+		return ui.Rect{}, false
+	}
+	sw.pendingWindowFit = false
+	stage := sw.surfaceBox
+	minW, minH := sessionMinW, sessionMinH
+	if sw.spec.Mode == SessionModeApp {
+		minW, minH = appMinResizePx, appMinResizePx
+	}
+	sw.mu.Unlock()
+
+	outer := win.Bounds()
+	content := win.ContentBounds()
+	work := mygo.Screen.DisplayMatching(outer).WorkArea
+	nextCB, nextStage := fitWindowContentBounds(outer, content, stage, work, oldW, oldH, newW, newH, minW, minH)
+	if absDiff(nextCB.Width, content.Width) < 4 && absDiff(nextCB.Height, content.Height) < 4 {
+		return nextStage, false
+	}
+
+	sw.mu.Lock()
+	if sw.closing || sw.docked || sw.win != win {
+		sw.mu.Unlock()
+		return ui.Rect{}, false
+	}
+	if sw.resizeTimer != nil {
+		sw.resizeTimer.Stop()
+		sw.resizeTimer = nil
+	}
+	sw.autoResizeStage = nextStage
+	sw.autoResizeUntil = time.Now().Add(900 * time.Millisecond)
+	sw.autoResizePending = true
+	sw.lastResizeBox = nextStage
+	sw.mu.Unlock()
+
+	win.SetContentBounds(nextCB)
+	return nextStage, true
+}
+
+// applyPendingWindowFit finishes an orientation fit that arrived while win was maximized or fullscreen.
+func (sw *SessionWindow) applyPendingWindowFit(win *mygo.Window) {
+	if win == nil || win.IsDestroyed() || win.IsFullScreen() || win.IsMaximized() {
+		return
+	}
+	sw.mu.Lock()
+	if sw.closing || sw.docked || sw.win != win || !sw.pendingWindowFit || sw.negotiatedW <= 0 || sw.negotiatedH <= 0 {
+		sw.mu.Unlock()
+		return
+	}
+	oldW, oldH := sw.pendingFitOldW, sw.pendingFitOldH
+	newW, newH := sw.negotiatedW, sw.negotiatedH
+	sw.pendingWindowFit = false
+	sw.mu.Unlock()
+	sw.applyWindowFit(win, oldW, oldH, newW, newH)
+}
+
+// rotateAppWindow rotates an Independent App Window between portrait and landscape by swapping its
+// stage dimensions (for standalone windows) and requesting a matching flex-display resize.
+func (sw *SessionWindow) rotateAppWindow() {
+	sw.mu.Lock()
+	if sw.closing || sw.spec.Mode != SessionModeApp {
+		sw.mu.Unlock()
+		return
+	}
+	s := sw.scrcpySess
+	win := sw.win
+	docked := sw.docked
+	negW, negH := sw.negotiatedW, sw.negotiatedH
+	box := sw.surfaceBox
+	limit := sw.spec.MaxSize
+	if s != nil {
+		limit = s.SizeLimit()
+	}
+	sw.mu.Unlock()
+	if s == nil {
+		return
+	}
+	if negW <= 0 || negH <= 0 {
+		negW, negH = appWinInitW, appWinInitH
+	}
+	if !docked && win != nil {
+		win.Update(func() {
+			if win.IsDestroyed() || win.IsFullScreen() || win.IsMaximized() {
+				tw, th := fitRemoteSize(float32(negH), float32(negW), 1, appMinResizePx, appMinResizePx, limit)
+				go func() { _ = s.Resize(uint16(tw), uint16(th)) }()
+				return
+			}
+			targetStage, _ := sw.applyWindowFit(win, negW, negH, negH, negW)
+			var tw, th int
+			if targetStage.W > 0 && targetStage.H > 0 {
+				tw, th = fitRemoteSize(targetStage.W, targetStage.H, appWinPixelScale, appMinResizePx, appMinResizePx, limit)
+			} else {
+				tw, th = fitRemoteSize(float32(negH), float32(negW), 1, appMinResizePx, appMinResizePx, limit)
+			}
+			go func() { _ = s.Resize(uint16(tw), uint16(th)) }()
+		})
+		return
+	}
+	if box.W > 0 && box.H > 0 {
+		tw, th := fitRemoteSize(float32(negH), float32(negW), 1, appMinResizePx, appMinResizePx, limit)
+		go func() { _ = s.Resize(uint16(tw), uint16(th)) }()
+	}
 }
 
 // appSize applies the route limit before allocating the display, including on reconnect.
@@ -1550,6 +1935,29 @@ func (sw *SessionWindow) onStageBounds(box ui.Rect) {
 	if current != nil && sw.spec.Mode == SessionModeApp {
 		limit = current.SizeLimit()
 	}
+	if sw.autoResizePending || time.Now().Before(sw.autoResizeUntil) {
+		adw := box.W - sw.autoResizeStage.W
+		if adw < 0 {
+			adw = -adw
+		}
+		adh := box.H - sw.autoResizeStage.H
+		if adh < 0 {
+			adh = -adh
+		}
+		if adw < 40 && adh < 40 {
+			sw.autoResizePending = false
+			sw.lastResizeBox = box
+			sw.mu.Unlock()
+			return
+		}
+		if sw.autoResizePending && time.Now().Before(sw.autoResizeUntil) {
+			// Window bounds are still transitioning to the auto-fitted orientation.
+			sw.mu.Unlock()
+			return
+		}
+		sw.autoResizePending = false
+		sw.autoResizeUntil = time.Time{}
+	}
 	sw.mu.Unlock()
 
 	if !allowResize || box.W < 240 || box.H < 200 {
@@ -1572,12 +1980,7 @@ func (sw *SessionWindow) onStageBounds(box ui.Rect) {
 		minW, minH = appMinResizePx, appMinResizePx
 		scale = appWinPixelScale
 	}
-	targetW := clampEven(int(box.W*scale), minW, 2560)
-	targetH := clampEven(int(box.H*scale), minH, 1600)
-	if m := limit; m > 0 && max(targetW, targetH) > m {
-		k := float32(m) / float32(max(targetW, targetH))
-		targetW, targetH = clampEven(int(float32(targetW)*k), 2, m), clampEven(int(float32(targetH)*k), 2, m)
-	}
+	targetW, targetH := fitRemoteSize(box.W, box.H, scale, minW, minH, limit)
 
 	sw.mu.Lock()
 	if sw.closing || current != sw.scrcpySess {
@@ -1592,6 +1995,41 @@ func (sw *SessionWindow) onStageBounds(box ui.Rect) {
 		sw.applyRemoteResize(current, targetW, targetH)
 	})
 	sw.mu.Unlock()
+}
+
+// fitRemoteSize computes 16px-aligned virtual display dimensions for boxW×boxH while preserving
+// aspect ratio under orientation-aware caps (2560×1600 landscape, 1600×2560 portrait) and limit.
+func fitRemoteSize(boxW, boxH, scale float32, minW, minH, limit int) (int, int) {
+	if boxW <= 0 || boxH <= 0 {
+		return clampEven(minW, minW, 2560), clampEven(minH, minH, 2560)
+	}
+	w := float64(boxW * scale)
+	h := float64(boxH * scale)
+	maxW, maxH := 2560.0, 1600.0
+	if boxH > boxW {
+		maxW, maxH = 1600.0, 2560.0
+	}
+	if w > maxW || h > maxH {
+		k := min(maxW/w, maxH/h)
+		w *= k
+		h *= k
+	}
+	if limit > 0 && max(w, h) > float64(limit) {
+		k := float64(limit) / max(w, h)
+		w *= k
+		h *= k
+	}
+	loW, loH := minW, minH
+	if limit > 0 {
+		loW = min(loW, limit)
+		loH = min(loH, limit)
+	}
+	hiW, hiH := int(maxW), int(maxH)
+	if limit > 0 {
+		hiW = min(hiW, limit)
+		hiH = min(hiH, limit)
+	}
+	return clampEven(int(math.Round(w)), loW, hiW), clampEven(int(math.Round(h)), loH, hiH)
 }
 
 // applyRemoteResize ignores resize work queued before a handoff or reconnect.

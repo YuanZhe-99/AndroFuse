@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 
 	L "github.com/YuanZhe-99/AndroFuse/locales"
@@ -637,5 +638,84 @@ func TestMeshLabelShownOnPhone(t *testing.T) {
 	h.mu.Unlock()
 	if f == nil || f.Name != "androfuse" || f.Label != "Home Network" {
 		t.Fatalf("editor = %+v", f)
+	}
+}
+
+// TestCompanionScrollSurvivesRefresh verifies that background Host notifications (such as periodic
+// LastSeen updates or daemon heartbeats) do not remount companion-scroll or jump back to the top.
+func TestCompanionScrollSurvivesRefresh(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "en" })
+	h := New(t.TempDir(), nil)
+	for i := range 10 {
+		_, _ = h.issueToken(companion.PairRequest{
+			ComputerID: fmt.Sprintf("fixture-pc-%d", i),
+			ClientName: fmt.Sprintf("Workstation-%d", i),
+		})
+	}
+	tt := ui.NewTester(func() { RenderCompanionView(h) }, 360, 620)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	before, ok := tt.Find("Workstation-0")
+	if !ok {
+		t.Fatalf("expected Workstation-0 in companion view: %v", tt.Texts())
+	}
+	tt.Scroll(ui.Point{X: 180, Y: 300}, 0, 260)
+	tt.Frame()
+	scrolled, ok := tt.Find("Workstation-0")
+	if !ok {
+		// Top item scrolled out of view; verify a lower item moved up instead.
+		beforeLow, okLow := tt.Find("Workstation-6")
+		if !okLow {
+			t.Fatalf("expected Workstation-6 visible after scroll: %v", tt.Texts())
+		}
+		h.notify()
+		tt.Frame()
+		tt.Frame()
+		afterLow, okAfter := tt.Find("Workstation-6")
+		if !okAfter || afterLow.Y != beforeLow.Y {
+			t.Fatalf("scroll jumped after h.notify(): before=%+v after=%+v (ok=%v)", beforeLow, afterLow, okAfter)
+		}
+	} else {
+		if scrolled.Y >= before.Y {
+			t.Fatalf("expected scroll to move Workstation-0 upward: before=%+v scrolled=%+v", before, scrolled)
+		}
+		h.notify()
+		tt.Frame()
+		tt.Frame()
+		after, okAfter := tt.Find("Workstation-0")
+		if !okAfter || after.Y != scrolled.Y {
+			t.Fatalf("scroll jumped after h.notify(): scrolled=%+v after=%+v (ok=%v)", scrolled, after, okAfter)
+		}
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatalf("reactive issues: untracked=%v static=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+// TestCompanionNoOpNotifySuppressed checks that unchanged daemon, port, and network callbacks do
+// not fire spurious UI notifications.
+func TestCompanionNoOpNotifySuppressed(t *testing.T) {
+	var hits atomic.Int32
+	h := New(t.TempDir(), func() { hits.Add(1) })
+	h.SetWirelessADBPort(41235)
+	first := hits.Load()
+	h.SetWirelessADBPort(41235)
+	if hits.Load() != first {
+		t.Fatalf("duplicate SetWirelessADBPort triggered notify: %d -> %d", first, hits.Load())
+	}
+	ds := androidbridge.DaemonStatus{Ready: true, PID: 1234, HasTrustedDisplay: true, FDVerified: true, Proto: companion.DaemonProtoWindows}
+	h.updateDaemonStatus(ds)
+	afterDaemon := hits.Load()
+	h.updateDaemonStatus(ds)
+	if hits.Load() != afterDaemon {
+		t.Fatalf("duplicate updateDaemonStatus triggered notify: %d -> %d", afterDaemon, hits.Load())
+	}
+	h.onNetworkChanged("wifi")
+	afterNet := hits.Load()
+	h.onNetworkChanged("wifi")
+	if hits.Load() != afterNet {
+		t.Fatalf("duplicate onNetworkChanged triggered notify: %d -> %d", afterNet, hits.Load())
 	}
 }

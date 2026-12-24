@@ -510,8 +510,12 @@ func (sw *SessionWindow) toolMenu(m *ui.Menu, all bool) {
 		})
 	}
 
-	if !sw.spec.IsDeX && !isApp {
+	if !sw.spec.IsDeX {
 		m.Item(L.ActionRotate()).OnClick(func() {
+			if isApp {
+				sw.rotateAppWindow()
+				return
+			}
 			go func() { _ = s.RotateDevice() }()
 		})
 	}

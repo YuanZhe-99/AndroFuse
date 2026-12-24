@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,21 +25,27 @@ import (
 // homePane is the consumer Home pane: hero header with network & Add a phone controls,
 // conditional ADB/USB-auth banners, remembered/online phone cards, and automatically
 // discovered Wi-Fi/network phones ready to pair.
-func (a *App) homePane(k tokens) {
+// Notes: Keeps home-scroll mounted and tracked in scrolls so background polling never resets
+// the user's scroll position back to the top.
+func (a *App) homePane(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	ui.Column().Key("home-pane").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Radius(paneRadius), style.Overflow(style.Clip), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
 		ui.Row().Key("home-head").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Width(style.Fill), style.Padding(0, 0, 0, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
-
-			ui.Icon(iconHome).Style(style.Width(18), style.Height(18), style.TextColor(k.text2))
-			ui.Text(L.HomeMyPhones()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody)).DragWindow()
+			ui.Icon(iconHome).Style(style.Width(18), style.Height(18), style.TextColor(func() style.Color { rev.Get(); return tok().text2 }))
+			ui.Text(func() string { rev.Get(); return L.HomeMyPhones() }).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody)).DragWindow()
 			ui.Box().Key("home-drag").Style(style.Grow(1), style.Height(style.Fill)).DragWindow()
 			a.windowButtons()
 		})
 		ui.Box().Key("home-line").Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
-		ui.ScrollView().Key("home-scroll").Style(style.Grow(1), style.Width(style.Fill)).Children(func() {
+		scrolls.Track(ui.ScrollView().Key("home-scroll").Style(style.Grow(1), style.Width(style.Fill)), "home-scroll").Children(func() {
 			ui.Column().Key("home-body").Style(style.Width(style.Fill), style.MaxWidth(homeMaxW), style.Padding(24, 28, 32, 28), style.Gap(14), style.AlignSelf(style.Center)).Children(func() {
-				a.homeHero(k)
-				a.adbBanner(k)
-				a.phonesSection(k)
+				ui.Dynamic(func() {
+					rev.Get()
+					ui.Current().Size().Get()
+					k := tok()
+					a.homeHero(k)
+					a.adbBanner(k)
+					a.phonesSection(k)
+				})
 			})
 		})
 	})
@@ -256,79 +263,106 @@ func (a *App) vmAction(key string, st vm.Status) {
 }
 
 // connectAdvancedBody renders the manual wireless address/port and pairing fields inside the
-// "+ Add a phone" wizard's collapsible Advanced section.
-func (a *App) connectAdvancedBody(k tokens) {
-	a.mu.Lock()
-	f := a.connect
-	a.mu.Unlock()
+// "+ Add a phone" wizard's collapsible Advanced section while keeping text inputs mounted across
+// background refreshes.
+func (a *App) connectAdvancedBody(k tokens, rev *ui.Signal[uint64]) {
 	ui.Column().Key("home-connect").Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
+		address := a.draft(&a.connect.Input)
 		ui.Row().Key("conn-row").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-
-			address := a.draft(&a.connect.Input)
 			in := ui.TextInput(address)
 			in.Placeholder(L.ConnectPlaceholder()).Key("conn-input").Style(style.Grow(1), style.MinWidth(0))
 			in.OnSubmit(func() {
 				a.ConnectByAddress()
 			})
 
-			if f.Phase == connectLooking {
-				ui.Button(L.ActionCancel()).Key("conn-cancel").OnClick(func() {
-					a.CancelConnect()
-				})
-			} else {
-				ui.PrimaryButton(L.ConnectGo()).Key("conn-go").Disabled(func() bool { return strings.TrimSpace(address.Get()) == "" }).OnClick(func() {
-					a.ConnectByAddress()
-				})
-			}
+			ui.DynamicOn(func() bool {
+				rev.Get()
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				return a.connect.Phase == connectLooking
+			}, func(looking bool) {
+				if looking {
+					ui.Button(L.ActionCancel()).Key("conn-cancel").OnClick(func() {
+						a.CancelConnect()
+					})
+				} else {
+					ui.PrimaryButton(L.ConnectGo()).Key("conn-go").Disabled(func() bool { return strings.TrimSpace(address.Get()) == "" }).OnClick(func() {
+						a.ConnectByAddress()
+					})
+				}
+			})
 		})
 		ui.Row().Key("conn-as").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
-
 			ui.Text(L.ConnectOpenAs()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
-
 			ui.Segmented(a.selection(&a.connect.OpenAs), L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera()).Key("conn-as-seg")
 		})
 
-		switch f.Phase {
-		case connectLooking:
-			ui.Row().Key("conn-looking").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.Spinner().Style(style.Width(16), style.Height(16))
-				ui.Text(L.ConnectLooking(f.Host)).Style(style.FontSize(sizeBody), style.Grow(1), style.SingleLine(true))
-			})
-			if f.Progress > 0 {
-				ui.ProgressBar(f.Progress).Key("conn-progress").Style(style.Width(style.Fill))
+		type connectPhaseKey struct {
+			phase    connectPhase
+			host     string
+			progress float64
+		}
+		ui.DynamicOn(func() connectPhaseKey {
+			rev.Get()
+			a.mu.Lock()
+			f := a.connect
+			a.mu.Unlock()
+			prog := float64(0)
+			if f.Phase == connectLooking {
+				prog = f.Progress
 			}
-		case connectNeedPair:
-			a.pairForm(k, f)
-		case connectNoAnswer:
-			ui.Text(L.ConnectNoAnswer(f.Host)).Key("conn-none").Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
-
-			ui.Text(L.ConnectNoAnswerHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
-			ui.Row().Key("conn-manual").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-
-				ui.Text(f.Host+" :").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.NoShrink(true))
-
-				manual := a.draft(&a.connect.ManualPort)
-				ui.TextInput(manual).Placeholder(L.ConnectPortPlaceholder()).Key("conn-port").Style(style.Width(120))
-				invalid := func() bool { _, ok := validPort(manual.Get()); return !ok }
-				ui.Button(L.ConnectGo()).Key("conn-port-go").Disabled(invalid).OnClick(func() {
-					a.ConnectManualPort()
+			return connectPhaseKey{phase: f.Phase, host: f.Host, progress: prog}
+		}, func(_ connectPhaseKey) {
+			a.mu.Lock()
+			f := a.connect
+			a.mu.Unlock()
+			switch f.Phase {
+			case connectLooking:
+				ui.Row().Key("conn-looking").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Spinner().Style(style.Width(16), style.Height(16))
+					ui.Text(L.ConnectLooking(f.Host)).Style(style.FontSize(sizeBody), style.Grow(1), style.SingleLine(true))
 				})
-				ui.Button(L.ConnectRetry()).Key("conn-retry").OnClick(func() {
-					a.ConnectByAddress()
-				})
-			})
-			if strings.TrimSpace(f.ManualPort) != "" {
-				if _, ok := validPort(f.ManualPort); !ok {
-
-					ui.Text(L.PortRangeError()).Style(style.FontSize(sizeSmall), style.TextColor(k.badText))
+				if f.Progress > 0 {
+					ui.ProgressBar(f.Progress).Key("conn-progress").Style(style.Width(style.Fill))
 				}
+			case connectNeedPair:
+				a.pairForm(k, f)
+			case connectNoAnswer:
+				ui.Text(L.ConnectNoAnswer(f.Host)).Key("conn-none").Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
+				ui.Text(L.ConnectNoAnswerHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
+				manual := a.draft(&a.connect.ManualPort)
+				ui.Row().Key("conn-manual").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Text(f.Host+" :").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.NoShrink(true))
+					ui.TextInput(manual).Placeholder(L.ConnectPortPlaceholder()).Key("conn-port").Style(style.Width(120))
+					invalid := func() bool { _, ok := validPort(manual.Get()); return !ok }
+					ui.Button(L.ConnectGo()).Key("conn-port-go").Disabled(invalid).OnClick(func() {
+						a.ConnectManualPort()
+					})
+					ui.Button(L.ConnectRetry()).Key("conn-retry").OnClick(func() {
+						a.ConnectByAddress()
+					})
+				})
+				ui.Dynamic(func() {
+					raw := strings.TrimSpace(manual.Get())
+					if raw != "" {
+						if _, ok := validPort(raw); !ok {
+							ui.Text(L.PortRangeError()).Style(style.FontSize(sizeSmall), style.TextColor(k.badText))
+						}
+					}
+				})
 			}
-		}
+		})
 
-		if f.Notice != "" {
-
-			ui.Text(f.Notice).Key("conn-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
-		}
+		ui.DynamicOn(func() string {
+			rev.Get()
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.connect.Notice
+		}, func(notice string) {
+			if notice != "" {
+				ui.Text(notice).Key("conn-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
+			}
+		})
 	})
 }
 

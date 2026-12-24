@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -390,6 +391,29 @@ func (a *App) resumeNetworks() {
 	}
 }
 
+// netViewVisibleEqual reports whether two polled network snapshots produce the same visible UI
+// state, ignoring sub-millisecond latency jitter so idle polls do not trigger unnecessary redraws.
+func netViewVisibleEqual(x, y netView) bool {
+	if x.Err != y.Err ||
+		x.Status.Running != y.Status.Running ||
+		x.Status.LastError != y.Status.LastError ||
+		x.Info.IPv4 != y.Info.IPv4 ||
+		x.Info.NAT != y.Info.NAT ||
+		len(x.Info.Peers) != len(y.Info.Peers) {
+		return false
+	}
+	for i := range x.Info.Peers {
+		a, b := x.Info.Peers[i], y.Info.Peers[i]
+		if a.Hostname != b.Hostname || a.IPv4 != b.IPv4 || a.Direct != b.Direct {
+			return false
+		}
+		if (a.Latency > 0) != (b.Latency > 0) || int(math.Round(a.Latency)) != int(math.Round(b.Latency)) {
+			return false
+		}
+	}
+	return true
+}
+
 // pollNetworks refreshes the joined networks' state and peers every few seconds while AndroFuse
 // runs, so Home, Settings › Network and the tray show them without asking the core per frame.
 func (a *App) pollNetworks(ctx context.Context) {
@@ -419,15 +443,23 @@ func (a *App) pollNetworks(ctx context.Context) {
 			v.Info, _ = mgr.Info(id)
 			views[id] = v
 		}
-		a.update(func() {
-			for id, v := range views {
-				v.Err = a.netViews[id].Err
-				if v.Status.Running {
-					v.Err = ""
-				}
-				a.netViews[id] = v
+		visibleChanged := false
+		a.mu.Lock()
+		for id, v := range views {
+			v.Err = a.netViews[id].Err
+			if v.Status.Running {
+				v.Err = ""
 			}
-		})
+			prev, had := a.netViews[id]
+			if !had || !netViewVisibleEqual(prev, v) {
+				visibleChanged = true
+			}
+			a.netViews[id] = v
+		}
+		a.mu.Unlock()
+		if visibleChanged {
+			a.refreshViews()
+		}
 		// A paired phone that just appeared in a network or switched routes (e.g. 5G <-> Wi-Fi)
 		// triggers an immediate device scan & reconnect check.
 		now := map[string]bool{}

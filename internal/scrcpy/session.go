@@ -33,6 +33,7 @@ type LaunchConfig struct {
 	// AllowInteractive permits an ordinary window only on an awake, unlocked phone without a grant.
 	AllowInteractive bool
 	receipt          chan string
+	OnSession        func(*Session, uint32, uint32, bool)
 	OnDecoded        func(*Session, core.NV12Frame, SessionStats)
 
 	SessionID             string
@@ -70,6 +71,7 @@ type SessionStats struct {
 	NegotiatedHeight    uint32  `json:"negotiated_height"`
 	SessionCount        int     `json:"session_count"`
 	ClientResizedAck    bool    `json:"client_resized_ack"`
+	LastClientResized   bool    `json:"last_client_resized"`
 	PacketsReceived     int     `json:"packets_received"`
 	FramesDecoded       int     `json:"frames_decoded"`
 	AvgDecodeUs         int64   `json:"avg_decode_us"`
@@ -816,7 +818,7 @@ func (s *Session) videoLoop() {
 	for {
 		pkt, err := ReadVideoPacket(s.videoConn, &s.readBuf)
 		if err != nil {
-			if errors.Is(err, io.EOF) {
+			if errors.Is(err, io.EOF) && s.decoder != nil {
 				_ = s.decoder.Flush()
 				if frame, ok, pErr := s.decoder.PullInto(&s.ring); pErr == nil && ok {
 					recordFrame(frame)
@@ -830,10 +832,14 @@ func (s *Session) videoLoop() {
 			s.stats.NegotiatedWidth = pkt.Width
 			s.stats.NegotiatedHeight = pkt.Height
 			s.stats.SessionCount++
+			s.stats.LastClientResized = pkt.ClientResized
 			if pkt.ClientResized {
 				s.stats.ClientResizedAck = true
 			}
 			s.mu.Unlock()
+			if s.cfg.OnSession != nil {
+				s.cfg.OnSession(s, pkt.Width, pkt.Height, pkt.ClientResized)
+			}
 			continue
 		}
 
