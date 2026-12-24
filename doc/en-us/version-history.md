@@ -1,5 +1,11 @@
 # Version History
 
+## v0.3.1 (2026-12-23)
+
+- **Embedded EasyTier v2.7.2**: Updated the built-in userspace (`no_tun`) cross-network engine (`easytier-ffi`) from `v2.7.1` to stable `v2.7.2`, incorporating upstream fixes for mixed-case hostname false-offline states and repeated reconnections, prompt TCP/KCP proxy connection teardown, lower idle memory and offline-peer retry overhead, and handshake/session security hardening (`sha2` updated to `0.11.3`).
+- **User Guide & Documentation Overhaul**: Added task-oriented bilingual user guides ([user-guide.md](user-guide.md)) and rewrote the public `README.md`, architecture, wire protocol, platform notes, development, upstream research, licensing, function index, and translation references across `doc/en-us/` and `doc/zh-cn/`.
+- **Checked Upstreams**: Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1` (`2026-12-23`).
+
 ## v0.3.0 (2026-12-23)
 
 - The native launcher and quick panel share device selection, favorites, recent apps and open windows. New profiles open independent apps in separate windows. Existing preferences are preserved. Go 1.27.5, MyGo `v1.0.0-beta.15`, MyGo-UI `v0.1.1` and MyGo-Helper `v0.1.0` are pinned.
