@@ -26,7 +26,7 @@
 | `internal/gui` | 保留式 MyGo 应用库启动器、手机选择器、协同共享页、添加向导、设置、托盘快捷面板、桌面快捷方式与 NV12 会话窗口 | `New`、`ApplyTheme`、`RunDiagnostics`、`App.workspace`、`App.OpenShortcut`、`App.launcherPhones`、`App.appGrid`、`App.launchSelected`、`App.sharingPage`、`App.NewTray`、`Tray.panelView`、`SessionWindow`、`SessionWindow.PopOut`、`SessionWindow.Dock`、`EncoderHeadroom`、`SaveNV12AsPNG`、`InputTracker`、`App.LaunchDeX`、`App.LaunchAppWindow`、`App.LaunchCompanionMirror`、`App.LaunchDaemonCamera`、`App.PairCompanionOverADB`、`App.PairMeshPhone`、`App.OpenAddWizard`、`App.InstallUpdate`、`App.ForgetDevice`、`App.fetchApps` |
 | `locales` | 英文（`en`）与简体中文（`zh-Hans`）ARB 词条目录及生成的 Go 访问函数 | `catalog_gen.go` |
 | `server/dexhelper` | UID 2000 Java `app_process` 设备辅助器（`probe`、`apps`、`serve`、`attach`、`recover`、`appguard`、`daemon`） | `com.androfuse.dexhelper.Main`、`com.androfuse.dexhelper.AppGuard`、`com.androfuse.dexhelper.Daemon` |
-| `server/appdisplay` | 手机本地 `VirtualDeviceManager` 串流关联注册及隔离/亮屏应用显示生命周期扩展 | `AppDisplay.enroll`、`ownedGrant`、`interactive`、`create`、`ready`、`allow`、`close` |
+| `server/appdisplay` | 手机本地 `VirtualDeviceManager` 串流关联注册、隔离/亮屏应用显示生命周期与按 UID 独立应用音频隔离扩展 | `AppDisplay.enroll`、`ownedGrant`、`interactive`、`create`、`ready`、`allow`、`audioCapture`、`close` |
 | `tools/fetchdeps` | 带 SHA-256 校验的 `scrcpy` v5.0.1 二进制/源码包与构建期 `protoc` 下载工具；EasyTier 上游检查器 | `main`、`fetchProtoc`、`runUpstreamCheck` |
 | `tools/builddex` | 编译打包 `androfuse-dex-helper.jar` 与 `androfuse-app-server.jar` 的 `javac` + `d8` 构建工具 | `main`、`buildAppServer` |
 | `tools/buildapk` | Android `arm64-v8a` 伴侣 APK 构建工具（含 JDK 17 查找、原生 `.so` 校验与 16 KB `zipalign` 检查） | `main`、`ensureGradlewBat`、`findJDK17`、`requireNativeLibs` |

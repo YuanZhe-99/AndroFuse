@@ -25,6 +25,7 @@ AndroFuse 支持 **Windows**（`x64` 与原生 `ARM64`）、**通过 USB 或加�
 - **独立应用窗口（亮屏模式与息屏隔离模式）**：
   - **亮屏解锁路径（`auto`）**：适用于通过 USB、加密 Wi-Fi ADB 或伴侣连接的 Android 11–17 设备，无需安装 APK 或建立虚拟设备关联。当手机固件将普通虚拟显示放入与内置屏幕共享电源状态的 `DisplayGroup 0` 时，窗口在手机亮屏且解锁期间正常运行，手机锁屏或休眠时干净关闭。
   - **息屏隔离路径（`isolated`，Android 14+）**：在符合条件的 Android 14+ 手机上，确认伴侣 6 位配对码时会在手机本地建立 `VirtualDeviceManager` 应用串流关联（`AFAPP2|...|vdm|...|isolated`），由 `androfuse-app-server.jar` 创建拥有独立 `DisplayGroup (> 0)` 且具备单显示级 `ALWAYS_UNLOCKED` 属性的可信虚拟显示。这使得手机所有物理屏幕保持 `OFF` / `Dozing` 息屏锁屏状态的同时，桌面独立应用窗口依然可正常渲染与交互，全程不持有唤醒主屏的亮屏锁，也不强行操作 `SurfaceControl` 面板电源。
+  - **按应用隔离音频（Android 13+）**：`isolated` 与 `auto` 两种独立应用窗口均通过绑定目标包主用户 UID 的 `AudioPolicy`（`RULE_MATCH_UID` + `ROUTE_FLAG_LOOP_BACK`）采集音频，不影响手机上其他应用的扬声器或蓝牙输出，并在关闭窗口时立即注销策略。在 Android 11–12 上直接返回禁用音频标记（`0x00000000`），绝不回退到全局 `REMOTE_SUBMIX`。
 - **Android 伴侣与增强协同守护进程**：面向 `arm64-v8a` 构建（`minSdk 26`，通过 `zipalign -c -P 16 4` 校验 16 KB ELF 页对齐）。采用 Android Keystore 密封的 TLS 1.3 证书、`AndroFuseStandbyService`（`connectedDevice` 类型前台待机服务，空闲时零唤醒锁，仅在实际传输期间持有 30 秒超时的唤醒锁与低延迟 Wi-Fi 锁），以及低功耗 `no_tun` EasyTier（**省电**模式采用单工作线程、`lazy_p2p`、KCP 代理，并保留对称 NAT 打洞以适配移动蜂窝网络）。通过本地 Binder（`AndroFuseDaemonProvider`）附着 UID 2000 `dexhelper daemon` 后，伴侣直接在 Go 层接管 `Os.socketpair` `ParcelFileDescriptor` 数据流（`net.FileConn`），即使在关闭 **无线调试** 的情况下（如纯 5G 移动数据或开启**增强 Wi-Fi 安全性**后）也能跨局域网或跨网络传输手机镜像、原生 DeX、独立应用窗口、声音与摄像头。
 - **Android 模拟器特性**：官方 Android Emulator（`arm64-v8a` / `x86_64`）系统镜像不含虚拟 Wi-Fi 射频模块（导致系统 **无线调试** 开关开启后会因无 Wi-Fi 连接被自动关闭），且默认不挂载虚拟摄像头传感器（除非在 AVD 中额外配置），但可完整运行有线 ADB 镜像、独立 `DisplayGroup` 应用窗口、音频转发及伴侣本地套接字 / EasyTier 组网测试。
 
@@ -35,7 +36,7 @@ AndroFuse 支持 **Windows**（`x64` 与原生 `ARM64`）、**通过 USB 或加�
 - **真机与模拟器实测验证**：已在 Windows 11 ARM64（`build 26300`，含原生 `aarch64` 安装包及模拟 `x64` 安装包对账校验）配合三星 Galaxy Z Fold 8 真机（`SM-F971U1`，Android 17 / SDK 37，One UI 9.0，SELinux Enforcing）以及 Android 16 ARM64 虚拟机（`Pixel_9a_API_36` WHPX，含连续 30 分钟长稳流式压测、零内存增长与亚毫秒级 DXVA 硬解耗时）上完成实测：
   - 四路并发 DXVA 硬件解码（Samsung Native DeX + 多个独立应用窗口 + 手机主屏镜像）、`flex_display` 动态缩放及零残留 `leases.json` 退出回收。
   - 2 秒内经静态资源优先路径提取 150 余个 One UI 应用本地化名称与 `96x96` PNG 图标，并验证遇到系统动态图标时的 `--resume` 自动恢复。
-  - 基于 `VirtualDeviceManager` 的息屏隔离应用窗口（折叠屏内外双物理面板全程保持 `OFF`、应用运行于独立 `DisplayGroup > 0`）、免安装伴侣的亮屏解锁 `auto` 应用窗口、根页面有限返回拦截以及 `FLAG_SECURE` 受保护画面黑屏合规表现。
+  - 基于 `VirtualDeviceManager` 的息屏隔离应用窗口（折叠屏内外双物理面板全程保持 `OFF`、应用运行于独立 `DisplayGroup > 0`）、免安装伴侣的亮屏解锁 `auto` 应用窗口、多窗口并发按 UID 音频隔离（`RULE_MATCH_UID` + `MIX_ROUTE_FLAG_LOOP_BACK` 且关窗零策略残留）、根页面有限返回拦截以及 `FLAG_SECURE` 受保护画面黑屏合规表现。
   - 伴侣 TLS 1.3 核码配对、局域网直连与 EasyTier 跨网络增强协同串流（带声音镜像、Native DeX 30 秒暂存恢复与 USB 拔线接管、独立应用窗口、前后摄像头原位切换、3 MiB 分片断点续传及自动关闭无线调试），以及 `internal/vm` 无头虚拟机启停闭环。
 
 ## 已知限制
@@ -44,5 +45,6 @@ AndroFuse 支持 **Windows**（`x64` 与原生 `ARM64`）、**通过 USB 或加�
 - **息屏运行独立应用窗口的系统前提**：在手机锁屏息屏状态下运行独立应用窗口，要求手机为 Android 14 及以上版本、已在手机端确认伴侣配对码、系统支持 `shell` 应用串流角色关联，且固件将该虚拟设备显示分配至独立的 `DisplayGroup (> 0)`。未建立关联或固件强制归入 `DisplayGroup 0` 的设备将在手机亮屏解锁状态下运行应用窗口。
 - **手机重启后需重新激活增强协同**：由于全程免 Root，脱离会话运行的 UID 2000 增强协同守护进程在手机重启后不会自启动；重启手机后只需插一次 USB 线（或在 Wi-Fi 下临时开一次无线调试）即可自动重新挂接。
 - **`FLAG_SECURE` 与 DRM 受保护画面**：银行、密码管理器及受版权保护的流媒体画面按 Android 系统安全规范呈现为黑屏或拒绝截图，AndroFuse 绝不绕过 `FLAG_SECURE`。
+- **独立应用音频隔离边界**：按应用隔离音频依赖 Android 13+ 的 `MODIFY_AUDIO_ROUTING` 动态 `AudioPolicy`；在 Android 11–12 上，独立应用窗口有意不采集音频以避免劫持手机扬声器或蓝牙耳机。由于 Android 动态音频策略按应用 UID 路由且系统默认共用单一音频焦点栈，两个不同应用的声音可分别走电脑与手机/蓝牙，但若两侧同时申请排他音频焦点，系统仍可能暂停先播的一方（在手机上启用三星 SoundAssistant「多声道 / Multi sound」等系统多音频焦点功能后可同时播放）。
 - **Windows 系统级虚拟摄像头驱动**：手机摄像头画面目前在原生 AndroFuse 窗口及可选的本机回环令牌鉴权 MJPEG HTTP 流（`127.0.0.1`）中输出；暂未内置需管理员权限注册的 Windows 全局虚拟摄像头 COM 媒体源驱动。
 - **跨机型与物理主机实测覆盖范围**：目前真机深度测试主要集中在 Windows 11 ARM64、Android 16 ARM64 虚拟设备与三星 One UI 9 机型（该机型系统 `shell` 已预置应用串流角色）；更多非三星品牌 Android 14–17 固件上的首次角色分配行为以及物理 Windows 11 `x64` / Windows 10 主机上的长时压测仍在持续扩展中。

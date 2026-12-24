@@ -82,6 +82,18 @@ func buildAppServer(root, sdk, javac string) error {
 			src = strings.Replace(src, "Device.startApp(app.getPackageName(), startAppDisplayId, forceStopBeforeStart);", `if (com.genymobile.scrcpy.video.AppDisplay.canLaunch(app.getPackageName(), startAppDisplayId)) {
             Device.startApp(app.getPackageName(), startAppDisplayId, false);
         }`, 1)
+		case "Server.java":
+			oldAudio := `                AudioSource audioSource = options.getAudioSource();
+                AudioCapture audioCapture;
+                if (audioSource.isDirect()) {
+                    audioCapture = new AudioDirectCapture(audioSource);
+                } else {
+                    audioCapture = new AudioPlaybackCapture(options.getAudioDup());
+                }`
+			if !strings.Contains(src, oldAudio) {
+				return fmt.Errorf("unexpected audio capture site")
+			}
+			src = strings.Replace(src, oldAudio, `                AudioCapture audioCapture = com.genymobile.scrcpy.video.AppDisplay.audioCapture();`, 1)
 		}
 		if src != original {
 			src += "\n// Modified by AndroFuse for isolated per-application display sessions.\n"

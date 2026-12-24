@@ -4,6 +4,10 @@ package com.genymobile.scrcpy.video;
 import android.companion.AssociationInfo;
 import android.companion.CompanionDeviceManager;
 import android.content.Context;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaCodec;
 import android.os.Build;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -19,6 +23,11 @@ import android.view.Display;
 import android.view.Surface;
 import com.genymobile.scrcpy.FakeContext;
 import com.genymobile.scrcpy.Workarounds;
+import com.genymobile.scrcpy.audio.AudioCapture;
+import com.genymobile.scrcpy.audio.AudioCaptureException;
+import com.genymobile.scrcpy.audio.AudioConfig;
+import com.genymobile.scrcpy.audio.AudioRecordReader;
+import com.genymobile.scrcpy.util.Ln;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
 import java.lang.reflect.Method;
 import java.io.DataInputStream;
@@ -28,6 +37,7 @@ import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
+import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.util.HashSet;
 import java.util.Locale;
@@ -53,6 +63,13 @@ public final class AppDisplay {
     private static Object windowManager;
     private static Method keyguardLocked;
     private static int group, association;
+    private static final Object AUDIO_LOCK = new Object();
+    private static boolean audioReady;
+    private static boolean audioClosed;
+    private static volatile boolean audioStopping;
+    private static Object audioPolicy;
+    private static AudioRecord audioRecorder;
+    private static AudioRecordReader audioReader;
 
     /** Resolve a framework service with the actual shell attribution used by the server. */
     private static Object service(String name, String pkg, String cls) throws Exception {
@@ -298,6 +315,10 @@ public final class AppDisplay {
         verified = true;
         RECEIPT.println("AFAPP2|" + GENERATION + (basic ? "|basic|" : "|vdm|") + display.getDisplay().getDisplayId() + "|" + group
                 + (basic ? "|interactive|stream|ok" : "|isolated|stream|ok"));
+        synchronized (AUDIO_LOCK) {
+            audioReady = true;
+            AUDIO_LOCK.notifyAll();
+        }
     }
 
     /** Filter all app control messages before they reach the stock dispatcher. */
@@ -321,10 +342,188 @@ public final class AppDisplay {
     /** Stop accepting input, detach listeners, release the display and finally the device. */
     public static synchronized void close() {
         verified = false;
+        stopAudio(false);
         if (listener != null) try { displays.unregisterDisplayListener(listener); } catch (Exception ignored) {}
         if (watcher != null) watcher.quitSafely();
         if (display != null) try { display.release(); } catch (Exception ignored) {}
         if (owner != null) try { owner.getClass().getMethod("close").invoke(owner); } catch (Exception ignored) {}
         display = null; owner = null; watcher = null; listener = null;
+    }
+
+    /** Create a per-app AudioCapture isolating only AF_PACKAGE playback without hijacking phone audio. */
+    public static AudioCapture audioCapture() {
+        return new AppAudioCapture();
+    }
+
+    /** Wait for display verification, then register a RULE_MATCH_UID loopback AudioPolicy for AF_PACKAGE. */
+    private static void startIsolatedAudio() throws AudioCaptureException {
+        if (Build.VERSION.SDK_INT < 33) {
+            Ln.w("App window audio disabled: per-app audio isolation requires Android 13+");
+            throw new AudioCaptureException();
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+        synchronized (AUDIO_LOCK) {
+            while (!audioReady && !audioClosed) {
+                long remNs = deadline - System.nanoTime();
+                if (remNs <= 0) break;
+                try {
+                    AUDIO_LOCK.wait(remNs / 1_000_000L, (int) (remNs % 1_000_000L));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AudioCaptureException();
+                }
+            }
+            if (!audioReady || audioClosed || audioStopping) throw new AudioCaptureException();
+        }
+        Object policy = null;
+        AudioRecord rec = null;
+        try {
+            if (PACKAGE == null || !PACKAGE.matches("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+")) {
+                throw new IllegalArgumentException("invalid package");
+            }
+            Context ctx = FakeContext.get();
+            if (!primaryUser(ctx)) throw new SecurityException("primary user unavailable");
+            int uid = ctx.getPackageManager().getPackageUid(PACKAGE, 0);
+            if (uid <= 0) throw new IllegalStateException("unresolved package uid");
+
+            Class<?> ruleCls = Class.forName("android.media.audiopolicy.AudioMixingRule");
+            Class<?> ruleBuilderCls = Class.forName("android.media.audiopolicy.AudioMixingRule$Builder");
+            Object ruleBuilder = ruleBuilderCls.getConstructor().newInstance();
+            int mixRolePlayers = ruleCls.getField("MIX_ROLE_PLAYERS").getInt(null);
+            ruleBuilderCls.getMethod("setTargetMixRole", int.class).invoke(ruleBuilder, mixRolePlayers);
+            int ruleMatchUid = ruleCls.getField("RULE_MATCH_UID").getInt(null);
+            ruleBuilderCls.getMethod("addMixRule", int.class, Object.class).invoke(ruleBuilder, ruleMatchUid, Integer.valueOf(uid));
+            try {
+                ruleBuilderCls.getMethod("allowPrivilegedPlaybackCapture", boolean.class).invoke(ruleBuilder, false);
+            } catch (NoSuchMethodException ignored) {}
+            try {
+                ruleBuilderCls.getMethod("voiceCommunicationCaptureAllowed", boolean.class).invoke(ruleBuilder, true);
+            } catch (NoSuchMethodException ignored) {}
+            Object mixingRule = ruleBuilderCls.getMethod("build").invoke(ruleBuilder);
+
+            Class<?> mixCls = Class.forName("android.media.audiopolicy.AudioMix");
+            Class<?> mixBuilderCls = Class.forName("android.media.audiopolicy.AudioMix$Builder");
+            Object mixBuilder = mixBuilderCls.getConstructor(ruleCls).newInstance(mixingRule);
+            mixBuilderCls.getMethod("setFormat", AudioFormat.class).invoke(mixBuilder, AudioConfig.createAudioFormat());
+            int routeLoopBack = mixCls.getField("ROUTE_FLAG_LOOP_BACK").getInt(null);
+            mixBuilderCls.getMethod("setRouteFlags", int.class).invoke(mixBuilder, routeLoopBack);
+            Object audioMix = mixBuilderCls.getMethod("build").invoke(mixBuilder);
+
+            Class<?> policyCls = Class.forName("android.media.audiopolicy.AudioPolicy");
+            Class<?> policyBuilderCls = Class.forName("android.media.audiopolicy.AudioPolicy$Builder");
+            Object policyBuilder = policyBuilderCls.getConstructor(Context.class).newInstance(ctx);
+            policyBuilderCls.getMethod("addMix", mixCls).invoke(policyBuilder, audioMix);
+            policy = policyBuilderCls.getMethod("build").invoke(policyBuilder);
+
+            Method register = AudioManager.class.getDeclaredMethod("registerAudioPolicyStatic", policyCls);
+            register.setAccessible(true);
+            int result = (int) register.invoke(null, policy);
+            if (result != 0) throw new IllegalStateException("registerAudioPolicyStatic returned " + result);
+
+            synchronized (AUDIO_LOCK) {
+                if (audioClosed || audioStopping) throw new AudioCaptureException();
+                audioPolicy = policy;
+            }
+            policy = null;
+
+            Object activePolicy;
+            synchronized (AUDIO_LOCK) { activePolicy = audioPolicy; }
+            if (activePolicy == null) throw new AudioCaptureException();
+            rec = (AudioRecord) policyCls.getMethod("createAudioRecordSink", mixCls).invoke(activePolicy, audioMix);
+            if (rec == null || rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("AudioRecord sink uninitialized");
+            }
+            rec.startRecording();
+
+            synchronized (AUDIO_LOCK) {
+                if (audioClosed || audioStopping) throw new AudioCaptureException();
+                audioRecorder = rec;
+                audioReader = new AudioRecordReader(rec);
+            }
+            rec = null;
+            Ln.i("Isolated app audio active for " + PACKAGE + " (uid=" + uid + ")");
+        } catch (AudioCaptureException e) {
+            if (rec != null) try { rec.release(); } catch (Exception ignored) {}
+            if (policy != null) unregisterAudioPolicy(policy);
+            stopAudio(true);
+            throw e;
+        } catch (Exception e) {
+            Ln.w("App window audio disabled: could not isolate audio for " + PACKAGE + ": " + e);
+            if (rec != null) try { rec.release(); } catch (Exception ignored) {}
+            if (policy != null) unregisterAudioPolicy(policy);
+            stopAudio(true);
+            throw new AudioCaptureException();
+        }
+    }
+
+    /** Stop or release isolated audio and immediately unregister its per-UID AudioPolicy. */
+    private static void stopAudio(boolean releaseRecorder) {
+        Object pol;
+        AudioRecord rec;
+        synchronized (AUDIO_LOCK) {
+            audioClosed = true;
+            audioStopping = true;
+            pol = audioPolicy;
+            audioPolicy = null;
+            rec = audioRecorder;
+            if (releaseRecorder) {
+                audioRecorder = null;
+                audioReader = null;
+            }
+            AUDIO_LOCK.notifyAll();
+        }
+        if (rec != null) {
+            try {
+                if (releaseRecorder) {
+                    rec.release();
+                } else {
+                    rec.stop();
+                }
+            } catch (Exception ignored) {}
+        }
+        if (pol != null) {
+            unregisterAudioPolicy(pol);
+        }
+    }
+
+    /** Unregister a previously registered AudioPolicy without throwing during teardown. */
+    private static void unregisterAudioPolicy(Object policy) {
+        try {
+            Class<?> policyCls = Class.forName("android.media.audiopolicy.AudioPolicy");
+            Method unregister = AudioManager.class.getDeclaredMethod("unregisterAudioPolicyAsyncStatic", policyCls);
+            unregister.setAccessible(true);
+            unregister.invoke(null, policy);
+        } catch (Exception ignored) {}
+    }
+
+    /** Per-app AudioCapture implementation backed by a single RULE_MATCH_UID AudioPolicy. */
+    private static final class AppAudioCapture implements AudioCapture {
+        @Override
+        public void checkCompatibility() throws AudioCaptureException {
+            if (Build.VERSION.SDK_INT < 33) {
+                Ln.w("App window audio disabled: per-app audio isolation requires Android 13+");
+                throw new AudioCaptureException();
+            }
+        }
+
+        @Override
+        public void start() throws AudioCaptureException {
+            startIsolatedAudio();
+        }
+
+        @Override
+        public void stop() {
+            stopAudio(true);
+        }
+
+        @Override
+        public int read(ByteBuffer outDirectBuffer, MediaCodec.BufferInfo outBufferInfo) {
+            AudioRecordReader r;
+            synchronized (AUDIO_LOCK) { r = audioReader; }
+            if (r == null || audioStopping) return -1;
+            int n = r.read(outDirectBuffer, outBufferInfo);
+            if (n <= 0 && audioStopping) return -1;
+            return n;
+        }
     }
 }

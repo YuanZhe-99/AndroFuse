@@ -1,5 +1,14 @@
 # 版本历史
 
+## v0.3.3（2026-12-23）
+
+- **独立应用窗口按应用独立分流音频**：
+  - 将 `androfuse-app-server.jar`（`server/appdisplay/AppDisplay.java`，由 `tools/builddex/appserver.go` 接入 `Server.java`）中的全局 `REMOTE_SUBMIX` 音频采集替换为 Android 13+ 上的按应用 UID 动态 `AudioPolicy`（`MIX_ROLE_PLAYERS`、绑定目标 `AF_PACKAGE` 用户 0 UID 的 `RULE_MATCH_UID` 与 `ROUTE_FLAG_LOOP_BACK`）。
+  - 在 Windows 上打开独立应用窗口（例如 Chrome）时，现在仅将该应用自身的声音路由到电脑播放，手机上同时运行的其他应用（例如 Apple Music）继续正常从手机扬声器或蓝牙设备输出；同时支持多开多个独立应用窗口各自持有互不冲突的 UID 策略，并在关闭窗口或虚拟显示失效时立即注销 `AudioPolicy`（`unregisterAudioPolicyAsyncStatic`）。
+  - 在 Android 11–12（或动态 `AudioPolicy` 不可用）上，独立应用窗口会优雅禁用音频采集（返回 `0x00000000`），绝不回退到全局 `REMOTE_SUBMIX` 劫持手机或蓝牙声音；手机屏幕镜像与桌面模式（`Samsung DeX` / `Android 桌面模式`）保持原有全机音频转发行为。
+  - 同步更新 `internal/scrcpy/appdisplay.go` 与 `server/dexhelper/src/com/androfuse/dexhelper/Daemon.java` 中锁定的 `androfuse-app-server.jar` SHA-256 摘要，并补充离线单测（`TestAudioLoopDisabledStreamClosesCleanly`）与 Android 13+ 真机测试（`TestLiveIsolatedAppAudio`）。
+- **已核对上游版本**：Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1`（`2026-12-23`）。
+
 ## v0.3.2（2026-12-23）
 
 - **横屏视频自适应窗口与旋转逻辑修复**：

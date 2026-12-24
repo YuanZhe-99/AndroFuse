@@ -21,7 +21,7 @@ import (
 const RemoteAppServer = "/data/local/tmp/androfuse-app-server.jar"
 
 // AppServerDigest pins the SDK 36 / Build Tools 36.0.0 result checked by the device daemon.
-const AppServerDigest = "9c49cbe2a293ed234af87673b20da219edda298f3e7e6215748c0a2123a9566b"
+const AppServerDigest = "451d8e431662b9519c4e03aa3942f1cd2dbe70310a03325ec9ef6aafd303ea7a"
 
 // ErrIsolation means the app was never authorized for this virtual display.
 var ErrIsolation = errors.New("isolated app display unavailable")

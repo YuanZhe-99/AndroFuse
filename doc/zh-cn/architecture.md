@@ -37,7 +37,7 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 | `internal/gui` | 保留式原生 MyGo 桌面应用库启动器、托盘快捷面板、多窗格工作区（停靠、分屏、弹出独立窗口）、协同页面（文件、通知、剪贴板）、三标签添加手机向导、设置面板、Windows `.lnk` 应用快捷方式生成器以及 `SessionWindow` Direct3D 11 NV12 视频呈现。 |
 | `locales` | 英文（`en`）与简体中文（`zh-Hans`）ARB 本地化词条目录及自动生成的访问代码（`catalog_gen.go`）。 |
 | `server/dexhelper` | 洁净室实现的 Java UID 2000 `app_process` 辅助器（`probe`、`apps`、`serve`、`attach`、`recover`、`appguard`、`daemon` 协议 4），驱动 `SemWifiDisplayConfig` 回环、防崩溃的资源优先图标渲染、有限返回任务栈检测与零空闲唤醒的增强协同 Binder 守护进程。 |
-| `server/appdisplay` | 专用于独立应用窗口的 `scrcpy` 显示扩展，负责 `VirtualDeviceManager` 本地关联注册、隔离 `DisplayGroup` 拓扑校验、亮屏解锁交互窗口回退检查与单次启动包门控。 |
+| `server/appdisplay` | 专用于独立应用窗口的 `scrcpy` 显示与音频扩展，负责 `VirtualDeviceManager` 本地关联注册、隔离 `DisplayGroup` 拓扑校验、亮屏解锁交互窗口回退检查、单次启动包门控，以及按 UID 隔离应用声音的 `AudioPolicy`（`RULE_MATCH_UID`）。 |
 | `tools/fetchdeps` | 下载并以固定 SHA-256 校验 `scrcpy-server-v5.0.1`、`scrcpy-source-v5.0.1.zip` 与构建期 `protoc` 36.2 至 `.dev/cache/`；`-check-upstream` 检查是否有更新的 EasyTier 正式版。 |
 | `tools/builddex` | 将 `server/dexhelper` 编译打包为 `build/androfuse-dex-helper.jar`，并基于经校验的 `scrcpy` v5.0.1 源码包与 `server/appdisplay` 构建 `build/androfuse-app-server.jar`。 |
 | `tools/buildapk` | 构建 `arm64-v8a` Android 伴侣 APK：自动定位 JDK 17、在 Windows 上转发 `gradlew.bat` 属性、校验原生 `.so` 库存在性并执行 16 KB 页对齐 `zipalign` 检查。 |

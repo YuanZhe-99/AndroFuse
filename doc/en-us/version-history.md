@@ -1,5 +1,14 @@
 # Version History
 
+## v0.3.3 (2026-12-23)
+
+- **Per-App Audio Isolation for Independent App Windows**:
+  - Replaced global `REMOTE_SUBMIX` audio capture in `androfuse-app-server.jar` (`server/appdisplay/AppDisplay.java`, wired into `Server.java` by `tools/builddex/appserver.go`) with per-app `AudioPolicy` routing (`MIX_ROLE_PLAYERS`, `RULE_MATCH_UID` bound to `AF_PACKAGE`'s user-0 UID, `ROUTE_FLAG_LOOP_BACK`) on Android 13+.
+  - Opening an independent app window (such as Chrome) on Windows now routes only that app's playback to the PC while other apps playing on the phone (such as Apple Music) remain on the phone speaker or Bluetooth device, supports concurrent independent app windows with disjoint per-UID mixes, and immediately unregisters its `AudioPolicy` (`unregisterAudioPolicyAsyncStatic`) on window close or display teardown.
+  - On Android 11–12 (or whenever per-app `AudioPolicy` registration is unavailable), independent app windows cleanly disable audio capture (`0x00000000`) instead of hijacking global phone or Bluetooth audio; Phone Mirroring and Desktop mode (`Samsung DeX` / `Android desktop mode`) continue forwarding full device audio.
+  - Updated the pinned `androfuse-app-server.jar` SHA-256 across `internal/scrcpy/appdisplay.go` and `server/dexhelper/src/com/androfuse/dexhelper/Daemon.java`, and added offline (`TestAudioLoopDisabledStreamClosesCleanly`) and live Android 13+ (`TestLiveIsolatedAppAudio`) verification tests.
+- **Checked Upstreams**: Go `1.27.5` / MyGo `v1.0.0-beta.15` / MyGo-UI `v0.1.1` / MyGo-Helper `v0.1.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1` (`2026-12-23`).
+
 ## v0.3.2 (2026-12-23)
 
 - **Landscape Video Auto-Fit & Rotation Handling**:

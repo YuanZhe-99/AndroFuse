@@ -8,7 +8,7 @@ AndroFuse 直接在 Rust（`core/androfuse-core`）、Go（`internal/adb`、`int
 
 1. **音视频套接字握手**：
    - 首条套接字可选读取 1 字节 `0x00` 占位字节（`tunnel_forward=true`），随后读取 64 字节 NUL 填充的 UTF-8 设备名与 4 字节大端序视频 `codec_id`（`0x68323634` H.264、`0x68323635` H.265）。
-   - 请求 `audio=true audio_codec=raw` 时，音频套接字读取 4 字节 `codec_id`（`0x00726177` 原始 48 kHz 立体声 `s16le` PCM）；若设备返回 `0x00000000`（已禁用）或 `0x00000001`（系统不支持）则平滑关闭音频通道。
+   - 请求 `audio=true audio_codec=raw` 时，音频套接字读取 4 字节 `codec_id`（`0x00726177` 原始 48 kHz 立体声 `s16le` PCM）；若设备返回 `0x00000000`（已禁用）或 `0x00000001`（系统不支持）则平滑关闭音频通道。手机屏幕镜像与 Samsung DeX 采集全机音频；独立应用窗口（`androfuse-app-server.jar`）改用按应用隔离的 `AudioPolicy` 路由。
 2. **12 字节媒体与会话包头格式**：
    - **会话控制包**（`byte[0] & 0x80 != 0`）：`client_resized = (byte[3] & 1) != 0`、`width = BE u32(4..8)`、`height = BE u32(8..12)`。`LaunchConfig.OnSession` 会在收到会话控制包时立即回调，使独立应用、手机镜像和摄像头窗口能够准确区分设备/应用主动横竖屏切换（`client_resized=false`）与客户端拖拽缩放（`client_resized=true`），及时取消过期的待发缩放请求、忽略旋转前的尾帧，并按新宽高比自适应调整窗口边界。
    - **媒体数据包**（`byte[0] & 0x80 == 0`）：`is_config`（第 62 位）、`is_keyframe`（第 61 位）、`pts_us`（低 61 位微秒时间戳）、`size = BE u32(8..12)`。编解码参数集（CSD）配置包会被缓存，自动拼接到后续关键帧前并同步传给 `MP4Recorder`。
@@ -16,6 +16,7 @@ AndroFuse 直接在 Rust（`core/androfuse-core`）、Go（`internal/adb`、`int
    - 独立应用窗口以 16 像素对齐的尺寸启动（默认 `640x1120/220`，调整窗口大小时按 `1.5x` 密度动态计算但不超过当前链路尺寸上限：中继链路上限 `960` px，慢速直连组网链路上限 `1080` px），固定开启 `flex_display=true`、`vd_system_decorations=false` 与 `power_on=false`。严禁同时传入 `display_id` 与 `new_display`，且必须在发送任何控制包前先启动视频读取协程。
    - **手机本地注册与隔离策略（`isolated`）**：在符合条件的 Android 14+ 手机上（已开启画面共享权限）确认与 TLS 会话绑定的伴侣配对码时，伴侣通过本地 Binder（`TX_WINDOW_ACCESS`）授权一次 `VirtualDeviceManager` 关联注册。注册要求主用户处于已解锁状态并具备系统 `shell` 关联管理权限，将新建的自托管应用串流关联 ID 与授权时间绑定为手机本地回执。息屏应用窗口必须收到本次启动子进程或已认证守护进程返回的 `AFAPP2|<16-hex-generation>|vdm|<display>|<group>|isolated|stream|ok` 回执，要求 `display` 与 `group` 均为正整数、归属于该虚拟设备，且与所有内置物理面板所在的显示组完全分离。隔离校验不通过时直接拒绝启动，绝不静默降级。
    - **亮屏解锁回退策略（`auto`）**：当不存在本地息屏授权回执时，`auto` 策略允许在手机处于亮屏且已解锁的前提下接受 `AFAPP2|<16-hex-generation>|basic|<display>|<group>|interactive|stream|ok` 回执（该显示可共享 `DisplayGroup 0`，不请求 `ALWAYS_UNLOCKED` 策略）。一旦手机锁屏或熄屏休眠，该虚拟显示即安全关闭。
+   - **按应用隔离的音频路由（`AppDisplay.audioCapture`）**：`androfuse-app-server.jar` 不再打开全局 `REMOTE_SUBMIX`（否则会劫持整机媒体输出并切断手机扬声器或蓝牙耳机），而是在 `AppDisplay.ready()` 完成显示校验后，在 Android 13+（API 33+）上注册仅匹配目标应用用户 `0` UID 的动态回环 `AudioPolicy`（`MIX_ROLE_PLAYERS`、`RULE_MATCH_UID`、`ROUTE_FLAG_LOOP_BACK`）。仅该独立窗口对应应用的声音发往电脑，手机上其他正在播放的应用（如音乐播放器）保持原有扬声器或蓝牙输出，多开不同独立应用窗口时各自持有互不干扰的 UID 策略；关闭窗口或失去显示校验时立即调用 `unregisterAudioPolicyAsyncStatic` 注销策略。在 Android 11–12（或动态策略不可用）上，独立应用窗口直接返回 `0x00000000`（禁用音频），绝不回退到全局 `REMOTE_SUBMIX` 劫持整机声音。
    - 回执校验通过后，客户端仅发送一次不含强制停止 `+` 前缀的 `TYPE_START_APP` 包（交由 Android 系统自行复用已有任务栈）。画面静止、输入交互与动态缩放绝不触发显示上下电循环，初始采集至多执行一次编码重置。
 4. **按窗口隔离的控制消息（`INV-12`）**：
    - 桌面交互按窗口精确路由：`TYPE_INJECT_KEYCODE`（`0`）、`TYPE_INJECT_TEXT`（`1`）、`TYPE_INJECT_TOUCH_EVENT`（`2`，`PointerIDMouse = -1` 用于桌面鼠标悬停/左右键点击，`PointerIDGenericFinger = -2` 用于触控模式）、`TYPE_INJECT_SCROLL_EVENT`（`3`，定点数 `i16`）、`TYPE_SET_CLIPBOARD`（`9`，配合设备→电脑剪贴板回调）、`TYPE_SET_DISPLAY_POWER`（`10`，仅限主屏幕）、`TYPE_ROTATE_DEVICE`（`11`）、`TYPE_UHID_*`（`12–14`）、`TYPE_START_APP`（`16`）与 `TYPE_RESIZE_DISPLAY`（`21`）。

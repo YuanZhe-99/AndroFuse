@@ -93,7 +93,7 @@ final class Daemon {
      */
     private static final int PROTO = 4;
     private static final String APP_SERVER = "/data/local/tmp/androfuse-app-server.jar";
-    private static final String APP_SHA256 = "9c49cbe2a293ed234af87673b20da219edda298f3e7e6215748c0a2123a9566b";
+    private static final String APP_SHA256 = "451d8e431662b9519c4e03aa3942f1cd2dbe70310a03325ec9ef6aafd303ea7a";
     /** SCRCPY_SHA256 pins the official scrcpy-server v5.0.1 release (tools/fetchdeps). */
     private static final String SCRCPY_SHA256 = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536";
     private static final String UPDATE_APK_PATH = "/data/local/tmp/androfuse-companion-update.apk";
