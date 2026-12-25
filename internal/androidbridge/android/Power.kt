@@ -10,6 +10,8 @@
 
 package dev.mygo
 
+import android.app.Activity
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,6 +20,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
+import android.os.Bundle
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
@@ -48,8 +51,40 @@ class AndroFusePowerPlugin : MyGoPlugin {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private val bridgeLock = Any()
+    private var bridgeClient: MyGoBridgeClient? = null
+    @Volatile private var identityHooked = false
     @Volatile private var lastNetKind: String = ""
     @Volatile private var cachedApkHash: String? = null
+
+    private fun ensureBridgeClient(ctx: Context): MyGoBridgeClient = synchronized(bridgeLock) {
+        bridgeClient ?: MyGoBridgeClient(ctx.applicationContext).also { bridgeClient = it }
+    }
+
+    private fun ensureIdentityHooks(ctx: Context) {
+        if (identityHooked) return
+        synchronized(bridgeLock) {
+            if (identityHooked) return
+            identityHooked = true
+            val appCtx = ctx.applicationContext
+            MyGoIdentityConsensus.onConverged = { newNodeId ->
+                PluginHost.emit("androfusePower", "nodeIdConverged", newNodeId)
+            }
+            (appCtx as? Application)?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+                override fun onActivityStarted(activity: Activity) {}
+                override fun onActivityResumed(activity: Activity) {
+                    Thread {
+                        runCatching { MyGoIdentityConsensus.resolve(appCtx) }
+                    }.apply { isDaemon = true; start() }
+                }
+                override fun onActivityPaused(activity: Activity) {}
+                override fun onActivityStopped(activity: Activity) {}
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+                override fun onActivityDestroyed(activity: Activity) {}
+            })
+        }
+    }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         val ctx = PluginHost.context
@@ -238,6 +273,50 @@ class AndroFusePowerPlugin : MyGoPlugin {
                     .put("standby", AndroFuseStandbyService.running)
                     .put("network", currentNetwork(ctx)))
             }
+            "initMyGoNetwork" -> {
+                ensureIdentityHooks(ctx)
+                reply.success(true)
+            }
+            "resolveNodeId" -> {
+                ensureIdentityHooks(ctx)
+                val appCtx = ctx.applicationContext
+                Thread {
+                    try {
+                        val rec = MyGoIdentityConsensus.resolve(appCtx)
+                        reply.success(JSONObject()
+                            .put("nodeId", rec.nodeId)
+                            .put("selfAndroidId", rec.selfAndroidId)
+                            .put("createdAtMs", rec.createdAtMs)
+                            .put("sourcePackage", rec.sourcePackage))
+                    } catch (t: Throwable) {
+                        reply.failure(PluginFailure("node_id_unavailable", t.message ?: "NodeID unavailable"))
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "openBridgeFd" -> {
+                val timeoutMs = args.optLong("timeoutMs", 3000L).coerceIn(500L, 10_000L)
+                val client = ensureBridgeClient(ctx)
+                Thread {
+                    try {
+                        val fd = client.openBridgeFd(timeoutMs)
+                        reply.success(fd)
+                    } catch (t: Throwable) {
+                        reply.failure(PluginFailure("bridge_unavailable", t.message ?: "BridgeService unavailable"))
+                    }
+                }.apply { isDaemon = true; start() }
+            }
+            "closeBridge" -> {
+                synchronized(bridgeLock) {
+                    bridgeClient?.close()
+                }
+                reply.success(true)
+            }
+            "networkSnapshot" -> {
+                val appCtx = ctx.applicationContext
+                Thread {
+                    reply.success(MyGoNetworkSnapshot.snapshotJson(appCtx))
+                }.apply { isDaemon = true; start() }
+            }
             "showPairNotification" -> {
                 showPairNotification(ctx, args.optString("title", "AndroFuse"), args.optString("body", ""))
                 reply.success(true)
@@ -421,7 +500,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
         md.digest().joinToString("") { "%02x".format(it) }
     } catch (_: Exception) { "" }
 
-    /** Android restricts interface enumeration in app processes. Use the actual Wi-Fi link, excluding VPN addresses. */
+    /** Android restricts interface enumeration in app processes. Use the actual Wi-Fi link, excluding VPN, Fake-IP, and CGNAT addresses. */
     @Suppress("DEPRECATION")
     private fun wifiIPv4(ctx: Context): String = try {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -432,10 +511,24 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 return@firstNotNullOfOrNull null
             }
             cm.getLinkProperties(network)?.linkAddresses?.firstOrNull {
-                it.address is Inet4Address && !it.address.isLoopbackAddress && !it.address.isLinkLocalAddress
+                val a = it.address
+                a is Inet4Address && isSafeDirectLANIPv4(a)
             }?.address?.hostAddress
         }.orEmpty()
     } catch (_: Exception) { "" }
+
+    private fun isSafeDirectLANIPv4(addr: Inet4Address): Boolean {
+        if (addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isMulticastAddress || addr.isAnyLocalAddress) {
+            return false
+        }
+        val b = addr.address
+        val b0 = b[0].toInt() and 0xFF
+        val b1 = b[1].toInt() and 0xFF
+        // Reject RFC 2544 / Clash Fake-IP (198.18.0.0/15) and RFC 6598 CGNAT / EasyTier sentinels (100.64.0.0/10).
+        if (b0 == 198 && (b1 == 18 || b1 == 19)) return false
+        if (b0 == 100 && b1 in 64..127) return false
+        return true
+    }
 
     private fun currentNetwork(ctx: Context): String {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

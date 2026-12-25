@@ -10,7 +10,7 @@ Every language directory under `doc/` must contain the exact same Markdown files
 
 ## 3. Never translated
 
-Source code, CLI commands and flags, file paths, JSON/TOML keys, Go/Rust/Java/Kotlin package and symbol names, invariant codes (`INV-01`–`INV-13`), version numbers, product names (`AndroFuse`, `MyGo`, `MyGo-UI`, `MyGo-Helper`, `EasyTier`, `scrcpy`, `Samsung DeX`, `One UI`), and wire protocol tokens (`AFAPP2`, `AFDEX1`, `daemon.open`, …) always remain in their original form.
+Source code, CLI commands and flags, file paths, JSON/TOML keys, Go/Rust/Java/Kotlin package and symbol names, invariant codes (`INV-01`–`INV-13`), version numbers, product names (`AndroFuse`, `MyGo`, `MyGo-UI`, `MyGo-Helper`, `MyGo-Network`, `EasyTier`, `EasyTier MyGo`, `Tailscale`, `scrcpy`, `Samsung DeX`, `One UI`), and wire protocol tokens (`AFAPP2`, `AFDEX1`, `daemon.open`, …) always remain in their original form.
 
 ## 4. Style
 
@@ -67,6 +67,10 @@ Write clear, natural, idiomatic Chinese aimed at users and external developers r
 | Delay-Load | 延迟加载 | DLL import resolved only on first symbol call (such as `packet.dll`) |
 | Remembered phones | 记住的手机 | Persisted paired/known phone records in `devices.json` |
 | Reload apps | 重新获取应用 | App library action that re-fetches localized app titles and icons |
+| App Network Assistant | 应用组网助手 | EasyTier MyGo `mygo-netbridge/v1` shared overlay network service |
+| NodeID | 节点 ID / NodeID | Deterministic unified 4×4 (16-hex) device identifier across MyGo-Network |
+| Managed by EasyTier MyGo | 已由组网助手接管 | Badge shown when `arbitrator` pauses a duplicate built-in EasyTier network |
+| Non-VPN coexistence | 非 VPN 共存模式 | Android userspace mode forwarding virtual streams via `ListenInbound` without occupying VPN |
 
 ## 6. Review checklist
 

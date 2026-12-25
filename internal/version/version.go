@@ -3,4 +3,4 @@
 package version
 
 // Version is the semantic version of AndroFuse.
-const Version = "0.3.4"
+const Version = "0.4.0"

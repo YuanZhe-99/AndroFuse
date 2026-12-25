@@ -6,13 +6,15 @@
 package mesh
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
+
+	"github.com/YuanZhe-99/MyGo-Network/netkey"
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/core"
 )
@@ -62,10 +64,14 @@ type Peer struct {
 
 // HostPrefix starts the EasyTier hostname of every AndroFuse device. Other nodes in a network,
 // such as public relay servers or EasyTier on other machines, have none and are never shown.
-// EasyTier truncates hostnames to 32 bytes, so Hostname emits the compact "AF-<p|c>-<id> <name>"
-// prefix (14 chars before name, leaving 18 chars for the device name); ParseHostname still accepts
-// the earlier "AndroFuse-<phone|pc>-<id> <name>" format for backward compatibility.
+// EasyTier truncates hostnames to MaxHostnameBytes (32 UTF-8 bytes), so Hostname emits
+// "AF-<p|c>-<16hex>[ <name>]" (21 bytes before name, trimming any optional friendly suffix on
+// UTF-8 rune boundaries to <= 32 bytes); ParseHostname accepts both unified 16-hex NodeIDs and
+// legacy 8-hex IDs / "AndroFuse-<phone|pc>-<id>" hostnames from <= v0.3.4 peers.
 const HostPrefix = "AF-"
+
+// MaxHostnameBytes is EasyTier's hard UTF-8 byte ceiling for node hostnames.
+const MaxHostnameBytes = 32
 
 const legacyHostPrefix = "AndroFuse-"
 
@@ -75,9 +81,76 @@ const (
 	KindPC    = "pc"
 )
 
-// Hostname is the name an AndroFuse device joins every network under:
-// "AF-<p|c>-<id> <name>", where id is the device's own random hex (stable while it keeps
-// its settings) and name what its person calls it.
+// LocalNodeID returns this device's deterministic unified 64-bit NodeID from MyGo-Network/nodeid.
+// Returns: the non-zero NodeID, or an error when platform identity is unavailable.
+func LocalNodeID() (nodeid.NodeID, error) {
+	return nodeid.LocalNodeID()
+}
+
+// LocalDeviceID returns this device's canonical 16-hex NodeID string, or "" if unavailable.
+func LocalDeviceID() string {
+	id, err := nodeid.LocalNodeID()
+	if err != nil || id.IsZero() {
+		return ""
+	}
+	return id.Hex()
+}
+
+// FormatNodeID formats a 16-hex NodeID into four 4-hex groups ("xxxx xxxx xxxx xxxx"),
+// returning "" when raw is not a valid non-zero unified NodeID.
+func FormatNodeID(raw string) string {
+	return nodeid.FormatHex(raw)
+}
+
+// IsUnifiedNodeID reports whether raw is a valid non-zero canonical 16-hex NodeID.
+func IsUnifiedNodeID(raw string) bool {
+	_, err := nodeid.Parse(raw)
+	return err == nil
+}
+
+// PublicNetID computes the non-reversible 32-hex public network identifier for an EasyTier
+// network name and secret using MyGo-Network/netkey (matching Easytier-MyGo's bridge status
+// without ever exposing network_secret).
+func PublicNetID(networkName, networkSecret string) string {
+	return netkey.EasyTierKey(strings.TrimSpace(networkName), strings.TrimSpace(networkSecret)).PublicID()
+}
+
+// normalizeDeviceID canonicalizes a unified NodeID to lowercase 16-hex while preserving legacy
+// 8-hex or custom peer IDs in trimmed lowercase form.
+func normalizeDeviceID(id string) string {
+	if parsed, err := nodeid.Parse(id); err == nil {
+		return parsed.Hex()
+	}
+	return strings.ToLower(strings.TrimSpace(id))
+}
+
+// trimUTF8Bytes truncates s to at most maxBytes UTF-8 bytes without splitting any multi-byte rune,
+// trimming trailing whitespace after truncation.
+func trimUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || s == "" {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return strings.TrimSpace(s)
+	}
+	end := 0
+	for i, r := range s {
+		rl := utf8.RuneLen(r)
+		if rl < 0 {
+			rl = 1
+		}
+		if i+rl > maxBytes {
+			break
+		}
+		end = i + rl
+	}
+	return strings.TrimSpace(s[:end])
+}
+
+// Hostname builds the EasyTier hostname an AndroFuse device joins every network under:
+// "AF-<p|c>-<id>[ <name>]", where id is the device's canonical 16-hex NodeID (or legacy ID)
+// and name is an optional friendly label trimmed on UTF-8 rune boundaries so the resulting
+// hostname never exceeds EasyTier's 32-byte limit.
 func Hostname(kind, id, name string) string {
 	tag := kind
 	switch kind {
@@ -86,17 +159,27 @@ func Hostname(kind, id, name string) string {
 	case KindPC:
 		tag = "c"
 	}
-	h := HostPrefix + tag + "-" + id
-	if name = strings.Join(strings.Fields(name), " "); name != "" {
-		h += " " + name
+	cleanID := normalizeDeviceID(id)
+	h := HostPrefix + tag + "-" + cleanID
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		return h
+	}
+	rem := MaxHostnameBytes - len(h) - 1
+	if rem <= 0 {
+		return h
+	}
+	if trimmed := trimUTF8Bytes(name, rem); trimmed != "" {
+		h += " " + trimmed
 	}
 	return h
 }
 
-// ParseHostname reads an AndroFuse hostname back, accepting both the compact "AF-<p|c>-<id>"
-// form and the legacy "AndroFuse-<phone|pc>-<id>" form. EasyTier hostnames are whatever a node
-// chose, so name is only a label.
-// Returns: ok false for a node that is no AndroFuse device.
+// ParseHostname reads an AndroFuse hostname back, accepting unified 16-hex NodeIDs, legacy
+// 8-hex IDs from <= v0.3.4 peers, compact "AF-<p|c>-<id>" hostnames, and legacy
+// "AndroFuse-<phone|pc>-<id>" hostnames. EasyTier hostnames are whatever a node chose, so name
+// is only a display label.
+// Returns: ok false for a node that is not an AndroFuse device.
 func ParseHostname(h string) (kind, id, name string, ok bool) {
 	var rest string
 	switch {
@@ -119,15 +202,16 @@ func ParseHostname(h string) (kind, id, name string, ok bool) {
 	default:
 		return "", "", "", false
 	}
-	id, name, _ = strings.Cut(after, " ")
+	rawID, rawName, _ := strings.Cut(after, " ")
+	id = normalizeDeviceID(rawID)
 	if id == "" {
 		return "", "", "", false
 	}
-	return kind, id, name, true
+	return kind, id, strings.TrimSpace(rawName), true
 }
 
 // SameDevice reports whether hostnames a and b name the same AndroFuse device: the same kind and
-// id, whatever name each carries now; other hostnames only when they are equal.
+// canonical device id, whatever friendly name each carries now; other hostnames only when equal.
 func SameDevice(a, b string) bool {
 	ka, ia, _, oka := ParseHostname(a)
 	kb, ib, _, okb := ParseHostname(b)
@@ -135,13 +219,6 @@ func SameDevice(a, b string) bool {
 		return ka == kb && ia == ib
 	}
 	return a == b
-}
-
-// NewDeviceID draws the random id a device keeps in its hostname.
-func NewDeviceID() string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }
 
 // Info is what a running network knows about itself and its peers (never logged, `INV-08`).

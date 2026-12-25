@@ -38,6 +38,7 @@ type RememberedDevice struct {
 	Android string `json:"android,omitempty"`
 	// Endpoint is the last TLS Wireless Debugging `host:port` it was reached on.
 	Endpoint      string            `json:"endpoint,omitempty"`
+	NodeID        string            `json:"node_id,omitempty"`
 	AutoReconnect bool              `json:"auto_reconnect"`
 	Companion     *CompanionBinding `json:"companion,omitempty"`
 	LastSeen      time.Time         `json:"last_seen"`
@@ -45,14 +46,17 @@ type RememberedDevice struct {
 }
 
 // CompanionBinding is how the desktop reaches a paired phone's Companion again without adb: its
-// random TCP port, pinned certificate and DPAPI-sealed token (`INV-08`), and the EasyTier host
-// name its mesh route carries.
+// random TCP port, pinned certificate and DPAPI-sealed token (`INV-08`), canonical unified
+// 16-hex NodeID (for EasyTier MyGo EasyTier/Tailscale resolution), EasyTier mesh hostname,
+// and authenticated peer-synced AdvertisedEndpoints (LAN, .local, *.ts.net, *.et.net).
 type CompanionBinding struct {
-	Port        int    `json:"port"`
-	Fingerprint string `json:"fingerprint"`
-	SealedToken []byte `json:"sealed_token"`
-	MeshHost    string `json:"mesh_host,omitempty"`
-	LANHost     string `json:"lan_host,omitempty"` // Last address that passed pinned Companion authentication.
+	Port                int      `json:"port"`
+	Fingerprint         string   `json:"fingerprint"`
+	SealedToken         []byte   `json:"sealed_token"`
+	NodeID              string   `json:"node_id,omitempty"`
+	MeshHost            string   `json:"mesh_host,omitempty"`
+	LANHost             string   `json:"lan_host,omitempty"` // Last address that passed pinned Companion authentication.
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
 }
 
 // devicesFile is the device memory's path, or "" without a state directory.
@@ -76,6 +80,14 @@ func (a *App) loadDevices() {
 	}
 	var list []RememberedDevice
 	if json.Unmarshal(raw, &list) == nil {
+		for i := range list {
+			if list[i].Companion != nil {
+				if list[i].Companion.LANHost != "" && !mesh.IsSafeDirectLANIP(list[i].Companion.LANHost) {
+					list[i].Companion.LANHost = ""
+				}
+				list[i].Companion.AdvertisedEndpoints = mesh.SanitizeCachedEndpoints(list[i].Companion.AdvertisedEndpoints)
+			}
+		}
 		a.remembered = list
 	}
 }
@@ -252,32 +264,62 @@ func (a *App) RestoreDevice(r RememberedDevice) {
 }
 
 // bindCompanion saves how to reach hash's Companion again after a pairing, merging any earlier
-// `mesh:<id>` entry whose fingerprint or EasyTier identity matches this physical device.
+// `mesh:<id>` entry whose fingerprint, unified NodeID, or EasyTier identity matches this physical device.
 // Side effects: seals token with DPAPI and saves devices.json.
-func (a *App) bindCompanion(hash string, port int, fingerprint, token, meshHost string) {
+func (a *App) bindCompanion(hash string, port int, fingerprint, token, nodeID, meshHost string, advertised ...string) {
 	sealed, err := sealSecret([]byte(token))
 	if err != nil {
 		return
 	}
+	nodeID = normalizePeerNodeID(nodeID, meshHost)
+	cleanEps := mesh.FilterPeerEndpoints(advertised, a.localDetectedAddresses())
 	a.update(func() {
-		a.mergeMeshRememberedLocked(hash, fingerprint, meshHost)
+		a.mergeMeshRememberedLocked(hash, fingerprint, nodeID, meshHost)
 		if i := a.rememberedIndexLocked(hash); i >= 0 {
 			delete(a.independent, hash)
-			a.remembered[i].Companion = &CompanionBinding{Port: port, Fingerprint: fingerprint, SealedToken: sealed, MeshHost: meshHost}
+			if nodeID != "" {
+				a.remembered[i].NodeID = nodeID
+			}
+			a.remembered[i].Companion = &CompanionBinding{
+				Port:                port,
+				Fingerprint:         fingerprint,
+				SealedToken:         sealed,
+				NodeID:              nodeID,
+				MeshHost:            meshHost,
+				AdvertisedEndpoints: cleanEps,
+			}
 			a.saveDevicesLocked()
 		}
 	})
 }
 
-// rememberMeshPhone stores or updates a cross-network paired phone before it has ever been
-// connected over ADB, keyed provisionally by `"mesh:" + devID`. When ADB later connects to the
-// same phone, mergeMeshRememberedLocked upgrades this entry to its hardware hash without loss.
+func normalizePeerNodeID(rawNodeID, meshHost string) string {
+	if mesh.IsUnifiedNodeID(rawNodeID) {
+		return strings.ToLower(strings.TrimSpace(rawNodeID))
+	}
+	if _, id, _, ok := mesh.ParseHostname(meshHost); ok && mesh.IsUnifiedNodeID(id) {
+		return id
+	}
+	return ""
+}
+
+// rememberMeshPhone stores or updates a cross-network paired phone (via EasyTier MyGo or built-in
+// EasyTier) before it has ever been connected over ADB, keyed provisionally by `"mesh:" + devID`.
+// When ADB later connects to the same phone, mergeMeshRememberedLocked upgrades this entry to its
+// hardware hash without loss.
 // Returns: the remembered HardwareHash under which the phone is stored.
 // Side effects: seals the pairing token with DPAPI, clears pairingWait, and saves devices.json.
 func (a *App) rememberMeshPhone(devID, fallbackName string, res companion.PairResponse) string {
 	sealed, err := sealSecret([]byte(res.Token))
 	if err != nil {
 		return ""
+	}
+	nodeID := normalizePeerNodeID(res.NodeID, res.MeshHost)
+	if nodeID == "" && mesh.IsUnifiedNodeID(devID) {
+		nodeID = strings.ToLower(strings.TrimSpace(devID))
+	}
+	if devID == "" {
+		devID = nodeID
 	}
 	provHash := "mesh:" + devID
 	name := strings.TrimSpace(res.DeviceName)
@@ -294,11 +336,20 @@ func (a *App) rememberMeshPhone(devID, fallbackName string, res companion.PairRe
 	if meshHost == "" && devID != "" {
 		meshHost = mesh.Hostname(mesh.KindPhone, devID, name)
 	}
+	eps := res.AdvertisedEndpoints
+	if len(eps) == 0 && res.Status != nil {
+		eps = res.Status.AdvertisedEndpoints
+	}
+	cleanEps := mesh.FilterPeerEndpoints(eps, a.localDetectedAddresses())
 	var finalHash string
 	a.update(func() {
 		idx := -1
 		for i, r := range a.remembered {
 			if r.HardwareHash == provHash {
+				idx = i
+				break
+			}
+			if nodeID != "" && (strings.EqualFold(r.NodeID, nodeID) || (r.Companion != nil && strings.EqualFold(r.Companion.NodeID, nodeID))) {
 				idx = i
 				break
 			}
@@ -317,6 +368,9 @@ func (a *App) rememberMeshPhone(devID, fallbackName string, res companion.PairRe
 		}
 		r := &a.remembered[idx]
 		r.Name = name
+		if nodeID != "" {
+			r.NodeID = nodeID
+		}
 		if res.Manufacturer != "" {
 			r.Maker = res.Manufacturer
 		}
@@ -332,10 +386,12 @@ func (a *App) rememberMeshPhone(devID, fallbackName string, res companion.PairRe
 		r.AutoReconnect = true
 		r.LastSeen = time.Now()
 		r.Companion = &CompanionBinding{
-			Port:        res.Port,
-			Fingerprint: res.CertFingerprint,
-			SealedToken: sealed,
-			MeshHost:    meshHost,
+			Port:                res.Port,
+			Fingerprint:         res.CertFingerprint,
+			SealedToken:         sealed,
+			NodeID:              nodeID,
+			MeshHost:            meshHost,
+			AdvertisedEndpoints: cleanEps,
 		}
 		finalHash = r.HardwareHash
 		delete(a.independent, finalHash)
@@ -352,19 +408,24 @@ func (a *App) rememberMeshPhone(devID, fallbackName string, res companion.PairRe
 }
 
 // mergeMeshRememberedLocked upgrades or folds any provisional `mesh:<devID>` remembered entry whose
-// Companion certificate fingerprint or MeshHost matches the real hardware-hashed device realHash,
-// preserving its Alias, CompanionBinding, cached status, and suppressing redundant firstConnect UI.
-// Caller must hold a.mu.
-func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, meshHost string) bool {
+// Companion certificate fingerprint, unified NodeID, or MeshHost matches the real hardware-hashed
+// device realHash, preserving its Alias, CompanionBinding, cached status, and suppressing redundant
+// firstConnect UI. Caller must hold a.mu.
+func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, nodeID, meshHost string) bool {
 	if realHash == "" || strings.HasPrefix(realHash, "mesh:") {
 		return false
 	}
+	nodeID = normalizePeerNodeID(nodeID, meshHost)
 	meshIdx := -1
 	for i, r := range a.remembered {
 		if !strings.HasPrefix(r.HardwareHash, "mesh:") || r.Companion == nil {
 			continue
 		}
 		if fingerprint != "" && strings.EqualFold(r.Companion.Fingerprint, fingerprint) {
+			meshIdx = i
+			break
+		}
+		if nodeID != "" && (strings.EqualFold(r.NodeID, nodeID) || strings.EqualFold(r.Companion.NodeID, nodeID)) {
 			meshIdx = i
 			break
 		}
@@ -402,6 +463,13 @@ func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, meshHost string) 
 		if dst.Alias == "" && prov.Alias != "" {
 			dst.Alias = prov.Alias
 		}
+		if dst.NodeID == "" {
+			if nodeID != "" {
+				dst.NodeID = nodeID
+			} else if prov.NodeID != "" {
+				dst.NodeID = prov.NodeID
+			}
+		}
 		if prov.AutoReconnect {
 			dst.AutoReconnect = true
 		}
@@ -413,16 +481,32 @@ func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, meshHost string) 
 			if dst.Companion.Port == 0 {
 				dst.Companion.Port = prov.Companion.Port
 			}
+			if dst.Companion.NodeID == "" {
+				if nodeID != "" {
+					dst.Companion.NodeID = nodeID
+				} else {
+					dst.Companion.NodeID = prov.Companion.NodeID
+				}
+			}
 			if dst.Companion.MeshHost == "" {
 				dst.Companion.MeshHost = prov.Companion.MeshHost
 			}
 			if dst.Companion.LANHost == "" && dst.Companion.Fingerprint == prov.Companion.Fingerprint {
 				dst.Companion.LANHost = prov.Companion.LANHost
 			}
+			if len(dst.Companion.AdvertisedEndpoints) == 0 && len(prov.Companion.AdvertisedEndpoints) > 0 && dst.Companion.Fingerprint == prov.Companion.Fingerprint {
+				dst.Companion.AdvertisedEndpoints = slices.Clone(prov.Companion.AdvertisedEndpoints)
+			}
 		}
 		a.remembered = slices.Delete(a.remembered, meshIdx, meshIdx+1)
 	} else {
 		a.remembered[meshIdx].HardwareHash = realHash
+		if nodeID != "" {
+			a.remembered[meshIdx].NodeID = nodeID
+			if a.remembered[meshIdx].Companion != nil {
+				a.remembered[meshIdx].Companion.NodeID = nodeID
+			}
+		}
 	}
 	a.migrateCachedAppsLocked(oldHash, realHash)
 	if a.peerStatus != nil {
@@ -471,9 +555,10 @@ func (a *App) samePairingLocked(hash string, paired CompanionBinding) bool {
 	return current != nil && paired.Fingerprint != "" && current.Fingerprint == paired.Fingerprint && bytes.Equal(current.SealedToken, paired.SealedToken)
 }
 
-// noteCompanionRoute saves an authenticated route only while the same pairing is current.
-// Side effects: replaces the binding snapshot in devices.json when a host or port changes.
-func (a *App) noteCompanionRoute(hash string, paired CompanionBinding, route companionRoute, meshHost string) bool {
+// noteCompanionRoute saves an authenticated route (and smoothly reconciles an upgraded phone's
+// unified 16-hex NodeID and MeshHost in-place) only while the same pairing is current.
+// Side effects: replaces the binding snapshot in devices.json when host, port, or NodeID changes.
+func (a *App) noteCompanionRoute(hash string, paired CompanionBinding, route companionRoute, nodeID, meshHost string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.samePairingLocked(hash, paired) {
@@ -484,10 +569,14 @@ func (a *App) noteCompanionRoute(hash string, paired CompanionBinding, route com
 	next := *current
 	if route.directLAN {
 		host, _, err := net.SplitHostPort(route.addr)
-		if ip := net.ParseIP(host); err != nil || ip.To4() == nil || !ip.IsGlobalUnicast() {
+		if err != nil || !mesh.IsSafeDirectLANIP(host) {
 			return false
 		}
 		next.LANHost = host
+	}
+	if resolvedNodeID := normalizePeerNodeID(nodeID, meshHost); resolvedNodeID != "" {
+		next.NodeID = resolvedNodeID
+		a.remembered[i].NodeID = resolvedNodeID
 	}
 	if meshHost != "" {
 		next.MeshHost = meshHost
@@ -495,7 +584,7 @@ func (a *App) noteCompanionRoute(hash string, paired CompanionBinding, route com
 	if route.port > 0 {
 		next.Port = route.port
 	}
-	if next.MeshHost != current.MeshHost || next.Port != current.Port || next.LANHost != current.LANHost {
+	if next.NodeID != current.NodeID || next.MeshHost != current.MeshHost || next.Port != current.Port || next.LANHost != current.LANHost {
 		a.remembered[i].Companion = &next
 		if !a.saveDevicesLocked() {
 			a.remembered[i].Companion = current
@@ -503,6 +592,30 @@ func (a *App) noteCompanionRoute(hash string, paired CompanionBinding, route com
 		}
 	}
 	return true
+}
+
+// syncCompanionEndpoints stores proxy-clean peer-advertised endpoints (LAN, .local, *.ts.net,
+// *.et.net, *.mygo.internal) received from an authenticated Companion, filtering out invalid IPs,
+// bare overlay zones, and this computer's own local addresses so the PC never dials itself.
+func (a *App) syncCompanionEndpoints(hash string, paired CompanionBinding, raw []string) {
+	if len(raw) == 0 {
+		return
+	}
+	clean := mesh.FilterPeerEndpoints(raw, a.localDetectedAddresses())
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.samePairingLocked(hash, paired) {
+		return
+	}
+	i := a.rememberedIndexLocked(hash)
+	current := a.remembered[i].Companion
+	if mesh.EqualEndpointLists(current.AdvertisedEndpoints, clean) {
+		return
+	}
+	next := *current
+	next.AdvertisedEndpoints = clean
+	a.remembered[i].Companion = &next
+	a.saveDevicesLocked()
 }
 
 // reconnectRemembered asks adb to reconnect remembered phones with automatic reconnect on that

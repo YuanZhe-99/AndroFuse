@@ -14,6 +14,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/core"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 )
 
 // MeshSettings is the EasyTier network a paired desktop handed over (PLAN §9.1-1).
@@ -80,7 +81,24 @@ func (h *Host) joinMesh(req companion.MeshJoinRequest, from string) (companion.M
 	h.mu.Lock()
 	full := h.cfg.Mesh != nil && h.cfg.Mesh.FullSpeed
 	h.mu.Unlock()
-	running, err := h.startMesh(name, req.NetworkSecret, req.Peers, full)
+	delegated := h.shouldDelegateBuiltInMesh(name, req.NetworkSecret)
+	var running bool
+	if delegated {
+		h.mu.Lock()
+		mgr := h.mesh.mgr
+		h.meshDelegated = true
+		h.mesh.err = ""
+		h.mu.Unlock()
+		if mgr != nil {
+			_ = mgr.Stop("")
+		}
+		running = true
+	} else {
+		running, err = h.startMesh(name, req.NetworkSecret, req.Peers, full)
+		h.mu.Lock()
+		h.meshDelegated = false
+		h.mu.Unlock()
+	}
 	h.mu.Lock()
 	h.cfg.Mesh = &MeshSettings{NetworkName: name, Label: strings.TrimSpace(req.Label), Peers: req.Peers, SealedSecret: sealed, FullSpeed: full}
 	h.appendAuditLocked(fmt.Sprintf("joined mesh %q %s", name, from))
@@ -93,7 +111,8 @@ func (h *Host) joinMesh(req companion.MeshJoinRequest, from string) (companion.M
 	return companion.MeshJoinResponse{Running: running}, nil
 }
 
-// resumeMesh rejoins the remembered network; a no-op when none is saved.
+// resumeMesh rejoins the remembered network; a no-op when none is saved or when EasyTier MyGo
+// already manages the matching network via App Network Assistant arbitration.
 func (h *Host) resumeMesh() {
 	h.mu.Lock()
 	s := h.cfg.Mesh
@@ -104,6 +123,18 @@ func (h *Host) resumeMesh() {
 	secret, err := unseal(s.SealedSecret)
 	if err != nil {
 		h.setMeshErr(err)
+		return
+	}
+	if h.shouldDelegateBuiltInMesh(s.NetworkName, string(secret)) {
+		h.mu.Lock()
+		mgr := h.mesh.mgr
+		h.meshDelegated = true
+		h.mesh.err = ""
+		h.mu.Unlock()
+		if mgr != nil {
+			_ = mgr.Stop("")
+		}
+		h.notify()
 		return
 	}
 	_, _ = h.startMesh(s.NetworkName, string(secret), s.Peers, s.FullSpeed)
@@ -144,6 +175,7 @@ func (h *Host) LeaveMesh() {
 	h.mu.Lock()
 	mgr := h.mesh.mgr
 	h.cfg.Mesh = nil
+	h.meshDelegated = false
 	h.mesh.err = ""
 	h.appendAuditLocked("left mesh")
 	h.saveConfigLocked()
@@ -343,22 +375,50 @@ func (h *Host) MeshFullSpeed() bool {
 	return h.cfg.Mesh != nil && h.cfg.Mesh.FullSpeed
 }
 
-// meshHost is the EasyTier hostname the phone joins networks under: its kept random id and the
-// name its person gave it, so desktops show it by that name and tell it from relay servers.
-// Side effects: draws and saves MeshID the first time.
+// meshHost is the EasyTier hostname the phone joins networks under: its unified 16-hex NodeID
+// and friendly device name trimmed safely to EasyTier's 32-byte UTF-8 limit.
 func (h *Host) meshHost() string {
 	name, _, _, _ := deviceIdentity()
 	return mesh.Hostname(mesh.KindPhone, h.meshID(), name)
 }
 
-// meshID is the phone's kept random device id, in its mesh hostname and behind its Companion port
-// (companion.DevicePorts).
-// Side effects: draws and saves MeshID the first time.
+// nodeIDHex returns this phone's canonical 16-hex unified NodeID from MyGo-Network/nodeid,
+// migrating any legacy 8-hex MeshID in-place and preserving it in LegacyMeshID.
+func (h *Host) nodeIDHex() string {
+	return h.meshID()
+}
+
+// meshID is the phone's deterministic unified 16-hex NodeID used in its EasyTier hostname,
+// App Network Assistant service metadata, and deterministic Companion port derivation.
+// Side effects: upgrades and saves MeshID in companion.json when LocalNodeID resolves.
 func (h *Host) meshID() string {
+	h.mu.Lock()
+	if conv := h.convergedNodeID; conv != "" {
+		h.mu.Unlock()
+		return conv
+	}
+	h.mu.Unlock()
+	if id, err := mesh.LocalNodeID(); err == nil && !id.IsZero() {
+		hexID := id.Hex()
+		h.mu.Lock()
+		if !strings.EqualFold(h.cfg.MeshID, hexID) {
+			if h.cfg.MeshID != "" && !mesh.IsUnifiedNodeID(h.cfg.MeshID) && h.cfg.LegacyMeshID == "" {
+				h.cfg.LegacyMeshID = h.cfg.MeshID
+			}
+			h.cfg.MeshID = hexID
+			h.saveConfigLocked()
+		}
+		h.mu.Unlock()
+		return hexID
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.cfg.MeshID == "" {
-		h.cfg.MeshID = mesh.NewDeviceID()
+		seed := h.stateDir
+		if seed == "" {
+			seed = "androfuse-companion-fallback"
+		}
+		h.cfg.MeshID = nodeid.Derive("android", seed).Hex()
 		h.saveConfigLocked()
 	}
 	return h.cfg.MeshID

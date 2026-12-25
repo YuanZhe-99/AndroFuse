@@ -24,8 +24,8 @@ AndroFuse is an open-source Windows desktop integration client (`x64` and native
 | Component | Version | Source of Truth |
 |---|---|---|
 | Go | 1.27.5 | `go.mod` |
-| MyGo | v1.0.0-beta.15 | `go.mod` |
-| MyGo-UI / MyGo-Helper | v0.1.1 / v0.1.0 | `go.mod` |
+| MyGo | v1.0.0-beta.16 | `go.mod` |
+| MyGo-UI / MyGo-Helper / MyGo-Network | v0.1.2 / v0.1.1 / v0.1.4 | `go.mod` |
 | Rust | 1.99.1 (2024 edition) | `rust-toolchain.toml`, `core/Cargo.toml` |
 | EasyTier (embedded `easytier-ffi`, no TUN) | v2.7.2 (`2d5d1c9`) | `core/androfuse-core/Cargo.toml`, `tools/fetchdeps/main.go` |
 | scrcpy (`scrcpy-server` & app-display base source) | v5.0.1 | `tools/fetchdeps/main.go`, `tools/builddex/appserver.go` |

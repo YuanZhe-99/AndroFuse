@@ -125,10 +125,10 @@ func TestRememberedCompanionLAN(t *testing.T) {
 	route := companionRoute{addr: "192.168.24.7:32302", port: 32302, directLAN: true}
 	stale := b
 	stale.SealedToken = []byte("fixture-retired")
-	if a.noteCompanionRoute(hash, stale, route, "") || a.noteCompanionRoute(hash, b, companionRoute{directLAN: true, addr: "127.0.0.1:32302"}, "") {
+	if a.noteCompanionRoute(hash, stale, route, "", "") || a.noteCompanionRoute(hash, b, companionRoute{directLAN: true, addr: "127.0.0.1:32302"}, "", "") {
 		t.Fatal("invalid address or retired credential persisted")
 	}
-	if !a.noteCompanionRoute(hash, b, route, "") || b.LANHost != "" {
+	if !a.noteCompanionRoute(hash, b, route, "", "") || b.LANHost != "" {
 		t.Fatal("route was lost or an old snapshot changed")
 	}
 	boot := New("fixture", dir)
@@ -220,7 +220,7 @@ func TestRememberMeshPhoneAndLosslessMergeWithADB(t *testing.T) {
 		Maker:        "samsung",
 		Companion:    &CompanionBinding{Fingerprint: "fp-other", MeshHost: "AF-p-deadbeef Other"},
 	})
-	merged := a.mergeMeshRememberedLocked("realhw-serial-01", "fp-mesh-abc", "AF-p-77889900 Galaxy Z Fold8")
+	merged := a.mergeMeshRememberedLocked("realhw-serial-01", "fp-mesh-abc", "", "AF-p-77889900 Galaxy Z Fold8")
 	a.mu.Unlock()
 	if !merged {
 		t.Fatal("expected mergeMeshRememberedLocked to merge mesh:77889900 into realhw-serial-01")
@@ -326,7 +326,7 @@ func TestCacheKeySanitizationAndAppIconMigration(t *testing.T) {
 		Companion:    &CompanionBinding{Fingerprint: "fp-mig", MeshHost: "AF-p-0a1b2c3d Fold"},
 	}}
 	a.mu.Lock()
-	merged := a.mergeMeshRememberedLocked("real-hw-123", "fp-mig", "AF-p-0a1b2c3d Fold")
+	merged := a.mergeMeshRememberedLocked("real-hw-123", "fp-mig", "", "AF-p-0a1b2c3d Fold")
 	a.mu.Unlock()
 	if !merged {
 		t.Fatal("expected mergeMeshRememberedLocked to merge")

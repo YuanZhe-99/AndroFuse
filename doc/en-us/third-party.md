@@ -6,8 +6,8 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 
 | Component | License | Usage | Notes |
 |---|---|---|---|
-| `github.com/egoist/mygo` (`v1.0.0-beta.15`) | MIT | Bundled (Go) | Native Direct3D 11 UI framework, `ui.Bitmap.UpdateYUV` NV12 shader, localization, and packaging |
-| `github.com/YuanZhe-99/MyGo-UI` (`v0.1.1`) & `MyGo-Helper` (`v0.1.0`) | MIT | Bundled (Go) | Desktop shell components, tray Quick panel, reactive bindings, bounded reads, and atomic file writes |
+| `github.com/egoist/mygo` (`v1.0.0-beta.16`) | MIT | Bundled (Go) | Native Direct3D 11 UI framework, `ui.Bitmap.UpdateYUV` NV12 shader, localization, and packaging |
+| `github.com/YuanZhe-99/MyGo-UI` (`v0.1.2`), `MyGo-Helper` (`v0.1.1`) & `MyGo-Network` (`v0.1.4`) | MIT | Bundled (Go) | Desktop shell components, tray Quick panel, reactive bindings, bounded reads, atomic file writes, unified 4×4 `NodeID`, `mygo-netbridge/v1` App Network Assistant IPC, duplicate-network `arbitrator`, and proxy-clean `netaddr` discovery |
 | `github.com/ebitengine/purego` (`v0.11.3`) | Apache-2.0 | Bundled (Go) | Zero-cgo dynamic library loader on Unix/Android |
 | `golang.org/x/sys` (`v0.51.0`) | BSD-3-Clause | Bundled (Go) | Operating system calls and Windows security/process APIs |
 | Rust `serde`, `serde_json`, `windows-sys`, `windows` | MIT OR Apache-2.0 | Bundled (Rust) | Verified via `cargo deny check licenses bans sources advisories` |

@@ -366,7 +366,8 @@ func (a *App) sidebarFoot(k tokens, rail bool) {
 	})
 }
 
-// networkSummary is the networks' state as a dot color and a few words.
+// networkSummary is the networks' state (combining EasyTier MyGo shared networks and built-in
+// EasyTier networks, including delegated ones) as a dot color and a few words.
 func (a *App) networkSummary(k tokens) (style.Color, string) {
 	nets := a.networks()
 	a.mu.Lock()
@@ -374,6 +375,7 @@ func (a *App) networkSummary(k tokens) (style.Color, string) {
 	for id, v := range a.netViews {
 		views[id] = v
 	}
+	ast := a.assistantSnap
 	a.mu.Unlock()
 	joined, up, failed := 0, 0, 0
 	for _, n := range nets {
@@ -383,18 +385,22 @@ func (a *App) networkSummary(k tokens) (style.Color, string) {
 		joined++
 		v := views[n.ID]
 		switch {
-		case v.Status.Running:
+		case v.Delegated || v.Status.Running:
 			up++
 		case v.Err != "" || v.Status.LastError != "":
 			failed++
 		}
 	}
+	shared := 0
+	if ast.Enabled && ast.Available {
+		shared = len(ast.SharedNetworks)
+	}
 	switch {
-	case joined == 0:
+	case joined == 0 && shared == 0:
 		return k.text3, L.NetSummaryOff()
-	case up == joined:
+	case up == joined && (joined > 0 || shared > 0):
 		return k.good, L.NetSummaryConnected()
-	case failed > 0 && up == 0:
+	case failed > 0 && up == 0 && shared == 0:
 		return k.bad, L.NetSummaryFailed()
 	default:
 		return k.warn, L.NetSummaryConnecting()

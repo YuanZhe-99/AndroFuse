@@ -25,6 +25,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/dex"
 	"github.com/YuanZhe-99/AndroFuse/internal/mcp"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	"github.com/YuanZhe-99/AndroFuse/internal/vm"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -160,8 +161,10 @@ type App struct {
 	addWizard     addWizardState       // "+ Add a phone" guided modal state
 	activate      activateState        // "Activate Enhanced mode" guided modal state
 	pendingOpen   *pendingOpen
-	netViews      map[string]netView // joined networks' state, by network ID
-	netForm       *netForm           // Settings › Network's Add / Edit form while open
+	netViews      map[string]netView     // joined networks' state, by network ID
+	assistantSnap mesh.AssistantSnapshot // latest EasyTier MyGo App Network Assistant snapshot
+	localLANAddrs []string               // proxy-clean local LAN IPv4 addresses from netaddr
+	netForm       *netForm               // Settings › Network's Add / Edit form while open
 	netFormErr    string
 	renaming      string // HardwareHash whose Rename editor is open
 	renameText    string
@@ -263,10 +266,14 @@ func (a *App) Start() {
 	}()
 	host, _ := os.Hostname()
 	companion.SetClient(a.deviceID(), host)
+	companion.SetLocalEndpointsProvider(a.advertisedLocalEndpoints)
 	a.RefreshDiagnostics()
 	a.RefreshDevices()
 	a.RefreshVMStatus()
-	go a.resumeNetworks()
+	go func() {
+		a.reconcileAssistantNow()
+		a.resumeNetworks()
+	}()
 	go a.pollNetworks(context.Background())
 	go a.pollCompanionHealth(context.Background())
 	go a.updateLoop(context.Background())
@@ -317,6 +324,7 @@ func (a *App) Quit() {
 	a.mu.Unlock()
 	a.CloseAllSessions()
 	a.stopTunnels()
+	a.stopAssistant()
 	mygo.App.Quit()
 }
 

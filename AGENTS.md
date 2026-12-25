@@ -6,8 +6,8 @@ work in this repository. Everything describing what the product *is* or *does* b
 
 AndroFuse is an open-source Windows desktop integration client for Samsung DeX devices and general
 Android devices, paired with an optional same-repository Android Companion APK. It uses **MyGo**
-native UI (`package ui`, with shared `MyGo-UI` and `MyGo-Helper` modules), **Go** orchestration
-(`cmd/androfuse`, `cmd/androfuse-svc`), Java UID 2000 device helpers (`server/dexhelper`,
+native UI (`package ui`, with shared `MyGo-UI`, `MyGo-Helper`, and `MyGo-Network` modules), **Go**
+orchestration (`cmd/androfuse`, `cmd/androfuse-svc`), Java UID 2000 device helpers (`server/dexhelper`,
 `server/appdisplay`), and a **Rust** core library (`core/androfuse-core`) shared across Windows
 (`x64` and native `ARM64`) and Android (`arm64-v8a`). Treat the user's message as the change
 request: plan, implement, verify, report.
@@ -19,8 +19,8 @@ request: plan, implement, verify, report.
    - `git fetch` every configured remote (`origin` and `github`) and check whether the local branch
      is behind or diverged. Resolve any divergence before starting.
    - Check upstream dependencies (`go run ./tools/fetchdeps -check-upstream` for the embedded
-     EasyTier release, plus `MyGo`, `MyGo-UI`, and `MyGo-Helper` module tags). If an upstream moved,
-     follow [Upstream versions](#upstream-versions) first.
+     EasyTier release, plus `MyGo`, `MyGo-UI`, `MyGo-Helper`, and `MyGo-Network` module tags). If an
+     upstream moved, follow [Upstream versions](#upstream-versions) first.
    - Repeat both checks right before a release commit.
 3. **Read in order** per [Reading order](#reading-order). Plan when the work is non-trivial;
    multi-step plans live in `PLAN.md`.
@@ -67,7 +67,7 @@ about to change, verify against the code, then fix the docs in the same commit.
 | Build prerequisites, commands, dev loop, icon generation, `displayprobe`, release signing | `doc/en-us/development.md` |
 | Structural mirror rules and English→Chinese terminology glossary | `doc/en-us/translation-guide.md` |
 | Release changelog and historical upstream version pins | `doc/en-us/version-history.md` |
-| Shared UI and file/IPC modules (`MyGo-UI`, `MyGo-Helper`) | [Working with shared Go modules](#working-with-shared-go-modules) |
+| Shared UI, file/IPC, and networking modules (`MyGo-UI`, `MyGo-Helper`, `MyGo-Network`) | [Working with shared Go modules](#working-with-shared-go-modules) |
 
 New concept docs are added with the code they describe; add their rows here and in `doc/*/README.md`
 in the same commit.
@@ -176,10 +176,10 @@ who owns each pointer it takes or returns.
 
 ## Working with shared Go modules
 
-Resolve `github.com/YuanZhe-99/MyGo-UI` and `github.com/YuanZhe-99/MyGo-Helper` through `go.mod`
-with `GOWORK=off`. Read each module's `doc/en-us/architecture.md` and `doc/en-us/functions/INDEX.md`
-in the directory reported by `go list -m`. Import public packages and keep shared implementation in
-the owning repository:
+Resolve `github.com/YuanZhe-99/MyGo-UI`, `github.com/YuanZhe-99/MyGo-Helper`, and
+`github.com/YuanZhe-99/MyGo-Network` through `go.mod` with `GOWORK=off`. Read each module's
+`doc/en-us/architecture.md` and `doc/en-us/functions/INDEX.md` in the directory reported by
+`go list -m`. Import public packages and keep shared implementation in the owning repository:
 
 - **MyGo-UI**: Reuse shell layout, caption buttons, reactive bindings, scroll retention, theme
   roles, tray flyout helpers, and `uitest` utilities. Keep AndroFuse's launcher state, device
@@ -187,6 +187,10 @@ the owning repository:
 - **MyGo-Helper**: Reuse `fsutil` bounded reads and atomic writes. Keep AndroFuse's per-user
   `internal/localapi` schema, `internal/bundlesig` / `tools/sign` keys, and `internal/lease`
   recovery rules in this repository.
+- **MyGo-Network**: Reuse unified 4×4 `nodeid`, `bridge` (`mygo-netbridge/v1` App Network Assistant
+  IPC), `arbitrator` (duplicate built-in EasyTier deduplication with 3-second disconnect debounce),
+  `dialer` (TUN vs. userspace SOCKS5 dialing), and `netaddr` (proxy-clean local address detection).
+  Keep AndroFuse's Companion TLS protocol, `BridgeForwarder`, and UI in this repository.
 
 Use an external `go.work` only for local joint development; never edit the Go module cache or
 commit a `replace` directive. Test upgrades with `GOWORK=off`, verify `Replace` is `<nil>`, run full
@@ -194,7 +198,8 @@ commit a `replace` directive. Test upgrades with `GOWORK=off`, verify `Replace` 
 
 ## Upstream versions
 
-Keep `MyGo`, `MyGo-UI`, `MyGo-Helper`, and the embedded **EasyTier** stable release current:
+Keep `MyGo`, `MyGo-UI`, `MyGo-Helper`, `MyGo-Network`, and the embedded **EasyTier** stable release
+current:
 
 1. Run `go run ./tools/fetchdeps -check-upstream`. When a newer stable EasyTier release is
    available, update the `easytier-ffi` revision in `core/androfuse-core/Cargo.toml`, the engine

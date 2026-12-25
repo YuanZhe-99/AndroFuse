@@ -25,9 +25,9 @@ Click **+** in the sidebar (or **Add a phone** on **My phones**) and choose one 
 |---|---|---|
 | **USB cable** | First-time setup and lowest latency | On your phone, open **Settings › About phone**, tap **Build number** 7 times, then enable **USB debugging** in **Settings › Developer options**. Plug in a USB data cable, check **Always allow from this computer**, and tap **Allow**. |
 | **Same Wi-Fi** | Cable-free local use without an APK | Connect your phone and PC to the same Wi-Fi network. On your phone, open **Settings › Developer options › Wireless debugging** and tap **Pair device with pairing code**. AndroFuse detects the pairing window automatically—enter the 6-digit code shown on your phone. |
-| **Cross-network** | Connecting from another Wi-Fi network or mobile data | Join the same network in **Settings › Network** on your PC and in **AndroFuse Companion** on your phone, then click **Pair & connect** and tap the matching 6-digit code on your phone. |
+| **Cross-network** | Connecting from another Wi-Fi network, Tailscale, or mobile data | Join the same network via **EasyTier MyGo** App Network Assistant (EasyTier or Tailscale, enabled by default) or add a built-in network in **Settings › Network** on your PC and in **AndroFuse Companion** on your phone, then click **Pair & connect** (or enter the phone's 4×4 `NodeID`) and tap the matching 6-digit code on your phone. |
 
-If mDNS discovery is blocked on a restricted Wi-Fi network, expand **Advanced: Connect by address and port** in the Add a phone dialog to enter your phone's IP address (and optional Wireless debugging port).
+If mDNS discovery is blocked on a restricted Wi-Fi network, expand **Advanced: Connect by address and port** in the Add a phone dialog to enter your phone's 4×4 `NodeID`, IP address, hostname (`.local`, `*.ts.net`, `*.et.net`), or URL (`https://...`, `http://...`, `tcp://...`, `androfuse://...`).
 
 ### Unified Phone Identity & Route Priority
 
@@ -83,12 +83,11 @@ Each sharing feature is off by default on the phone until enabled in the Compani
 ## 5. Cross-Network Connectivity & Android on this PC
 
 ### Connecting Across Different Networks (`Settings › Network`)
-When your PC and phone are on different Wi-Fi networks, campus/corporate LANs with client isolation, or 5G mobile data:
-1. Open **Settings › Network** on your PC and click **Add a network**.
-2. Enter a **Network name**, a strong **Network secret** (12+ characters recommended), and one or more initial **Servers** (your own EasyTier relay `tcp://host:11010` or a public relay), then turn on **Join**.
-3. If your phone is already connected via USB, pair or sync the Companion with **Join the network** checked so the phone saves the encrypted credentials in Android Keystore and rejoins automatically in low-power **Save battery** mode. Otherwise, enter the same network name, secret, and server on the phone's Companion **Security** tab.
+Both Windows PCs and the Android Companion display their deterministic unified **4×4 `NodeID`** (`xxxx xxxx xxxx xxxx`, with a one-click **Copy** button) and support three complementary wireless networking channels:
 
-The built-in EasyTier engine runs entirely in userspace (`no_tun`), meaning it installs **no virtual network driver** on Windows and **does not occupy Android's VPN slot** (so your existing WireGuard, Tailscale, or work VPN stays connected).
+1. **EasyTier MyGo App Network Assistant** (enabled by default): When **Connect via EasyTier MyGo App Network Assistant** is on and **EasyTier MyGo** is active on the device, AndroFuse shares its connected **EasyTier** and **Tailscale** networks automatically—resolving paired phones by 4×4 `NodeID`, forwarding Samsung DeX, independent app windows, screen mirroring, audio, clipboard, and files over both kernel TUN and userspace/Android non-VPN coexistence modes (so Clash/VPN apps remain undisturbed), and automatically pausing duplicate built-in EasyTier instances (**Managed by EasyTier MyGo**) with a 3-second disconnect fallback.
+2. **Built-in EasyTier networks**: Click **Add a network**, enter a **Network name**, a strong **Network secret** (12+ characters recommended), and one or more **Servers** (`tcp://host:11010`), then turn on **Join**. When pairing over USB, check **Join the network** so the phone seals the secret in Android Keystore and rejoins in low-power **Save battery** mode (or enter it in the Companion's **Security** tab). The built-in engine runs strictly in userspace (`no_tun`), installing no virtual network driver on Windows and never occupying Android's VPN slot.
+3. **Direct address & automatic endpoint sync**: **Settings › Network** (and Android Companion) displays read-only proxy-clean **Direct addresses** (`LAN IPv4`, `.local`, `*.ts.net`, `*.et.net`) with Fake-IP TUNs, Hyper-V virtual switches, cellular CGNAT, and internal sentinels filtered out automatically. After pairing, PC and phone exchange clean endpoints automatically over authenticated TLS 1.3 (even when one side runs EasyTier MyGo and the other uses standalone Tailscale or EasyTier), and direct connect accepts IP addresses, hostnames, URLs, or 4×4 `NodeID`s.
 
 ### Running Android Apps Without a Phone (`Settings › Android on this PC`)
 Open **Settings › Android on this PC** and click **Download** to provision an official headless Android 16 virtual machine (`arm64-v8a` on Windows ARM64, `x86_64` on Windows x64) under `%LOCALAPPDATA%\AndroFuse\vm\`. Click **Start** to boot it silently in the background; it appears in your sidebar like a connected phone so you can launch independent Android app windows and delete the VM cleanly whenever you want to reclaim disk space.

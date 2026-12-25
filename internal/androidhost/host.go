@@ -21,9 +21,12 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
+	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
+	"github.com/YuanZhe-99/MyGo-Network/bridge"
 	"github.com/YuanZhe-99/MyGo-UI/tray"
 	"github.com/egoist/mygo/ui"
 )
@@ -91,8 +94,12 @@ type Config struct {
 	Computers []PairedComputer `json:"computers,omitempty"`
 	// RevokeWindows survives a service outage so an offline revocation can finish on the next verified attachment.
 	RevokeWindows bool `json:"revoke_windows,omitempty"`
-	// MeshID is the random id in the phone's EasyTier hostname (mesh.Hostname), drawn on first use.
+	// MeshID is the phone's canonical 16-hex unified NodeID (or legacy 8-hex id before upgrade).
 	MeshID string `json:"mesh_id,omitempty"`
+	// LegacyMeshID retains an upgraded phone's pre-v0.4.0 8-hex MeshID for diagnostics and migration.
+	LegacyMeshID string `json:"legacy_mesh_id,omitempty"`
+	// UseAppAssistant enables reusing EasyTier MyGo's App Network Assistant (default true when nil).
+	UseAppAssistant *bool `json:"use_app_assistant,omitempty"`
 	// PermDefaultsV2 records whether the phone has initialized v0.2+ consumer-friendly default
 	// permissions (ADBBeacon & ScreenShare enabled prior to any pairing).
 	PermDefaultsV2 bool `json:"perm_defaults_v2,omitempty"`
@@ -149,8 +156,21 @@ type Host struct {
 	meshRebindTimer *time.Timer
 	meshRebindDelay time.Duration
 	onMeshRebind    func()
-	batteryLimited  bool      // Android may restrict AndroFuse in the background (androidbridge.BatteryRestricted)
-	batteryChecked  time.Time // when batteryLimited was last read
+	// App Network Assistant (EasyTier MyGo) runtime state, arbitrator delegation, and Mode-B inbound listener.
+	assistant          *mesh.Assistant
+	lastAssistantSnap  mesh.AssistantSnapshot
+	assistantSvc       *bridge.Session
+	assistantSvcPort   int
+	assistantSvcNodeID string
+	assistantLease     *bridge.Session
+	inboundCancel      context.CancelFunc
+	inboundPort        int
+	meshDelegated      bool
+	meshDebounceTimer  *time.Timer
+	stopNetInit        func()
+	convergedNodeID    string    // live runtime NodeID pushed by MyGoIdentityConsensus.onConverged
+	batteryLimited     bool      // Android may restrict AndroFuse in the background (androidbridge.BatteryRestricted)
+	batteryChecked     time.Time // when batteryLimited was last read
 }
 
 // New constructs an Android Companion Host rooted at stateDir and loads saved config.
@@ -160,6 +180,7 @@ func New(stateDir string, onChange func()) *Host {
 		stateDir:  stateDir,
 		onChange:  onChange,
 		langIndex: -1,
+		assistant: mesh.NewAssistant(nil, arbitrator.Options{}),
 		cfg: Config{
 			Token:          tok,
 			Permissions:    companion.DefaultPermissions(),
@@ -169,6 +190,7 @@ func New(stateDir string, onChange func()) *Host {
 		},
 	}
 	h.loadConfig()
+	h.stopNetInit = androidbridge.InitMyGoNetwork(h.OnNodeIDConverged)
 	if !h.cfg.PermDefaultsV2 {
 		if len(h.cfg.Computers) == 0 {
 			h.cfg.Permissions.ADBBeacon = true
@@ -203,6 +225,9 @@ func (h *Host) loadConfig() {
 	}
 	var c Config
 	if err := json.Unmarshal(raw, &c); err == nil {
+		for i := range c.Computers {
+			c.Computers[i].AdvertisedEndpoints = mesh.SanitizeCachedEndpoints(c.Computers[i].AdvertisedEndpoints)
+		}
 		h.cfg = c
 	}
 }
@@ -255,8 +280,12 @@ func (h *Host) StartServer() error {
 
 	_, model, rel, sdk := deviceIdentity()
 	srv, err := companion.NewServer(tok, model, rel, sdk, companion.Handler{
-		Identity: h.identity(),
-		MeshHost: h.meshHost,
+		Identity:            h.identity(),
+		NodeID:              h.nodeIDHex,
+		MeshHost:            h.meshHost,
+		IsTrustedPairPeer:   h.isAssistantPeerAddr,
+		AdvertisedEndpoints: h.AdvertisedEndpoints,
+		OnPeerEndpoints:     h.noteComputerEndpoints,
 		GetIdentity: func() (string, string, string) {
 			name, maker, brand, _, _, _ := deviceDetails()
 			return name, maker, brand
@@ -532,11 +561,19 @@ func (h *Host) StartServer() error {
 		return err
 	}
 
-	// The port comes from the phone's device id, so a desktop finds it again from the id in the
-	// phone's mesh hostname even after the saved port was taken.
+	// The port comes from the phone's unified NodeID, so upgraded peers find it deterministically;
+	// if upgrading from a pre-v0.4.0 saved ListenPort with already-paired PCs, keep that port open
+	// best-effort too so unupgraded PCs reconnect without re-pairing.
+	prevPort := port
+	h.mu.Lock()
+	hasPaired := len(h.cfg.Computers) > 0
+	h.mu.Unlock()
 	port, err = companion.PickDevicePort(h.meshID())
 	if err == nil {
 		err = srv.Listen(fmt.Sprintf(":%d", port))
+	}
+	if err == nil && hasPaired && prevPort >= companion.PortMin && prevPort <= companion.PortMax && prevPort != port {
+		_ = srv.Listen(fmt.Sprintf(":%d", prevPort))
 	}
 	if err == nil && localSocketAddr != "" {
 		err = srv.Listen(localSocketAddr)
@@ -597,6 +634,7 @@ func (h *Host) StartServer() error {
 	h.mu.Lock()
 	h.stopNetWatch = stopAll
 	h.mu.Unlock()
+	go h.runAssistantLoop(ctx)
 	go h.resumeMesh()
 	androidbridge.SyncCompanionWidget(true, wPort, readDeviceTelemetry().BatteryPct)
 	h.notify()
@@ -643,7 +681,12 @@ func (h *Host) StopServer() error {
 		h.meshRebindTimer.Stop()
 		h.meshRebindTimer = nil
 	}
+	if h.meshDebounceTimer != nil {
+		h.meshDebounceTimer.Stop()
+		h.meshDebounceTimer = nil
+	}
 	h.mu.Unlock()
+	h.stopAssistantResources()
 	if stopNet != nil {
 		stopNet()
 	}
@@ -741,6 +784,12 @@ func (h *Host) Status() companion.DeviceStatus {
 		st = readDeviceTelemetry()
 		st.Timestamp = time.Now().Unix()
 		st.USBDebugOn, st.WirelessDebugOn, st.WifiIPv4 = androidbridge.ADBSettings()
+		if !mesh.IsSafeDirectLANIP(st.WifiIPv4) {
+			st.WifiIPv4 = ""
+			if lan := h.DirectLANAddrs(); len(lan) > 0 {
+				st.WifiIPv4 = lan[0]
+			}
+		}
 	}
 	h.mu.Lock()
 	if h.cfg.WirelessADBPort > 0 {
@@ -763,8 +812,14 @@ func (h *Host) Status() companion.DeviceStatus {
 	st.AppBuildHash = h.apkHash
 	st.CompanionPort = h.ListenPortLocked()
 	st.StandbyRunning = h.cfg.Standby
+	delegated := h.meshDelegated
 	h.mu.Unlock()
+	st.NodeID = h.nodeIDHex()
+	st.AdvertisedEndpoints = h.AdvertisedEndpoints()
 	st.MeshNetwork, st.MeshRunning, _ = h.MeshState()
+	if delegated && st.MeshNetwork != "" {
+		st.MeshRunning = true
+	}
 	return st
 }
 

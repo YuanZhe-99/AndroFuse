@@ -20,6 +20,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/YuanZhe-99/MyGo-Network/bridge"
+
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/androidhost"
 	"github.com/YuanZhe-99/AndroFuse/internal/avbridge"
@@ -80,29 +82,35 @@ type ActiveSessionSummary struct {
 }
 
 type guiRuntime struct {
-	coreMu          sync.Mutex
-	coreLib         *core.Lib
-	adbClient       *adb.Client
-	leaseStore      *lease.Store
-	vmMgr           *vm.Manager
-	androidHost     *androidhost.Host
-	mcpServer       *mcp.Server
-	meshMgr         *mesh.Manager
-	meshCfgs        map[string]mesh.Config        // the running networks by instance, with secrets and forwards, for handing one to a paired phone
-	tunnels         map[string]context.CancelFunc // Wireless debugging tunnels through each phone's Companion, by HardwareHash
-	tunnelTried     map[string]time.Time          // last automatic tunnel attempt per phone
-	tunnelAddrs     map[string]string             // each tunnel's loopback adb address, by HardwareHash
-	portScanTried   map[string]time.Time          // last Wireless debugging port-range scan per phone
-	maintTried      map[string]time.Time          // last automatic APK/daemon self-heal attempt per phone
-	localAPKPath    string
-	localAPKHash    string
-	synced          map[string]bool // phones whose Companion was checked since they came online (syncCompanions)
-	micUplink       *avbridge.UplinkBridge
-	micUplinkCancel context.CancelFunc
-	recoverRan      bool
-	adbWork         context.Context    // parent of background adb work, cancelled before an update installs
-	adbWorkCancel   context.CancelFunc // cancels adbWork
-	updating        atomic.Bool        // an update is installing: no new adb work may start
+	coreMu            sync.Mutex
+	coreLib           *core.Lib
+	adbClient         *adb.Client
+	leaseStore        *lease.Store
+	vmMgr             *vm.Manager
+	androidHost       *androidhost.Host
+	mcpServer         *mcp.Server
+	meshMgr           *mesh.Manager
+	meshCfgs          map[string]mesh.Config        // the running networks by instance, with secrets and forwards, for handing one to a paired phone
+	assistant         *mesh.Assistant               // EasyTier MyGo App Network Assistant + arbitrator
+	assistantFwd      *mesh.BridgeForwarder         // reusable loopback TCP forwarders for userspace / Tailscale / EasyTier MyGo overlay targets
+	assistantSvc      *bridge.Session               // persistent "androfuse" service registration on EasyTier MyGo
+	assistantSvcID    string                        // NodeID registered in assistantSvc
+	assistantLease    *bridge.Session               // active "androfuse-session" keep-awake lease while streaming sessions run
+	assistantDebounce *time.Timer                   // 3s disconnect debounce re-evaluation timer
+	tunnels           map[string]context.CancelFunc // Wireless debugging tunnels through each phone's Companion, by HardwareHash
+	tunnelTried       map[string]time.Time          // last automatic tunnel attempt per phone
+	tunnelAddrs       map[string]string             // each tunnel's loopback adb address, by HardwareHash
+	portScanTried     map[string]time.Time          // last Wireless debugging port-range scan per phone
+	maintTried        map[string]time.Time          // last automatic APK/daemon self-heal attempt per phone
+	localAPKPath      string
+	localAPKHash      string
+	synced            map[string]bool // phones whose Companion was checked since they came online (syncCompanions)
+	micUplink         *avbridge.UplinkBridge
+	micUplinkCancel   context.CancelFunc
+	recoverRan        bool
+	adbWork           context.Context    // parent of background adb work, cancelled before an update installs
+	adbWorkCancel     context.CancelFunc // cancels adbWork
+	updating          atomic.Bool        // an update is installing: no new adb work may start
 }
 
 // errUpdateInProgress is ensureADBAndLeases' answer while an update installs, so no adb server
@@ -1190,6 +1198,7 @@ func (a *App) addSession(sw *SessionWindow) {
 		a.rememberLaunchLocked(sw.spec.DeviceKey, sw.spec.AppPackage)
 	}
 	a.mu.Unlock()
+	go a.syncAssistantLease()
 	a.refreshViews()
 }
 
@@ -1198,6 +1207,7 @@ func (a *App) removeSession(id string) {
 	delete(a.sessions, id)
 	a.undockLocked(id)
 	a.mu.Unlock()
+	go a.syncAssistantLease()
 	a.refreshViews()
 }
 
@@ -1229,6 +1239,7 @@ func (a *App) CloseAllSessions() {
 		a.rt.micUplink = nil
 	}
 	a.rt.coreMu.Unlock()
+	a.stopAssistant()
 	if micCancel != nil {
 		micCancel()
 	}
@@ -1945,14 +1956,14 @@ func (a *App) disconnectDeadWirelessAsync(serial string) {
 }
 
 // companionStreamProfile picks bitrate, FPS cap, size cap, and video codec adapted to the active
-// route (ADB / direct Wi-Fi LAN vs P2P mesh vs relayed WAN / 5G) and decoder capabilities (`INV-05`).
-func (a *App) companionStreamProfile(meshHost, addr string, desktop bool) (bitRate, maxFPS, maxSize int, codecStr string, codecID uint32, relayed bool) {
+// route (ADB / direct Wi-Fi LAN vs P2P mesh/Assistant vs relayed WAN / 5G) and decoder capabilities (`INV-05`).
+func (a *App) companionStreamProfile(b CompanionBinding, addr string, desktop bool) (bitRate, maxFPS, maxSize int, codecStr string, codecID uint32, relayed bool) {
 	sp := a.streamPrefs()
 	a.mu.Lock()
 	hevcHW := a.diag.SelfCheck.HEVCHWDecoder
 	a.mu.Unlock()
 	overMesh := a.isMeshRoute(addr)
-	direct, latencyMs, inMesh := a.meshPeerRoute(meshHost)
+	direct, latencyMs, inMesh := a.peerRouteInfo(&b)
 
 	maxFPS = int(sp.fps)
 	if maxFPS <= 0 {

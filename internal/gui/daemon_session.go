@@ -237,7 +237,7 @@ func (a *App) startDaemonScrcpy(lib *core.Lib, sw *SessionWindow, ds companion.D
 // daemonMirrorOpen opens the phone's own screen with touch, keys and (daemonAudio) sound on d.
 // Returns: the streams, the session's config and the FPS cap it asked for.
 func (a *App) daemonMirrorOpen(ctx context.Context, d *daemonReach) (companion.DaemonStreams, scrcpy.LaunchConfig, int, error) {
-	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b.MeshHost, d.addr, false)
+	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b, d.addr, false)
 	ds, err := a.openDaemon(ctx, d, companion.DaemonStreamRequest{
 		MaxSize: maxSize,
 		BitRate: bitRate,
@@ -266,7 +266,7 @@ func (a *App) daemonDesktopOpen(ctx context.Context, d *daemonReach, wantDeX boo
 	if !d.st.DaemonTrustedDisplay {
 		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, "", 0, errors.New("daemon trusted display unavailable")
 	}
-	bitRate, maxFPS, _, codecStr, codecID, relayed := a.companionStreamProfile(d.b.MeshHost, d.addr, true)
+	bitRate, maxFPS, _, codecStr, codecID, relayed := a.companionStreamProfile(d.b, d.addr, true)
 	audio := a.daemonAudio(d.st, relayed)
 	dexSpec, fallbackDisp := "dex:1920x1080/160", "1920x1080/200"
 	initW, initH := uint32(1920), uint32(1080)
@@ -317,7 +317,7 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 	if !d.st.DaemonTrustedDisplay || d.st.DaemonProto < companion.DaemonProtoApp {
 		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, 0, 0, scrcpy.ErrIsolation
 	}
-	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b.MeshHost, d.addr, false)
+	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b, d.addr, false)
 	generation := scrcpy.NewGeneration()
 	policy := "isolated"
 	if d.st.DaemonProto >= companion.DaemonProtoWindows {
@@ -366,7 +366,7 @@ func (a *App) daemonCameraOpen(ctx context.Context, d *daemonReach, facing strin
 	if d.st.DaemonProto < companion.DaemonProtoAV {
 		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, errors.New(L.EnhancedNeedsUSB(d.r.displayName()))
 	}
-	_, _, _, _, _, relayed := a.companionStreamProfile(d.b.MeshHost, d.addr, false)
+	_, _, _, _, _, relayed := a.companionStreamProfile(d.b, d.addr, false)
 	bitRate := 6_000_000
 	if relayed {
 		bitRate = 2_000_000

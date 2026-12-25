@@ -1,5 +1,23 @@
 # 版本历史
 
+## v0.4.0（2026-12-25）
+
+- **Windows 桌面与 Android 伴侣统一 4×4 `NodeID`**：
+  - 将随机 8 位组网设备标识全面升级为来自 `MyGo-Network/nodeid` 的确定性统一 **`4×4` `NodeID`**（标准 16 位十六进制，格式化显示为 `xxxx xxxx xxxx xxxx`），覆盖 `internal/mesh`、`internal/adb`、`internal/companion`、`internal/localapi`、`internal/androidbridge`、`internal/androidhost` 与 `internal/gui`。
+  - 确保 `mesh.Hostname` 严格不超过 EasyTier 32 字节 UTF-8 上限且绝不截断多字节字符（`AF-p-<16hex>` 搭配安全截断的设备名），同时 `mesh.ParseHostname` 与 `mesh.SameDevice` 保持向后兼容 `<= v0.3.4` 旧节点的 8 位设备 ID。
+  - 原地平滑升级已配对手机与电脑记录（`UnifiedDevice`、`CompanionBinding`、`PairedComputer`、固定 TLS 证书指纹与旧版监听端口兼容），从 `v0.3.4` 升级无需重新配对。
+- **Android 伴侣原生桥接（`internal/androidbridge` 与 `internal/androidcore`）**：
+  - 新增 `MyGoCertAllowlist.kt`（内置经核验的官方 SHA-256 签名证书白名单）、`MyGoIdentityProvider.kt`（导出 `${applicationId}.mygo.netid` ContentProvider，支持 `queryIntentContentProviders` 与 `GET_PROVIDERS` 双重发现、带 `Binder.clearCallingIdentity()` 的无锁 IPC、严格绑定本机 `selfAndroidId` 的双向 `Earliest-Timestamp Wins` 共识、`onConverged` 推送及 `onActivityResumed` 刷新）、`MyGoBridgeClient.kt`（经 Binder `Os.socketpair` FD 连接 `com.yuanzhe.easytiermygo.BridgeService`）、`MyGoNetworkSnapshot.kt`（适配 Android 11+ `targetSdk 36` 的 `ConnectivityManager` 链路快照）与 `<queries>` 清单声明。
+  - 接入 `nodeid.RegisterAndroidProvider`、`bridge.RegisterPlatformDialer`、`netaddr.RegisterInterfaceProvider` 以及无需重启伴侣的运行期 `NodeID` 热更新（`Host.OnNodeIDConverged`）。
+- **EasyTier MyGo 应用组网助手、`arbitrator` 重复组网去重、Tailscale 协同与统一三通道架构**：
+  - 集成 `MyGo-Network/bridge` 与 `MyGo-Network/arbitrator`（PC 与 Android 端默认开启 `UseAppAssistant`）：注册 `"androfuse"` 服务（`AppID: "com.yuanzhe.androfuse"`），在活跃期持有 `"androfuse-session"` / `"androfuse-standby"` 租约，并在 EasyTier MyGo 已接入相同 `PublicNetID` 网络时自动暂停重复的内置 `androfuse-core` EasyTier 实例（断开后经 3 秒防抖自动恢复独立连接）。
+  - 通过 `mesh.BridgeForwarder`（`127.0.0.1:<随机端口>` → `bridge.OpenSOCKS5`）与 `Server.ServeBridgeListener`（`bridge.ListenInbound`）全面打通内核 TUN 及用户态 / Android 非 VPN（与 Clash 共存）模式，使 **Samsung DeX、独立应用窗口、手机屏幕镜像、音频、剪贴板与伴侣文件协同**可在 **EasyTier MyGo 的 EasyTier 与 Tailscale** 网络上无缝运行。
+  - 补齐通过 IP / 主机名（`.local`、`*.ts.net`、`*.et.net`、`*.mygo.internal`）/ URL（`http://`、`https://`、`tcp://`、`tls://`、`androfuse://`）与 4×4 `NodeID` 的直连能力，以及认证后自动双向交换代理纯净 `AdvertisedEndpoints`（自动过滤 Fake-IP `198.18.0.0/15`、蜂窝 CGNAT、本地化 Hyper-V 虚拟交换机、EasyTier 融合哨兵 `100.100.100.x` / `fd4d:7947:6f00::/48`、裸 DNS 区域后缀与本机自身 IP，且在本地启用 EasyTier MyGo 时仍广播通用 Tailscale/EasyTier IP 与主机域名以兼容独立对端），并在启动加载时自动清理历史残留的无效缓存端点。
+  - 扩展 `Server.handlePair` 支持经核验的组网助手覆盖网与私有局域网发起配对（非本地路由强制要求 TLS 1.3 `UseSAS: true` 会话绑定），严格拒绝 Fake-IP、未核验运营商 CGNAT、融合哨兵与公网 WAN 地址。
+- **Windows 桌面与 Android 伴侣网络界面与双语本地化**：
+  - 在双端网络界面新增统一 4×4 `NodeID` 展示与复制按钮、**通过 EasyTier MyGo 组网助手接入**开关、实时连接状态胶囊、Android 非 VPN 共存模式标识、共享 EasyTier 与 Tailscale 网络清单、单网络**已由组网助手接管**徽章以及只读的代理纯净本机可用地址胶囊，同步更新中英文词条（各 `705` 条）。
+- **已核对上游版本**：Go `1.27.5` / MyGo `v1.0.0-beta.16` / MyGo-UI `v0.1.2` / MyGo-Helper `v0.1.1` / MyGo-Network `v0.1.4` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1`（`2026-12-25`）。
+
 ## v0.3.4（2026-12-24）
 
 - **ADB 与伴侣增强协同功能对齐（守护进程协议 5）**：

@@ -748,3 +748,123 @@ func TestDaemonFileRejectsWrongDigest(t *testing.T) {
 		t.Fatalf("expected a short read error, got %v", err)
 	}
 }
+
+// TestOverlayAndPrivateLANPairingSecurity checks that:
+//   - ServeBridgeListener (Android Mode B ListenInbound) accepts TLS 1.3 SAS pairing and returns
+//     NodeID + AdvertisedEndpoints after approval, while strictly rejecting non-SAS pairing;
+//   - isPrivateLAN accepts RFC 1918 / normal ULA and rejects Fake-IP, carrier CGNAT, EasyTier
+//     Fusion sentinels (100.100.100.x, fd4d:7947:6f00::/48), loopback, and public WAN;
+//   - AdvertisedEndpoints are exchanged bidirectionally only after token auth (zero pre-auth leak).
+func TestOverlayAndPrivateLANPairingSecurity(t *testing.T) {
+	// isPrivateLAN boundary matrix.
+	for _, tc := range []struct {
+		addr string
+		want bool
+	}{
+		{"192.168.1.20:51234", true},
+		{"10.0.0.5:51234", true},
+		{"172.16.4.2:51234", true},
+		{"127.0.0.1:51234", false},
+		{"198.18.0.1:51234", false},
+		{"100.64.0.9:51234", false},
+		{"100.100.100.2:51234", false},
+		{"169.254.1.2:51234", false},
+		{"8.8.8.8:51234", false},
+		{"[fd4d:7947:6f00::1]:51234", false},
+		{"[fd12:3456:789a::1]:51234", true},
+	} {
+		a, err := net.ResolveTCPAddr("tcp", tc.addr)
+		if err != nil {
+			t.Fatalf("ResolveTCPAddr(%q): %v", tc.addr, err)
+		}
+		if got := isPrivateLAN(a); got != tc.want {
+			t.Errorf("isPrivateLAN(%s) = %v, want %v", tc.addr, got, tc.want)
+		}
+	}
+
+	var gotPeerID string
+	var gotPeerEps []string
+	var mu sync.Mutex
+	phoneEps := []string{"192.168.1.50:34567", "phone.tail9999.ts.net:34567"}
+
+	srv, err := NewServer("TOK-OVERLAY-1", "SM-F971U1", "17", 37, Handler{
+		NodeID:   func() string { return "0123456789abcdef" },
+		MeshHost: func() string { return "AF-p-0123456789abcdef Fold8" },
+		AdvertisedEndpoints: func() []string {
+			return phoneEps
+		},
+		OnPeerEndpoints: func(computerID string, endpoints []string) {
+			mu.Lock()
+			gotPeerID = computerID
+			gotPeerEps = append([]string(nil), endpoints...)
+			mu.Unlock()
+		},
+		GetPermissions: func() Permissions { return DefaultPermissions() },
+		GetStatus: func() DeviceStatus {
+			return DeviceStatus{BatteryPct: 90, NetworkType: "wifi", NodeID: "0123456789abcdef"}
+		},
+		OnPairRequest: func(r PairRequest) bool {
+			return r.UseSAS && ValidPairCode(r.Code)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Serve over a dedicated listener simulating Android Mode B bridge.ListenInbound.
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _ = srv.ServeBridgeListener(ctx, rawLn) }()
+
+	// SAS pairing over bridge listener succeeds and returns NodeID + AdvertisedEndpoints.
+	var shownCode string
+	pairRes, err := RequestPairingSAS(ctx, rawLn.Addr().String(), "Desktop-PC", func(code string) {
+		shownCode = code
+	})
+	if err != nil {
+		t.Fatalf("RequestPairingSAS over bridge listener: %v", err)
+	}
+	if !ValidPairCode(shownCode) || pairRes.NodeID != "0123456789abcdef" || len(pairRes.AdvertisedEndpoints) != 2 {
+		t.Fatalf("unexpected PairResponse: %+v code=%q", pairRes, shownCode)
+	}
+
+	// Failed auth must never receive AdvertisedEndpoints or trigger OnPeerEndpoints.
+	SetClient("fedcba9876543210", "Desktop-PC")
+	SetLocalEndpointsProvider(func() []string { return []string{"192.168.1.10:35000", "pc.tail9999.ts.net:35000"} })
+	defer SetLocalEndpointsProvider(nil)
+
+	if _, err := Dial(ctx, rawLn.Addr().String(), "WRONG-TOKEN", srv.Fingerprint()); err == nil {
+		t.Fatal("expected wrong token to fail")
+	}
+	mu.Lock()
+	if len(gotPeerEps) != 0 {
+		mu.Unlock()
+		t.Fatalf("OnPeerEndpoints fired on unauthenticated connection: %v", gotPeerEps)
+	}
+	mu.Unlock()
+
+	// Valid auth exchanges AdvertisedEndpoints bidirectionally.
+	cl, err := Dial(ctx, rawLn.Addr().String(), pairRes.Token, pairRes.CertFingerprint)
+	if err != nil {
+		t.Fatalf("Dial over bridge listener: %v", err)
+	}
+	defer cl.Close()
+	if cl.PeerInfo().NodeID != "0123456789abcdef" || len(cl.PeerInfo().AdvertisedEndpoints) != 2 {
+		t.Fatalf("unexpected PeerInfo: %+v", cl.PeerInfo())
+	}
+	st, err := cl.GetStatus(ctx)
+	if err != nil || len(st.AdvertisedEndpoints) != 2 {
+		t.Fatalf("unexpected GetStatus endpoints: %+v err=%v", st, err)
+	}
+	mu.Lock()
+	if gotPeerID != "fedcba9876543210" || len(gotPeerEps) != 2 {
+		mu.Unlock()
+		t.Fatalf("unexpected OnPeerEndpoints: id=%q eps=%v", gotPeerID, gotPeerEps)
+	}
+	mu.Unlock()
+}

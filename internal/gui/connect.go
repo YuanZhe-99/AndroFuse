@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
@@ -60,33 +62,17 @@ type connectFlow struct {
 	cancel     context.CancelFunc
 }
 
-// splitAddress splits what the user typed into a host and an optional port.
+// splitAddress splits what the user typed (IP, hostname, host:port, [ipv6]:port, or URL such as
+// http://, https://, tcp://, tls://, androfuse://) into a host and an optional port.
 // Returns: port 0 when none was typed; ok false when there is no usable host.
 func splitAddress(s string) (host string, port int, ok bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", 0, false
-	}
-	if h, p, err := net.SplitHostPort(s); err == nil {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 1 || n > 65535 {
-			return "", 0, false
-		}
-		return h, n, h != ""
-	}
-	return strings.Trim(s, "[]"), 0, true
+	return mesh.NormalizeDirectTarget(s)
 }
 
-// looksLikeAddress reports whether s is an IP address or a domain rather than a phone's name.
+// looksLikeAddress reports whether s is an IP address, hostname, host:port, or URL rather than
+// a phone's friendly display name.
 func looksLikeAddress(s string) bool {
-	s = strings.TrimSpace(s)
-	if _, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
-		return true
-	}
-	if _, _, err := net.SplitHostPort(s); err == nil {
-		return true
-	}
-	return strings.Contains(s, ".") && !strings.Contains(s, " ")
+	return mesh.LooksLikeDirectTarget(s)
 }
 
 // validPort parses a port the user typed (1024–65535).
@@ -95,23 +81,54 @@ func validPort(s string) (int, bool) {
 	return n, err == nil && n >= 1024 && n <= 65535
 }
 
-// unpairedMeshPhoneByQuery matches an unpaired phone seen in a running EasyTier network by IPv4 or name.
+// unpairedMeshPhoneByQuery matches an unpaired phone seen in EasyTier MyGo or a running
+// built-in EasyTier network by 4x4/16-hex NodeID, IPv4, overlay domain, URL host, or display name.
 func (a *App) unpairedMeshPhoneByQuery(q string) (networkPhone, bool) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return networkPhone{}, false
 	}
+	wantNodeID := ""
+	if parsed, err := nodeid.Parse(q); err == nil {
+		wantNodeID = parsed.Hex()
+	}
+	normHost := q
+	if h, _, ok := splitAddress(q); ok && h != "" {
+		normHost = h
+	}
 	for _, p := range a.othersInNetworks() {
-		if (p.IPv4 != "" && p.IPv4 == q) || strings.EqualFold(p.Name, q) {
+		if (wantNodeID != "" && strings.EqualFold(p.NodeID, wantNodeID)) ||
+			(p.IPv4 != "" && (p.IPv4 == q || p.IPv4 == normHost)) ||
+			(p.ScopedDomain != "" && strings.EqualFold(p.ScopedDomain, normHost)) ||
+			strings.EqualFold(p.Name, q) {
 			return p, true
 		}
 	}
 	return networkPhone{}, false
 }
 
-// ConnectByAddress runs Home's / Advanced wizard's address connect: a phone's name opens it,
-// an unpaired EasyTier mesh phone triggers PairMeshPhone directly (without requiring local ADB),
-// a paired mesh phone opens via its Companion, and other addresses resolve wireless ADB ports.
+// rememberedByNodeID matches a remembered phone by its canonical 16-hex NodeID.
+func (a *App) rememberedByNodeID(nodeHex string) (RememberedDevice, bool) {
+	if nodeHex == "" {
+		return RememberedDevice{}, false
+	}
+	for _, r := range a.rememberedList() {
+		if strings.EqualFold(r.NodeID, nodeHex) || (r.Companion != nil && strings.EqualFold(r.Companion.NodeID, nodeHex)) {
+			return r, true
+		}
+		if r.Companion != nil && r.Companion.MeshHost != "" {
+			if _, id, _, ok := mesh.ParseHostname(r.Companion.MeshHost); ok && strings.EqualFold(id, nodeHex) {
+				return r, true
+			}
+		}
+	}
+	return RememberedDevice{}, false
+}
+
+// ConnectByAddress runs Home's / Advanced wizard's address connect: a phone's name or 4x4 NodeID
+// opens it, an unpaired EasyTier MyGo / built-in mesh phone triggers PairMeshPhone directly
+// (without requiring local ADB), a paired mesh phone opens via its Companion, and other addresses
+// resolve wireless ADB ports.
 func (a *App) ConnectByAddress() {
 	a.mu.Lock()
 	in, openAs := a.connect.Input, a.connect.OpenAs
@@ -121,6 +138,23 @@ func (a *App) ConnectByAddress() {
 	a.mu.Unlock()
 	in = strings.TrimSpace(in)
 	if in == "" {
+		return
+	}
+	if target, err := nodeid.ParseTarget(in); err == nil && target.Kind == nodeid.KindNodeID {
+		nid := target.NodeID.Hex()
+		if r, ok := a.rememberedByNodeID(nid); ok {
+			a.CloseAddWizard()
+			a.connectRemembered(r, openAs)
+			a.resetConnect()
+			return
+		}
+		if p, ok := a.unpairedMeshPhoneByQuery(nid); ok {
+			a.CloseAddWizard()
+			a.PairMeshPhone(p)
+			a.resetConnect()
+			return
+		}
+		a.update(func() { a.connect.Notice = L.ConnectNoSuchPhone(in) })
 		return
 	}
 	if d, ok := a.onlineByName(in); ok {
@@ -147,13 +181,13 @@ func (a *App) ConnectByAddress() {
 		a.update(func() { a.connect.Notice = L.ConnectBadAddress() })
 		return
 	}
+	if r, ok := a.rememberedAtAddress(host); ok && r.Companion != nil && (port == 0 || a.companionHasPort(*r.Companion, host, port)) {
+		a.CloseAddWizard()
+		a.connectRemembered(r, openAs)
+		a.resetConnect()
+		return
+	}
 	if port == 0 && a.isMeshAddress(host) {
-		if r, ok := a.rememberedAtAddress(host); ok && r.Companion != nil {
-			a.CloseAddWizard()
-			a.connectRemembered(r, openAs)
-			a.resetConnect()
-			return
-		}
 		if p, ok := a.unpairedMeshPhoneByQuery(host); ok {
 			a.CloseAddWizard()
 			a.PairMeshPhone(p)
@@ -412,17 +446,45 @@ func (a *App) rememberedByName(name string) (RememberedDevice, bool) {
 	return RememberedDevice{}, false
 }
 
-// rememberedAtAddress finds the remembered phone last reached at host, or the one whose mesh name
-// holds host in a running network.
+// rememberedAtAddress finds the remembered phone last reached at host (by ADB endpoint,
+// verified LANHost, authenticated peer-synced AdvertisedEndpoints, EasyTier MyGo EasyTier/Tailscale
+// peer address/domain, or running built-in EasyTier mesh IPv4).
 func (a *App) rememberedAtAddress(host string) (RememberedDevice, bool) {
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if host == "" {
+		return RememberedDevice{}, false
+	}
 	list := a.rememberedList()
 	for _, r := range list {
 		if h, _, err := net.SplitHostPort(r.Endpoint); err == nil && strings.EqualFold(h, host) {
 			return r, true
 		}
+		if r.Companion != nil {
+			if r.Companion.LANHost != "" && strings.EqualFold(r.Companion.LANHost, host) {
+				return r, true
+			}
+			for _, ep := range r.Companion.AdvertisedEndpoints {
+				if strings.EqualFold(mesh.EndpointHost(ep), host) {
+					return r, true
+				}
+			}
+		}
 	}
 	for _, r := range list {
-		if r.Companion == nil || r.Companion.MeshHost == "" {
+		if r.Companion == nil {
+			continue
+		}
+		if ap, ok := a.assistantPhoneFor(*r.Companion); ok {
+			for _, ip := range ap.IPv4s {
+				if ip == host {
+					return r, true
+				}
+			}
+			if ap.ScopedDomain != "" && strings.EqualFold(ap.ScopedDomain, host) {
+				return r, true
+			}
+		}
+		if r.Companion.MeshHost == "" {
 			continue
 		}
 		if _, ip, ok := a.meshPeerIPv4(r.Companion.MeshHost); ok && ip == host {
@@ -432,9 +494,30 @@ func (a *App) rememberedAtAddress(host string) (RememberedDevice, bool) {
 	return RememberedDevice{}, false
 }
 
-// isMeshAddress reports whether host is a peer address in one of the running networks, which this
-// computer reaches only through port forwards (no virtual adapter, `INV-07`).
+// companionHasPort reports whether port matches b's Companion port or any synced endpoint port at host.
+func (a *App) companionHasPort(b CompanionBinding, host string, port int) bool {
+	if port <= 0 {
+		return true
+	}
+	if b.Port == port {
+		return true
+	}
+	for _, ep := range b.AdvertisedEndpoints {
+		if h, p, ok := mesh.NormalizeDirectTarget(ep); ok && strings.EqualFold(h, host) && p == port {
+			return true
+		}
+	}
+	return false
+}
+
+// isMeshAddress reports whether host is a peer address in EasyTier MyGo or one of the running
+// built-in EasyTier networks.
 func (a *App) isMeshAddress(host string) bool {
+	if ip := net.ParseIP(strings.TrimSpace(host)); ip != nil {
+		if a.assistantSnapshot().HasPeerIP(&net.TCPAddr{IP: ip}) {
+			return true
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, v := range a.netViews {
@@ -523,10 +606,10 @@ func (a *App) adbOverCompanion(ctx context.Context, hash string) (string, error)
 	// reported WifiIPv4 (and remembered host) with the current port first.
 	if st.NetworkType == "wifi" {
 		var wifiHosts []string
-		if st.WifiIPv4 != "" && !a.isMeshAddress(st.WifiIPv4) && !strings.HasPrefix(st.WifiIPv4, "127.") {
+		if mesh.IsSafeDirectLANIP(st.WifiIPv4) && !a.isMeshAddress(st.WifiIPv4) {
 			wifiHosts = append(wifiHosts, st.WifiIPv4)
 		}
-		if host, _, err := net.SplitHostPort(r.Endpoint); err == nil && host != "" && !strings.HasPrefix(host, "127.") && !a.isMeshAddress(host) {
+		if host, _, err := net.SplitHostPort(r.Endpoint); err == nil && mesh.IsSafeDirectLANIP(host) && !a.isMeshAddress(host) {
 			if len(wifiHosts) == 0 || !strings.EqualFold(wifiHosts[0], host) {
 				wifiHosts = append(wifiHosts, host)
 			}
@@ -658,7 +741,7 @@ func (a *App) discoverAndConnectADB(ctx context.Context, hash string, allowPortS
 	}
 
 	var remHost string
-	if h, _, err := net.SplitHostPort(r.Endpoint); err == nil && h != "" && !strings.HasPrefix(h, "127.") && !a.isMeshAddress(h) {
+	if h, _, err := net.SplitHostPort(r.Endpoint); err == nil && mesh.IsSafeDirectLANIP(h) && !a.isMeshAddress(h) {
 		remHost = h
 	}
 
@@ -677,7 +760,7 @@ func (a *App) discoverAndConnectADB(ctx context.Context, hash string, allowPortS
 					usedCompanion = true
 					if st.NetworkType == "wifi" {
 						var hosts []string
-						if st.WifiIPv4 != "" && !a.isMeshAddress(st.WifiIPv4) && !strings.HasPrefix(st.WifiIPv4, "127.") {
+						if mesh.IsSafeDirectLANIP(st.WifiIPv4) && !a.isMeshAddress(st.WifiIPv4) {
 							hosts = append(hosts, st.WifiIPv4)
 						}
 						if remHost != "" && (len(hosts) == 0 || !strings.EqualFold(hosts[0], remHost)) {

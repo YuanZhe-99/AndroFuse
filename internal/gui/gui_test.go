@@ -780,14 +780,14 @@ func TestDirectLANRoutesAndAdaptiveStreamProfile(t *testing.T) {
 		{
 			HardwareHash: hash,
 			Name:         "Fold8",
-			Endpoint:     "192.0.2.11:38102",
+			Endpoint:     "192.168.24.11:38102",
 			Companion: &CompanionBinding{
 				Port:     38200,
 				MeshHost: "AF-p-01234567 Fold8",
 			},
 		},
 	}
-	a.peerStatus[hash] = companion.DeviceStatus{WifiIPv4: "192.0.2.10"}
+	a.peerStatus[hash] = companion.DeviceStatus{WifiIPv4: "192.168.24.10"}
 	a.rt.meshCfgs = map[string]mesh.Config{
 		"net1": {
 			PortForwards: []mesh.PortForward{
@@ -810,25 +810,26 @@ func TestDirectLANRoutesAndAdaptiveStreamProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("companionRoutes returned error: %v", err)
 	}
-	if len(routes) < 2 || !routes[0].directLAN || routes[0].addr != "192.0.2.10:38200" {
+	if len(routes) < 2 || !routes[0].directLAN || routes[0].addr != "192.168.24.10:38200" {
 		t.Fatalf("expected WifiIPv4 direct LAN route first, got %+v", routes)
 	}
 	if a.isMeshRoute(routes[0].addr) || !a.isMeshRoute("127.0.0.1:51234") {
 		t.Fatalf("isMeshRoute misclassified directLAN=%v mesh=%v", a.isMeshRoute(routes[0].addr), a.isMeshRoute("127.0.0.1:51234"))
 	}
 
+	b := CompanionBinding{MeshHost: "AF-p-01234567 Fold8"}
 	// Direct LAN / ADB stays full-speed regardless of relayed mesh peer state.
-	br, fps, sz, codec, _, relayed := a.companionStreamProfile("AF-p-01234567 Fold8", "192.0.2.10:38200", false)
+	br, fps, sz, codec, _, relayed := a.companionStreamProfile(b, "192.168.24.10:38200", false)
 	if relayed || br != 6_000_000 || fps != 60 || sz != 0 || codec != "h264" {
 		t.Fatalf("direct LAN mirror profile = (%d, %d, %d, %s, relayed=%v)", br, fps, sz, codec, relayed)
 	}
 
 	// Relayed 5G mesh path tightens bitrate/resolution and enables H.265.
-	br, fps, sz, codec, _, relayed = a.companionStreamProfile("AF-p-01234567 Fold8", "127.0.0.1:51234", false)
+	br, fps, sz, codec, _, relayed = a.companionStreamProfile(b, "127.0.0.1:51234", false)
 	if !relayed || br != 1_000_000 || fps != 30 || sz != 960 || codec != "h265" {
 		t.Fatalf("relayed 5G mirror profile = (%d, %d, %d, %s, relayed=%v)", br, fps, sz, codec, relayed)
 	}
-	brD, fpsD, _, codecD, _, relayedD := a.companionStreamProfile("AF-p-01234567 Fold8", "127.0.0.1:51234", true)
+	brD, fpsD, _, codecD, _, relayedD := a.companionStreamProfile(b, "127.0.0.1:51234", true)
 	if !relayedD || brD != 1_500_000 || fpsD != 30 || codecD != "h265" {
 		t.Fatalf("relayed 5G desktop profile = (%d, %d, %s, relayed=%v)", brD, fpsD, codecD, relayedD)
 	}
@@ -836,7 +837,7 @@ func TestDirectLANRoutesAndAdaptiveStreamProfile(t *testing.T) {
 	// WAN P2P mesh path uses balanced 2.5/2.0 Mbps @ 30 fps.
 	a.netViews["net1"].Info.Peers[0].Direct = true
 	a.netViews["net1"].Info.Peers[0].Latency = 55
-	brP, fpsP, szP, codecP, _, relayedP := a.companionStreamProfile("AF-p-01234567 Fold8", "127.0.0.1:51234", false)
+	brP, fpsP, szP, codecP, _, relayedP := a.companionStreamProfile(b, "127.0.0.1:51234", false)
 	if relayedP || brP != 2_000_000 || fpsP != 30 || szP != 1080 || codecP != "h265" {
 		t.Fatalf("WAN P2P mirror profile = (%d, %d, %d, %s, relayed=%v)", brP, fpsP, szP, codecP, relayedP)
 	}

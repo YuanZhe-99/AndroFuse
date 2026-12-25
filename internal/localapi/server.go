@@ -18,6 +18,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/dex"
 	"github.com/YuanZhe-99/AndroFuse/internal/lease"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	"github.com/YuanZhe-99/AndroFuse/internal/vm"
 )
@@ -190,16 +191,21 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		if s.opts.Leases != nil {
 			leaseCount = len(s.opts.Leases.List())
 		}
+		res := map[string]any{
+			"version":      version.Version,
+			"state_dir":    s.opts.StateDir,
+			"profile":      s.opts.Profile,
+			"socket_path":  s.opts.SocketPath,
+			"active_lease": leaseCount,
+		}
+		if nid, err := mesh.LocalNodeID(); err == nil && !nid.IsZero() {
+			res["node_id"] = nid.Hex()
+			res["node_id_formatted"] = nid.Format()
+		}
 		return Response{
-			ID: req.ID,
-			OK: true,
-			Result: map[string]any{
-				"version":      version.Version,
-				"state_dir":    s.opts.StateDir,
-				"profile":      s.opts.Profile,
-				"socket_path":  s.opts.SocketPath,
-				"active_lease": leaseCount,
-			},
+			ID:     req.ID,
+			OK:     true,
+			Result: res,
 		}
 	case "devices":
 		if s.opts.ADB == nil {

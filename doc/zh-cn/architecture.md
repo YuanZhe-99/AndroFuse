@@ -21,13 +21,13 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 | `internal/core` | `androfuse_core` C ABI v6 的 `LoadLibraryEx` / `purego` 加载器、堆池化 FFI 输出槽位、零分配 `NV12Ring` 帧缓冲、`AudioPlayer` 与 `MicCapturer`。 |
 | `internal/localapi` | 同用户 `AF_UNIX` NDJSON 本地进程通信服务（`SIO_AF_UNIX_GETPEERPID` + Windows SID 对端身份校验），提供统一设备清单、租约回收与 `vm.*` 控制。 |
 | `internal/vm` | 按需下载的无头 Android 16 虚拟机配置与生命周期管理器（`%LOCALAPPDATA%\AndroFuse\vm`，ARM64 主机采用原生 `arm64-v8a`，x64 主机采用 `x86_64`）。 |
-| `internal/companion` | 桌面端与 Android 共用的 TLS 1.3 NDJSON 认证协议：会话绑定的 6 位 SAS 配对码（`ExportKeyingMaterial` + 乱序三选一确认）、160 位令牌、`mesh.join`、经校验的无线调试隧道、`daemon.open` / `daemon.ctrl` / `daemon.file` 增强协同串流、支持断点续传的 256 KiB 分片收件箱传输（`file.slice`）、SAF 只读共享文件夹浏览、会话级通知与内联回复及显式剪贴板同步。 |
-| `internal/androidhost` | Android 伴侣宿主服务、`companion.json` 持久化配置、Keystore 密封身份与组网凭据、sysfs 电池与温度探针、分级权限开关、`AndroFuseStandbyService` 待机协调、NSD `_adb-tls-*` 端口发现、本地 Binder 息屏窗口授权交接与三标签移动界面（主页、权限、安全）。 |
-| `internal/androidbridge` | 跨平台安全的 Go ↔ Kotlin 桥接层（`Power.kt`、`Daemon.kt`、`Sharing.kt`、`FolderPicker.kt`、`CompanionServices.kt`）：后台待机前台服务、电池优化状态检测、传输期活动租约、NsdManager 服务发现、`AndroFuseDaemonProvider` UID 2000/0 Binder 接收与 `Os.socketpair` `ParcelFileDescriptor` 零拷贝接管（`net.FileConn`）、`NotificationListenerService` + `RemoteInput`、`ClipboardManager` 及 SAF 目录选择器。 |
-| `internal/androidcore` | 打包并加载 `libandrofuse_core.so`（由 `scripts/build-android-core.sh` 构建）及提供 Android Keystore AES-GCM 密封（`Vault`）的 MyGo Kotlin 原生模块。 |
+| `internal/companion` | 桌面端与 Android 共用的 TLS 1.3 NDJSON 认证协议：会话绑定的 6 位 SAS 配对码（`ExportKeyingMaterial` + 乱序三选一确认，支持本地套接字、经核验的组网助手/覆盖网含 Android 非 VPN `ServeBridgeListener` 及私有局域网）、160 位令牌、认证后 `AdvertisedEndpoints` 地址自动交换、`mesh.join`、经校验的无线调试隧道、`daemon.open` / `daemon.ctrl` / `daemon.file` 增强协同串流、支持断点续传的 256 KiB 分片收件箱传输（`file.slice`）、SAF 只读共享文件夹浏览、会话级通知与内联回复及显式剪贴板同步。 |
+| `internal/androidhost` | Android 伴侣宿主服务、`companion.json` 持久化配置、Keystore 密封身份与组网凭据、统一 4×4 `NodeID` 运行期热更新（`OnNodeIDConverged`）、EasyTier MyGo 应用组网助手集成（服务注册、待机租约、模式 B `ListenInbound` 入站转发与 `arbitrator` 重复组网去重）、sysfs 电池与温度探针、分级权限开关、`AndroFuseStandbyService` 待机协调、NSD `_adb-tls-*` 端口发现、本地 Binder 息屏窗口授权交接与三标签移动界面（主页、权限、安全）。 |
+| `internal/androidbridge` | 跨平台安全的 Go ↔ Kotlin 桥接层（`Power.kt`、`Daemon.kt`、`Sharing.kt`、`FolderPicker.kt`、`CompanionServices.kt`、`MyGoCertAllowlist.kt`、`MyGoIdentityProvider.kt`、`MyGoBridgeClient.kt`、`MyGoNetworkSnapshot.kt`）：统一 `NodeID` 共识提供者（`${applicationId}.mygo.netid`）、连接 EasyTier MyGo 的 Binder `Os.socketpair` 桥接、`ConnectivityManager` 链路快照、后台待机前台服务、电池优化状态检测、传输期活动租约、NsdManager 服务发现、`AndroFuseDaemonProvider` UID 2000/0 Binder 接收与 `Os.socketpair` `ParcelFileDescriptor` 零拷贝接管（`net.FileConn`）、`NotificationListenerService` + `RemoteInput`、`ClipboardManager` 及 SAF 目录选择器。 |
+| `internal/androidcore` | 打包并加载 `libandrofuse_core.so`（由 `scripts/build-android-core.sh` 构建）、声明 EasyTier MyGo 发现所需的 Android `<queries>` 清单及提供 Android Keystore AES-GCM 密封（`Vault`）的 MyGo Kotlin 原生模块。 |
 | `internal/avbridge` | 手机摄像头本地回环令牌鉴权 MJPEG HTTP 服务（`127.0.0.1`）、Windows `MFCreateVirtualCamera` 能力探测及 TLS 1.3 加密 PC→Android 麦克风/画面上行桥接。 |
 | `internal/mcp` | 默认关闭的本机回环（`127.0.0.1`）HTTP JSON-RPC 2.0 MCP 服务，具备 30 分钟短期令牌、分工具白名单、界面交互审批钩子、紧急停止与脱敏审计日志。 |
-| `internal/mesh` | 内置于 `androfuse-core`、默认关闭的 EasyTier v2.7.2 用户态组网客户端（`no_tun`、仅限回环 TCP/KCP 端口转发、支持最多 8 个命名网络实例及紧凑的 `AF-<p|c>-<id> <name>` 节点识别）。 |
+| `internal/mesh` | 统一 4×4 `NodeID` 工具、EasyTier MyGo 应用组网助手（`mygo-netbridge/v1`）客户端与重复组网仲裁器 `arbitrator`（3 秒断线防抖）、面向用户态/非 VPN 覆盖网协同的 `BridgeForwarder` 本地回环转发器（基于 `bridge.OpenSOCKS5`）、代理纯净 `netaddr` 地址检测与净化，以及内置 EasyTier v2.7.2 用户态引擎客户端（`no_tun`、最多 8 个命名实例、32 字节 UTF-8 安全截断的 `AF-<p|c>-<id> <name>` 节点名且兼容 16 位与旧版 8 位 ID）。 |
 | `internal/bundlesig` | Ed25519 辅助程序包清单（`bundle.json` + `bundle.sig`）签名与校验器。 |
 | `internal/adb` | 参数数组式 ADB 客户端：`%LOCALAPPDATA%\AndroFuse\platform-tools-staged` 内容哈希副本运行（防止应用更新时锁死安装目录）、按需 HTTPS 下载 `platform-tools`、分设备 `ForwardReuse` 转发复用、USB + TLS Wi-Fi 硬件序列号去重合并（`MergeDevices`）、mDNS TLS 发现与配对、`ProbeADB` 握手识别以及序列号/IP 脱敏。 |
 | `internal/sysproc` | Windows `CREATE_NO_WINDOW` 子进程属性辅助包（`HideConsole`），确保拉起 `adb`、`emulator` 或 `sdkmanager` 时绝不弹出控制台黑框。 |
@@ -58,7 +58,7 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 
 ## 传输路由与故障恢复
 
-`UnifiedDevice` 通过 `ro.serialno` 硬件哈希将同一台物理设备的 USB ADB、加密 TLS Wi-Fi ADB（`_adb-tls-connect._tcp`）与伴侣通道合并为单一设备身份（首次通过跨网络配对的 `mesh:<devID>` 临时记录及已缓存图标会在连上 ADB 后无损迁移合并）。桌面端按 **USB** → 局域网 **TLS Wi-Fi ADB** → 已认证**伴侣通道**（其中局域网直连 `WifiIPv4` 优先于 EasyTier 回环转发）的顺序择优连接。
+`UnifiedDevice` 通过 `ro.serialno` 硬件哈希并配合确定性统一 4×4 `NodeID` 将同一台物理设备的 USB ADB、加密 TLS Wi-Fi ADB（`_adb-tls-connect._tcp`）与伴侣通道合并为单一设备身份（首次跨网络配对的 `mesh:<devID>` 临时记录、旧版 8 位配对记录与已缓存图标均可在原地无损迁移升级，无需重新配对）。在无线组网层面，AndroFuse 采用统一的三通道架构：（1）**EasyTier MyGo 应用组网助手**（PC 与 Android 端均默认开启，按 4×4 `NodeID` 跨 EasyTier 与 Tailscale 网络解析已配对手机，兼容内核 TUN 与用户态/Android 非 VPN `BridgeForwarder` / `ListenInbound` 共存模式，并通过 `arbitrator` 带 3 秒断线防抖自动暂停重复的内置 EasyTier 实例）；（2）**内置用户态 EasyTier**（`no_tun`，默认关闭）；（3）**直连 IP / 主机名 / URL** 及认证后自动交换代理纯净的 `AdvertisedEndpoints`（涵盖 `LAN`、`.local`、`*.ts.net`、`*.et.net` 及已验证覆盖网 IP——即便本地启用了 EasyTier MyGo 仍照常广播，确保未安装 EasyTier MyGo 的独立 Tailscale/EasyTier 对端也能无缝直连）。路由优先级为 **USB** → 局域网 **TLS Wi-Fi ADB** → 已认证**伴侣通道**（依次尝试代理纯净直连 LAN / 同步端点、EasyTier MyGo 覆盖网及内置 EasyTier 转发）。
 
 配对过程本身绝不改动用户的无线调试开关状态。仅当用户在桌面端主动开启默认关闭的**增强 Wi-Fi 安全性**设置时，桌面端才会在确认存在独立于 ADB 转发的已认证局域网或跨网络伴侣路由、已连接协议 5 守护进程且当前无活跃无线会话/配对/传输的前提下，请求手机关闭无线调试；关闭该设置绝不会反向开启手机调试功能。
 

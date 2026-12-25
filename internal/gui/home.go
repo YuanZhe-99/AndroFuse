@@ -1246,46 +1246,110 @@ func lastSeenWords(t time.Time) string {
 	return t.Local().Format("01-02 15:04")
 }
 
-// networkPhone is a phone in a joined network that this computer never connected to.
+// networkPhone is an unpaired phone seen in EasyTier MyGo (EasyTier / Tailscale) or a joined
+// built-in EasyTier network.
 type networkPhone struct {
-	NetworkID string // local network ID (`MeshNetwork.ID`)
-	Network   string // the network's shown name
-	Peer      string // EasyTier hostname, the name it joined under (mesh.Hostname)
-	Name      string // the name the phone gives itself in that hostname
-	IPv4      string
-	Direct    bool
-	Latency   float64
+	ViaAssistant bool   // true when discovered through EasyTier MyGo App Network Assistant
+	NodeID       string // canonical 16-hex NodeID (or legacy 8-hex id for built-in peers)
+	NetworkID    string // local network ID (`MeshNetwork.ID`) or hub network ID
+	Network      string // the network's shown name
+	NetworkKind  string // "easytier" | "tailscale" (for Assistant peers)
+	Peer         string // EasyTier hostname, the name it joined under (mesh.Hostname)
+	Name         string // the name the phone gives itself
+	IPv4         string
+	ScopedDomain string   // optional overlay FQDN (e.g. phone.home.mygo.internal or *.ts.net)
+	Targets      []string // candidate overlay host:port targets (for Assistant peers)
+	Direct       bool
+	Latency      float64
 }
 
-// othersInNetworks lists the AndroFuse phones in the running networks that are no remembered
-// phone, each once. Other nodes, such as public relay servers, and computers are left out (like
-// Kyokai, only hostnames with mesh.HostPrefix count).
+// othersInNetworks lists unpaired AndroFuse phones discovered via EasyTier MyGo (EasyTier and
+// Tailscale) or running built-in EasyTier networks, each once by canonical device ID.
 func (a *App) othersInNetworks() []networkPhone {
-	var remembered []string
+	var rememberedHosts []string
+	rememberedIDs := map[string]bool{}
 	for _, r := range a.rememberedList() {
-		if r.Companion != nil && r.Companion.MeshHost != "" {
-			remembered = append(remembered, r.Companion.MeshHost)
+		if r.NodeID != "" {
+			rememberedIDs[strings.ToLower(r.NodeID)] = true
+		}
+		if r.Companion != nil {
+			if r.Companion.NodeID != "" {
+				rememberedIDs[strings.ToLower(r.Companion.NodeID)] = true
+			}
+			if r.Companion.MeshHost != "" {
+				rememberedHosts = append(rememberedHosts, r.Companion.MeshHost)
+				if _, id, _, ok := mesh.ParseHostname(r.Companion.MeshHost); ok && id != "" {
+					rememberedIDs[strings.ToLower(id)] = true
+				}
+			}
 		}
 	}
 	known := map[string]bool{}
+	var out []networkPhone
+
+	// 1. Unpaired phones advertised on EasyTier MyGo's EasyTier & Tailscale networks.
+	snap := a.assistantSnapshot()
+	for _, ap := range snap.Phones(a.deviceID()) {
+		lid := strings.ToLower(ap.NodeID)
+		if lid == "" || known[lid] || rememberedIDs[lid] {
+			continue
+		}
+		known[lid] = true
+		netLabel := ap.NetworkName
+		if netLabel == "" {
+			netLabel = "EasyTier MyGo"
+		}
+		if strings.EqualFold(ap.NetworkKind, "tailscale") && !strings.Contains(strings.ToLower(netLabel), "tailscale") {
+			netLabel = "Tailscale · " + netLabel
+		}
+		ip := ""
+		if len(ap.IPv4s) > 0 {
+			ip = ap.IPv4s[0]
+		}
+		out = append(out, networkPhone{
+			ViaAssistant: true,
+			NodeID:       ap.NodeID,
+			NetworkID:    ap.NetworkID,
+			Network:      netLabel,
+			NetworkKind:  ap.NetworkKind,
+			Peer:         mesh.Hostname(mesh.KindPhone, ap.NodeID, ap.Name),
+			Name:         ap.Name,
+			IPv4:         ip,
+			ScopedDomain: ap.ScopedDomain,
+			Targets:      ap.Targets,
+			Direct:       true,
+			Latency:      float64(ap.RTTMs),
+		})
+	}
+
+	// 2. Unpaired phones in running built-in EasyTier networks.
 	nets := map[string]string{}
 	for _, n := range a.networks() {
 		nets[n.ID] = n.shownName()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var out []networkPhone
 	for id, v := range a.netViews {
 		for _, p := range v.Info.Peers {
 			kind, devID, name, ok := mesh.ParseHostname(p.Hostname)
-			if !ok || kind != mesh.KindPhone || known[devID] || slices.ContainsFunc(remembered, func(h string) bool { return mesh.SameDevice(h, p.Hostname) }) {
+			lid := strings.ToLower(devID)
+			if !ok || kind != mesh.KindPhone || known[lid] || rememberedIDs[lid] || slices.ContainsFunc(rememberedHosts, func(h string) bool { return mesh.SameDevice(h, p.Hostname) }) {
 				continue
 			}
-			known[devID] = true
+			known[lid] = true
 			if name == "" {
 				name = devID
 			}
-			out = append(out, networkPhone{NetworkID: id, Network: nets[id], Peer: p.Hostname, Name: name, IPv4: p.IPv4, Direct: p.Direct, Latency: p.Latency})
+			out = append(out, networkPhone{
+				NodeID:    devID,
+				NetworkID: id,
+				Network:   nets[id],
+				Peer:      p.Hostname,
+				Name:      name,
+				IPv4:      p.IPv4,
+				Direct:    p.Direct,
+				Latency:   p.Latency,
+			})
 		}
 	}
 	return out
@@ -1337,8 +1401,14 @@ func (a *App) mdnsWifiCard(k tokens, idx int, svc adb.MDNSService) {
 // networkPhoneCard is a dashed card for an unpaired phone discovered in a joined network.
 // Clicking Pair & connect opens cross-network Companion pairing without exposing raw mesh IPs (`INV-08`).
 func (a *App) networkPhoneCard(k tokens, p networkPhone) {
-	_, devID, _, _ := mesh.ParseHostname(p.Peer)
+	devID := p.NodeID
+	if devID == "" {
+		_, devID, _, _ = mesh.ParseHostname(p.Peer)
+	}
 	key := "netp-" + p.Peer
+	if p.ViaAssistant && devID != "" {
+		key = "netp-ast-" + devID
+	}
 	phoneShell(key, true).Children(func() {
 		phoneHeader(k, key+"-h", func() {
 			phoneAvatar(avatarSize, phoneLogo(p.Name), nil, p.Name)
@@ -1529,10 +1599,30 @@ func (a *App) cardWorkLine(k tokens, key, hash string) bool {
 	return false
 }
 
-// networkWay reports whether remembered phone r is in a running network now (paired, and its
-// mesh hostname among that network's peers) and how it is reached there, in words.
+// networkWay reports whether remembered phone r is reachable via EasyTier MyGo (EasyTier or
+// Tailscale) or a running built-in EasyTier network, and how it is reached in words.
 func (a *App) networkWay(r RememberedDevice) (string, bool) {
-	if r.Companion == nil || r.Companion.MeshHost == "" {
+	if r.Companion == nil {
+		return "", false
+	}
+	if ap, ok := a.assistantPhoneFor(*r.Companion); ok {
+		netLabel := ap.NetworkName
+		if netLabel == "" {
+			netLabel = ap.NetworkKind
+		}
+		if strings.EqualFold(ap.NetworkKind, "tailscale") && !strings.Contains(strings.ToLower(netLabel), "tailscale") {
+			netLabel = "Tailscale · " + netLabel
+		}
+		if netLabel == "" {
+			netLabel = "EasyTier"
+		}
+		base := L.RouteViaAssistant(netLabel)
+		if ap.RTTMs > 0 {
+			return fmt.Sprintf("%s · %d ms", base, ap.RTTMs), true
+		}
+		return base, true
+	}
+	if r.Companion.MeshHost == "" {
 		return "", false
 	}
 	names := map[string]string{}

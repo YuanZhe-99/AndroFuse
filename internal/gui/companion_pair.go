@@ -136,7 +136,11 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 			if meshHost == "" {
 				meshHost = res.Model // a Companion from before mesh.Hostname
 			}
-			a.bindCompanion(hash, res.Port, res.CertFingerprint, res.Token, meshHost)
+			eps := res.AdvertisedEndpoints
+			if len(eps) == 0 {
+				eps = st.AdvertisedEndpoints
+			}
+			a.bindCompanion(hash, res.Port, res.CertFingerprint, res.Token, res.NodeID, meshHost, eps...)
 		}
 		// Re-pairing may already be using the live service to apply the phone confirmation.
 		// Restart only when the previous service cannot handle this build.
@@ -207,18 +211,29 @@ func (a *App) CancelPairing() {
 	a.update(func() {})
 }
 
-// PairMeshPhone initiates first-time Companion pairing directly over the EasyTier mesh for an
-// unpaired network phone without requiring ADB on the desktop (`INV-07`, `INV-09`).
-// Side effects: ensures loopback forwards to p's deterministic ports, displays the 6-digit confirmation
-// code while the phone alerts its user, remembers the device under `mesh:<id>`, and checks readiness.
+// PairMeshPhone initiates first-time Companion pairing directly over EasyTier MyGo (EasyTier or
+// Tailscale) or a built-in EasyTier mesh for an unpaired network phone without requiring ADB on
+// the desktop (`INV-07`, `INV-09`).
+// Side effects: prepares bridge/mesh loopback forwards, displays the 6-digit SAS code while the
+// phone alerts its user, remembers the device under `mesh:<id>` with its unified NodeID, and
+// checks readiness.
 func (a *App) PairMeshPhone(p networkPhone) {
-	_, devID, name, ok := mesh.ParseHostname(p.Peer)
-	if !ok || devID == "" {
+	devID := strings.TrimSpace(p.NodeID)
+	name := strings.TrimSpace(p.Name)
+	if !p.ViaAssistant {
+		_, parsedID, parsedName, ok := mesh.ParseHostname(p.Peer)
+		if !ok || parsedID == "" {
+			a.update(func() { a.deviceNotice = L.ConnectBadAddress() })
+			return
+		}
+		devID = parsedID
+		if name == "" {
+			name = parsedName
+		}
+	}
+	if devID == "" {
 		a.update(func() { a.deviceNotice = L.ConnectBadAddress() })
 		return
-	}
-	if p.Name != "" {
-		name = p.Name
 	}
 	if name == "" {
 		name = devID
@@ -228,24 +243,49 @@ func (a *App) PairMeshPhone(p networkPhone) {
 	a.setCardWork(key, cardWork{Busy: L.MeshPairStarting(name)})
 
 	go func() {
-		netID := p.NetworkID
-		ip := p.IPv4
-		if netID == "" || ip == "" {
-			id, resolvedIP, found := a.meshPeerIPv4(p.Peer)
-			if !found {
+		var addrs []string
+		if p.ViaAssistant {
+			targets := slices.Clone(p.Targets)
+			if len(targets) == 0 && p.IPv4 != "" {
+				for _, port := range companion.DevicePorts(devID) {
+					targets = append(targets, net.JoinHostPort(p.IPv4, strconv.Itoa(port)))
+				}
+			}
+			for _, t := range targets {
+				if dialAddr, err := a.assistantTargetAddr(t); err == nil && dialAddr != "" {
+					if !slices.Contains(addrs, dialAddr) {
+						addrs = append(addrs, dialAddr)
+					}
+				}
+			}
+			if len(addrs) == 0 {
 				a.setCardWork(key, cardWork{Note: L.MeshPairFailedHint(name)})
 				return
 			}
-			netID, ip = id, resolvedIP
-		}
-		ports := companion.DevicePorts(devID)
-		locals, err := a.meshForwards(netID, ip, ports)
-		if err != nil || len(locals) == 0 {
-			if err == nil {
-				err = errors.New(L.CompanionNoRoute())
+		} else {
+			netID := p.NetworkID
+			ip := p.IPv4
+			if netID == "" || ip == "" {
+				id, resolvedIP, found := a.meshPeerIPv4(p.Peer)
+				if !found {
+					a.setCardWork(key, cardWork{Note: L.MeshPairFailedHint(name)})
+					return
+				}
+				netID, ip = id, resolvedIP
 			}
-			a.setCardWork(key, cardWork{Note: a.failed(L.MeshPairFailedHint(name), err)})
-			return
+			ports := companion.DevicePorts(devID)
+			locals, err := a.meshForwards(netID, ip, ports)
+			if err != nil || len(locals) == 0 {
+				if err == nil {
+					err = errors.New(L.CompanionNoRoute())
+				}
+				a.setCardWork(key, cardWork{Note: a.failed(L.MeshPairFailedHint(name), err)})
+				return
+			}
+			addrs = make([]string, len(locals))
+			for i, lp := range locals {
+				addrs[i] = fmt.Sprintf("127.0.0.1:%d", lp)
+			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), companion.PairWait+25*time.Second)
 		a.update(func() {
@@ -264,12 +304,8 @@ func (a *App) PairMeshPhone(p networkPhone) {
 		}()
 
 		host, _ := os.Hostname()
-		addrs := make([]string, len(locals))
-		for i, lp := range locals {
-			addrs[i] = fmt.Sprintf("127.0.0.1:%d", lp)
-		}
 
-		// Wait up to 15 s for the newly added EasyTier forward + TLS listener to accept TCP, then
+		// Wait up to 15 s for the newly added forward + TLS listener to accept TCP, then
 		// send exactly one RequestPairingSAS call (do not retry a user decline or cancellation).
 		var activeAddr string
 		for settle := time.Now().Add(15 * time.Second); activeAddr == "" && time.Now().Before(settle) && ctx.Err() == nil; {
@@ -341,11 +377,43 @@ func isCompanionInstalledOnSerial(ctx context.Context, client *adb.Client, seria
 	return strings.Contains(out, "package:")
 }
 
-// RepairMeshCompanion manually initiates Companion re-pairing for remembered device r across the
-// running EasyTier mesh when reachable, or falls back to the Add Phone wizard otherwise.
+// RepairMeshCompanion manually initiates Companion re-pairing for remembered device r across
+// EasyTier MyGo (EasyTier / Tailscale) or a running built-in EasyTier mesh when reachable, or
+// falls back to the Add Phone wizard otherwise.
 func (a *App) RepairMeshCompanion(r RememberedDevice) {
+	if r.Companion != nil {
+		if ap, ok := a.assistantPhoneFor(*r.Companion); ok {
+			pName := ap.Name
+			if pName == "" {
+				pName = r.displayName()
+			}
+			ip := ""
+			if len(ap.IPv4s) > 0 {
+				ip = ap.IPv4s[0]
+			}
+			a.PairMeshPhone(networkPhone{
+				ViaAssistant: true,
+				NodeID:       ap.NodeID,
+				NetworkID:    ap.NetworkID,
+				Network:      ap.NetworkName,
+				NetworkKind:  ap.NetworkKind,
+				Peer:         mesh.Hostname(mesh.KindPhone, ap.NodeID, pName),
+				Name:         pName,
+				IPv4:         ip,
+				Targets:      ap.Targets,
+				Direct:       true,
+				Latency:      float64(ap.RTTMs),
+			})
+			return
+		}
+	}
 	var devID string
-	if r.Companion != nil && r.Companion.MeshHost != "" {
+	if r.Companion != nil && r.Companion.NodeID != "" {
+		devID = r.Companion.NodeID
+	} else if r.NodeID != "" {
+		devID = r.NodeID
+	}
+	if devID == "" && r.Companion != nil && r.Companion.MeshHost != "" {
 		if _, id, _, ok := mesh.ParseHostname(r.Companion.MeshHost); ok {
 			devID = id
 		}
@@ -462,19 +530,12 @@ func peersForPhone(cfg mesh.Config) []string {
 	return peers
 }
 
-// lanIPv4 returns this computer's non-loopback IPv4 addresses.
+// lanIPv4 returns this computer's proxy-clean direct LAN IPv4 addresses via MyGo-Network/netaddr,
+// excluding Clash/Mihomo Fake-IP TUNs (198.18.0.0/15), cellular CGNAT, and EasyTier sentinels.
 func lanIPv4() []string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, a := range addrs {
-		if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() && ipn.IP.To4() != nil {
-			out = append(out, ipn.IP.String())
-		}
-	}
-	return out
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	return mesh.LocalLANIPv4s(ctx)
 }
 
 // ReconnectCompanion reconnects a paired phone over its ADB socket, LAN address or mesh forward.
@@ -523,20 +584,24 @@ func (a *App) ReconnectCompanion(hash string) {
 }
 
 // companionRoute is an address that reaches a phone's Companion, the Companion port behind it
-// (0 for adb's local socket, which has none), and whether it rides EasyTier or a direct LAN IP.
+// (0 for adb's local socket, which has none), and whether it rides a mesh/assistant overlay or a
+// direct LAN IP.
 type companionRoute struct {
-	addr      string
-	port      int
-	isMesh    bool
-	directLAN bool
+	addr         string
+	port         int
+	isMesh       bool
+	viaAssistant bool
+	directLAN    bool
 }
 
 // companionRoutes returns addresses that may reach b's Companion in priority order:
 //  1. adb forward of its local socket when the phone is on adb,
-//  2. direct Wi-Fi / LAN TCP to the phone's reported WifiIPv4 or remembered endpoint host (TLS 1.3
-//     with certificate fingerprint pinning and pairing token auth),
-//  3. EasyTier mesh loopback port forwards to its mesh IPv4 at the saved port and candidate
-//     companion.DevicePorts(id).
+//  2. direct proxy-clean Wi-Fi / LAN TCP to the phone's reported WifiIPv4 or remembered endpoint
+//     host (TLS 1.3 with certificate fingerprint pinning and pairing token auth),
+//  3. EasyTier MyGo App Network Assistant overlay endpoints across EasyTier and Tailscale
+//     (resolved by canonical 16-hex NodeID, dialing directly in TUN mode or through reusable
+//     local loopback TCP BridgeForwarders over bridge.OpenSOCKS5 in userspace/non-VPN mode),
+//  4. built-in EasyTier mesh loopback port forwards to its mesh IPv4 at saved/deterministic ports.
 func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBinding) ([]companionRoute, error) {
 	a.mu.Lock()
 	serial := ""
@@ -562,6 +627,13 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 	if b.Port > 0 {
 		ports = append(ports, b.Port)
 	}
+	if b.NodeID != "" {
+		for _, p := range companion.DevicePorts(b.NodeID) {
+			if !slices.Contains(ports, p) {
+				ports = append(ports, p)
+			}
+		}
+	}
 	if _, devID, _, ok := mesh.ParseHostname(b.MeshHost); ok {
 		for _, p := range companion.DevicePorts(devID) {
 			if !slices.Contains(ports, p) {
@@ -573,11 +645,10 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 	if len(ports) > 0 {
 		var hosts []string
 		addLANHost := func(raw string) {
-			ip := net.ParseIP(strings.TrimSpace(raw))
-			if ip.To4() == nil || !ip.IsGlobalUnicast() {
+			if !mesh.IsSafeDirectLANIP(raw) {
 				return
 			}
-			s := ip.String()
+			s := net.ParseIP(strings.TrimSpace(raw)).String()
 			if !slices.Contains(hosts, s) {
 				hosts = append(hosts, s)
 			}
@@ -606,7 +677,83 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 		}
 	}
 
-	// Right after a network starts or restarts, its routes take a moment to list the phone again.
+	// 2b. Authenticated peer-synced direct & overlay AdvertisedEndpoints (LAN, .local,
+	// *.ts.net, *.et.net, *.mygo.internal).
+	seenRoute := make(map[string]bool, len(routes)+len(b.AdvertisedEndpoints))
+	for _, r := range routes {
+		seenRoute[strings.ToLower(r.addr)] = true
+	}
+	addRoute := func(r companionRoute) {
+		key := strings.ToLower(r.addr)
+		if r.addr == "" || seenRoute[key] {
+			return
+		}
+		seenRoute[key] = true
+		routes = append(routes, r)
+	}
+	astSnap := a.assistantSnapshot()
+	var syncedOverlay []string
+	for _, ep := range mesh.SanitizeCachedEndpoints(b.AdvertisedEndpoints) {
+		h, p, ok := mesh.NormalizeDirectTarget(ep)
+		if !ok || p <= 0 {
+			continue
+		}
+		if astSnap.MatchesOverlayEndpoint(ep) {
+			syncedOverlay = append(syncedOverlay, ep)
+			continue
+		}
+		addRoute(companionRoute{
+			addr:      net.JoinHostPort(h, strconv.Itoa(p)),
+			port:      p,
+			directLAN: mesh.IsSafeDirectLANIP(h),
+		})
+	}
+
+	// 3. EasyTier MyGo App Network Assistant (EasyTier + Tailscale, TUN or userspace SOCKS5).
+	assistantAdded := false
+	addAssistantTargets := func(ap mesh.AssistantPhone) {
+		for _, target := range ap.Targets {
+			dialAddr, err := a.assistantTargetAddr(target)
+			if err != nil || dialAddr == "" {
+				continue
+			}
+			p := ap.Port
+			if _, pStr, sErr := net.SplitHostPort(target); sErr == nil {
+				if parsed, aErr := strconv.Atoi(pStr); aErr == nil && parsed > 0 {
+					p = parsed
+				}
+			}
+			addRoute(companionRoute{
+				addr:         dialAddr,
+				port:         p,
+				isMesh:       true,
+				viaAssistant: true,
+			})
+			assistantAdded = true
+		}
+	}
+	if ap, ok := a.assistantPhoneFor(b); ok {
+		addAssistantTargets(ap)
+	}
+	for _, ep := range syncedOverlay {
+		_, p, _ := mesh.NormalizeDirectTarget(ep)
+		if dialAddr, err := a.assistantTargetAddr(ep); err == nil && dialAddr != "" {
+			addRoute(companionRoute{
+				addr:         dialAddr,
+				port:         p,
+				isMesh:       true,
+				viaAssistant: true,
+			})
+		} else {
+			addRoute(companionRoute{
+				addr:   ep,
+				port:   p,
+				isMesh: true,
+			})
+		}
+	}
+
+	// 4. Built-in no_tun EasyTier mesh forwards.
 	if b.MeshHost != "" {
 		id, ip, ok := a.meshPeerIPv4(b.MeshHost)
 		if !ok && len(routes) == 0 {
@@ -627,16 +774,42 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 			}
 		}
 	}
+
+	// 5. In-place legacy upgrade reconciliation: if a remembered v0.3.4 phone has not yet stored
+	// its unified 16-hex NodeID and no direct match succeeded above, probe live Assistant phones
+	// with pinned TLS certificate verification (VerifyConnection rejects mismatches before auth).
+	if !assistantAdded && b.NodeID == "" && b.Fingerprint != "" {
+		snap := a.assistantSnapshot()
+		if snap.Enabled && snap.Available {
+			for _, ap := range snap.Phones(a.deviceID()) {
+				addAssistantTargets(ap)
+			}
+		}
+	}
 	if len(routes) == 0 {
 		return nil, errors.New(L.CompanionNoRoute())
 	}
 	return routes, nil
 }
 
-// isMeshRoute reports whether addr matches one of the active EasyTier loopback port forwards.
+// isMeshRoute reports whether addr traverses an EasyTier MyGo overlay (forwarder or TUN peer) or
+// an active built-in EasyTier loopback port forward.
 func (a *App) isMeshRoute(addr string) bool {
-	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
-	if err != nil || host != "127.0.0.1" {
+	trimmed := strings.TrimSpace(addr)
+	a.rt.coreMu.Lock()
+	fwd := a.rt.assistantFwd
+	a.rt.coreMu.Unlock()
+	if fwd != nil && fwd.OwnsAddr(trimmed) {
+		return true
+	}
+	host, portStr, err := net.SplitHostPort(trimmed)
+	if err != nil {
+		return false
+	}
+	if host != "127.0.0.1" {
+		if a.assistantSnapshot().HasPeerIP(&net.TCPAddr{IP: net.ParseIP(host)}) {
+			return true
+		}
 		return false
 	}
 	a.rt.coreMu.Lock()
@@ -676,7 +849,8 @@ func (a *App) findCompanion(ctx context.Context, hash string, b CompanionBinding
 			c, dErr := companion.Dial(dctx, r.addr, tok, b.Fingerprint)
 			cancel()
 			if dErr == nil {
-				a.noteCompanionRoute(hash, b, r, c.PeerInfo().MeshHost)
+				a.noteCompanionRoute(hash, b, r, c.PeerInfo().NodeID, c.PeerInfo().MeshHost)
+				a.syncCompanionEndpoints(hash, b, c.PeerInfo().AdvertisedEndpoints)
 				a.mu.Lock()
 				current := a.samePairingLocked(hash, b)
 				a.mu.Unlock()
@@ -686,10 +860,10 @@ func (a *App) findCompanion(ctx context.Context, hash string, b CompanionBinding
 				}
 				return c, r.addr, nil
 			}
-			if errors.Is(dErr, companion.ErrFingerprint) && !r.directLAN {
+			if errors.Is(dErr, companion.ErrFingerprint) && !r.directLAN && !r.viaAssistant {
 				return nil, "", dErr
 			}
-			// A DHCP address may have changed owners. Keep checking the pin on each other route.
+			// A DHCP address or legacy reconciliation probe may belong to another peer; keep checking.
 			if r.directLAN {
 				skipLAN[r.addr] = true
 			}
@@ -850,9 +1024,9 @@ func (a *App) syncCompanion(d DiscoveredDevice) {
 		return
 	}
 	defer c.Close()
-	if peer := c.PeerInfo(); peer.CertFingerprint != "" || peer.MeshHost != "" {
+	if peer := c.PeerInfo(); peer.CertFingerprint != "" || peer.NodeID != "" || peer.MeshHost != "" {
 		a.update(func() {
-			if a.mergeMeshRememberedLocked(d.HardwareHash, peer.CertFingerprint, peer.MeshHost) {
+			if a.mergeMeshRememberedLocked(d.HardwareHash, peer.CertFingerprint, peer.NodeID, peer.MeshHost) {
 				a.saveDevicesLocked()
 			}
 		})
@@ -1131,7 +1305,7 @@ func (a *App) verifyWirelessReplacement(probe context.Context, r RememberedDevic
 		}
 		live, err := c.GetStatus(dctx)
 		done()
-		if err != nil || !a.noteCompanionRoute(hash, *r.Companion, route, c.PeerInfo().MeshHost) || !independentScreenReady(live) || !c.PeerInfo().Permissions.ScreenShare {
+		if err != nil || !a.noteCompanionRoute(hash, *r.Companion, route, c.PeerInfo().NodeID, c.PeerInfo().MeshHost) || !independentScreenReady(live) || !c.PeerInfo().Permissions.ScreenShare {
 			c.Close()
 			continue
 		}
@@ -1495,6 +1669,9 @@ func (a *App) checkCompanionHealthOnce(ctx context.Context, r RememberedDevice) 
 		}
 	}
 	a.mu.Unlock()
+	if len(st.AdvertisedEndpoints) > 0 {
+		a.syncCompanionEndpoints(r.HardwareHash, *r.Companion, st.AdvertisedEndpoints)
+	}
 	if changed {
 		a.refreshViews()
 	}
@@ -1679,7 +1856,7 @@ func (a *App) adoptMeshCompanion(ctx context.Context, client *adb.Client, d Disc
 			peer := c.PeerInfo()
 			_ = c.Close()
 			a.update(func() {
-				if a.mergeMeshRememberedLocked(d.HardwareHash, peer.CertFingerprint, peer.MeshHost) {
+				if a.mergeMeshRememberedLocked(d.HardwareHash, peer.CertFingerprint, peer.NodeID, peer.MeshHost) {
 					a.saveDevicesLocked()
 				}
 			})

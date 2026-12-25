@@ -28,6 +28,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/YuanZhe-99/MyGo-Network/netaddr"
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 )
 
 // Handler supplies device callbacks invoked by the authenticated TLS Companion Server.
@@ -36,8 +39,18 @@ type Handler struct {
 	// when pairing still matches after the Companion restarts; nil draws a new one.
 	Identity       *tls.Certificate
 	GetPermissions func() Permissions
+	// NodeID returns the phone's canonical 16-hex MyGo NodeID; nil when unavailable.
+	NodeID func() string
 	// MeshHost returns the EasyTier hostname the phone joins networks under; nil for none.
 	MeshHost func() string
+	// IsTrustedPairPeer optionally reports whether a remote TCP address belongs to a verified
+	// App Network Assistant overlay peer (Tailscale or EasyTier) permitted to request TLS SAS pairing.
+	IsTrustedPairPeer func(net.Addr) bool
+	// AdvertisedEndpoints optionally returns proxy-clean connectable host:port endpoints for this
+	// Companion (LAN, .local, *.ts.net, *.et.net, *.mygo.internal), shared strictly after auth.
+	AdvertisedEndpoints func() []string
+	// OnPeerEndpoints optionally receives proxy-clean endpoints shared by an authenticated PC.
+	OnPeerEndpoints func(computerID string, endpoints []string)
 	// GetIdentity optionally supplies the phone's user-facing name, manufacturer, and brand for
 	// AuthResponse and PairResponse so mesh-first pairings render proper device metadata at once.
 	GetIdentity         func() (deviceName, manufacturer, brand string)
@@ -300,15 +313,38 @@ func (s *Server) Serve(ctx context.Context) error {
 	return first
 }
 
+// ServeBridgeListener wraps rawLn (for example bridge.Client.ListenInbound in Android non-VPN
+// userspace mode) in TLS 1.3 and serves authenticated Companion and verified-overlay pairing
+// connections until ctx ends or rawLn closes, without closing the Server's primary listeners.
+func (s *Server) ServeBridgeListener(ctx context.Context, rawLn net.Listener) error {
+	if rawLn == nil {
+		return errors.New("companion bridge listener is nil")
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{s.cert},
+	}
+	ln := tls.NewListener(rawLn, cfg)
+	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stop()
+	return s.acceptTrusted(ctx, ln, true)
+}
+
 // accept serves connections from ln until it is closed.
 func (s *Server) accept(ctx context.Context, ln net.Listener) error {
+	return s.acceptTrusted(ctx, ln, false)
+}
+
+// acceptTrusted serves connections from ln, marking connections accepted from a verified
+// App Network Assistant inbound channel with trustedOverlay=true.
+func (s *Server) acceptTrusted(ctx context.Context, ln net.Listener, trustedOverlay bool) error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			s.mu.Lock()
 			closed := s.closed
 			s.mu.Unlock()
-			if closed || errors.Is(err, net.ErrClosed) {
+			if closed || errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
 				return nil
 			}
 			return err
@@ -328,7 +364,7 @@ func (s *Server) accept(ctx context.Context, ln net.Listener) error {
 		go func(c net.Conn) {
 			defer s.wg.Done()
 			defer func() { s.mu.Lock(); delete(s.clients, c); s.mu.Unlock() }()
-			s.handleConn(ctx, c)
+			s.handleConn(ctx, c, trustedOverlay)
 		}(conn)
 	}
 }
@@ -397,6 +433,16 @@ func (s *Server) RotateToken() (string, error) {
 	s.token = tok
 	s.mu.Unlock()
 	return tok, nil
+}
+
+// nodeIDHex is the phone's canonical 16-hex NodeID from the handler, "" when unavailable.
+func (s *Server) nodeIDHex() string {
+	if s.handler.NodeID != nil {
+		if id, err := nodeid.Parse(s.handler.NodeID()); err == nil {
+			return id.Hex()
+		}
+	}
+	return ""
 }
 
 // meshHost is the phone's EasyTier hostname from the handler, "" when it has none.
@@ -494,7 +540,7 @@ func (s *Server) clearAuthFailures(ipKey string) {
 	s.mu.Unlock()
 }
 
-func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
+func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay bool) {
 	defer conn.Close()
 	if s.unauthSem != nil {
 		timer := time.NewTimer(2 * time.Second)
@@ -531,7 +577,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	}
 	var authEnv Envelope
 	if uErr := json.Unmarshal(firstLine, &authEnv); uErr == nil && authEnv.Type == "pair.request" {
-		s.handlePair(conn, enc, authEnv)
+		s.handlePair(conn, enc, authEnv, trustedOverlay)
 		return
 	}
 	if authEnv.Type != "auth" {
@@ -564,19 +610,28 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	s.clearAuthFailures(ipKey)
 	releaseUnauth()
 	_ = conn.SetDeadline(time.Time{})
+	if s.handler.OnPeerEndpoints != nil && len(authReq.AdvertisedEndpoints) > 0 {
+		peerID := strings.TrimSpace(authReq.NodeID)
+		if peerID == "" {
+			peerID = strings.TrimSpace(authReq.ComputerID)
+		}
+		s.handler.OnPeerEndpoints(peerID, append([]string(nil), authReq.AdvertisedEndpoints...))
+	}
 	devName, maker, brand := s.identityExtras()
 	_ = writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{
-		OK:              true,
-		FileChunks:      s.handler.OnFilePush != nil,
-		DeviceModel:     s.model,
-		DeviceName:      devName,
-		Manufacturer:    maker,
-		Brand:           brand,
-		AndroidRelease:  s.androidRel,
-		SDKInt:          s.sdkInt,
-		CertFingerprint: s.fingerprint,
-		Permissions:     s.permissions(),
-		MeshHost:        s.meshHost(),
+		OK:                  true,
+		FileChunks:          s.handler.OnFilePush != nil,
+		DeviceModel:         s.model,
+		DeviceName:          devName,
+		Manufacturer:        maker,
+		Brand:               brand,
+		AndroidRelease:      s.androidRel,
+		SDKInt:              s.sdkInt,
+		CertFingerprint:     s.fingerprint,
+		Permissions:         s.permissions(),
+		NodeID:              s.nodeIDHex(),
+		MeshHost:            s.meshHost(),
+		AdvertisedEndpoints: s.advertisedEndpoints(),
 	}, "")
 
 	for {
@@ -650,6 +705,9 @@ func (s *Server) dispatch(env Envelope) Envelope {
 			st.WirelessADBPort = 0
 			st.WirelessADBPairPort = 0
 			st.WifiIPv4 = ""
+		}
+		if len(st.AdvertisedEndpoints) == 0 {
+			st.AdvertisedEndpoints = s.advertisedEndpoints()
 		}
 		return mustEnvelope(env.ID, "status.res", st)
 
@@ -914,11 +972,18 @@ func Dial(ctx context.Context, addr, token, expectedFingerprint string) (*Client
 		enc:  json.NewEncoder(tlsConn),
 	}
 	var authRes AuthResponse
+	cid := clientID()
+	nid := ""
+	if parsed, err := nodeid.Parse(cid); err == nil {
+		nid = parsed.Hex()
+	}
 	if err := c.call(ctx, "auth", AuthRequest{
-		Token:           strings.TrimSpace(token),
-		ClientName:      clientName(),
-		ComputerID:      clientID(),
-		ProtocolVersion: ProtocolVersion,
+		Token:               strings.TrimSpace(token),
+		ClientName:          clientName(),
+		ComputerID:          cid,
+		NodeID:              nid,
+		AdvertisedEndpoints: localEndpoints(),
+		ProtocolVersion:     ProtocolVersion,
 	}, &authRes); err != nil {
 		_ = tlsConn.Close()
 		return nil, err
@@ -1069,16 +1134,25 @@ func DerivePairSAS(cs tls.ConnectionState, certDER []byte) (string, error) {
 	return fmt.Sprintf("%06d", n), nil
 }
 
-// handlePair answers a `pair.request` frame: only over a verified local socket or loopback
-// (`adb forward` / mesh forward), respecting pairing cooldowns and optional TLS SAS binding
-// (`INV-07`, `INV-09`), then returns the pairing token and certificate fingerprint once allowed.
-func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope) {
+// handlePair answers a `pair.request` frame over:
+//   - a verified local socket or loopback (`adb forward` / embedded mesh forward),
+//   - a verified App Network Assistant / overlay peer (`trustedOverlay` via bridge.ListenInbound
+//     or `Handler.IsTrustedPairPeer`), or
+//   - a private RFC 1918 / ULA LAN peer (excluding Fake-IPs, sentinels, and carrier CGNAT).
+//
+// Security (`INV-07`, `INV-09`): public WAN, carrier CGNAT, Fake-IP, and sentinel sources are
+// rejected; every non-local pairing requires TLS 1.3 session-bound `UseSAS: true` (`DerivePairSAS`),
+// 3-choice confirmation on the phone, and failure cooldown throttling.
+func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope, trustedOverlay bool) {
 	rawConn := conn
 	if tc, ok := conn.(*tls.Conn); ok {
 		rawConn = tc.NetConn()
 	}
-	if !isLocal(conn.RemoteAddr()) || !verifyLocalPeerCred(rawConn) {
-		_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "pairing requests are only accepted over local adb or mesh loopback"})
+	localOK := isLocal(conn.RemoteAddr()) && verifyLocalPeerCred(rawConn)
+	overlayOK := trustedOverlay || (s.handler.IsTrustedPairPeer != nil && s.handler.IsTrustedPairPeer(conn.RemoteAddr()))
+	lanOK := isPrivateLAN(conn.RemoteAddr())
+	if !localOK && !overlayOK && !lanOK {
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "pairing requests are only accepted over local adb, verified overlay, or private LAN"})
 		return
 	}
 	now := time.Now()
@@ -1096,6 +1170,14 @@ func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope) {
 	}
 	req.ClientName = SanitizeClientName(req.ClientName)
 	req.ComputerID = SanitizeComputerID(req.ComputerID)
+	if parsed, err := nodeid.Parse(req.NodeID); err == nil {
+		req.NodeID = parsed.Hex()
+		if req.ComputerID == "" {
+			req.ComputerID = req.NodeID
+		}
+	} else {
+		req.NodeID = ""
+	}
 	req.Code = strings.TrimSpace(req.Code)
 
 	recordPairFailure := func() {
@@ -1109,6 +1191,13 @@ func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope) {
 			s.pairCooldownUntil = time.Now().Add(d)
 		}
 		s.mu.Unlock()
+	}
+
+	// Non-local pairing (verified overlay or private LAN) strictly requires TLS 1.3 + SAS binding.
+	if !localOK && !req.UseSAS {
+		recordPairFailure()
+		_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "TLS session-bound pairing (SAS) is required over network routes"})
+		return
 	}
 
 	if tc, ok := conn.(*tls.Conn); ok && len(s.cert.Certificate) > 0 {
@@ -1125,10 +1214,12 @@ func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope) {
 			_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "invalid pairing code"})
 			return
 		}
-	} else if !ValidPairCode(req.Code) {
-		recordPairFailure()
-		_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "invalid pairing code"})
-		return
+	} else {
+		if !localOK || !ValidPairCode(req.Code) {
+			recordPairFailure()
+			_ = enc.Encode(Envelope{ID: env.ID, Type: "pair.res", Error: "invalid pairing code"})
+			return
+		}
 	}
 
 	_, secured := conn.(*tls.Conn)
@@ -1176,17 +1267,19 @@ func (s *Server) handlePair(conn net.Conn, enc *json.Encoder, env Envelope) {
 		initStatus = &st
 	}
 	_ = writeEnvelope(enc, env.ID, "pair.res", PairResponse{
-		Token:           tok,
-		CertFingerprint: s.fingerprint,
-		Port:            s.tcpPort(),
-		Model:           s.model,
-		DeviceName:      devName,
-		Manufacturer:    maker,
-		Brand:           brand,
-		AndroidRelease:  s.androidRel,
-		SDKInt:          s.sdkInt,
-		MeshHost:        s.meshHost(),
-		Status:          initStatus,
+		Token:               tok,
+		CertFingerprint:     s.fingerprint,
+		Port:                s.tcpPort(),
+		Model:               s.model,
+		DeviceName:          devName,
+		Manufacturer:        maker,
+		Brand:               brand,
+		AndroidRelease:      s.androidRel,
+		SDKInt:              s.sdkInt,
+		NodeID:              s.nodeIDHex(),
+		MeshHost:            s.meshHost(),
+		AdvertisedEndpoints: s.advertisedEndpoints(),
+		Status:              initStatus,
 	}, "")
 }
 
@@ -1234,10 +1327,16 @@ func RequestPairingSAS(ctx context.Context, addr, clientName string, onCode func
 	sc := bufio.NewScanner(conn)
 	c := &Client{conn: conn, sc: sc, enc: json.NewEncoder(conn)}
 	var res PairResponse
+	cid := clientID()
+	nid := ""
+	if parsed, err := nodeid.Parse(cid); err == nil {
+		nid = parsed.Hex()
+	}
 	if err := c.call(ctx, "pair.request", PairRequest{
 		ClientName: SanitizeClientName(clientName),
 		Code:       code,
-		ComputerID: clientID(),
+		ComputerID: cid,
+		NodeID:     nid,
 		UseSAS:     true,
 	}, &res); err != nil {
 		return PairResponse{}, err
@@ -1278,10 +1377,16 @@ func RequestPairing(ctx context.Context, addr, clientName, code string) (PairRes
 	sc := bufio.NewScanner(conn)
 	c := &Client{conn: conn, sc: sc, enc: json.NewEncoder(conn)}
 	var res PairResponse
+	cid := clientID()
+	nid := ""
+	if parsed, err := nodeid.Parse(cid); err == nil {
+		nid = parsed.Hex()
+	}
 	if err := c.call(ctx, "pair.request", PairRequest{
 		ClientName: SanitizeClientName(clientName),
 		Code:       strings.TrimSpace(code),
-		ComputerID: clientID(),
+		ComputerID: cid,
+		NodeID:     nid,
 	}, &res); err != nil {
 		return PairResponse{}, err
 	}
@@ -1355,11 +1460,49 @@ func (c *Client) call(ctx context.Context, typ string, payload any, dst any) err
 // isLocal reports whether a peer reached the server over the local socket or loopback, which is
 // how `adb forward` delivers it.
 func isLocal(a net.Addr) bool {
+	if a == nil {
+		return false
+	}
 	if a.Network() == "unix" {
 		return true
 	}
 	ap, err := netip.ParseAddrPort(a.String())
 	return err == nil && ap.Addr().Unmap().IsLoopback()
+}
+
+var fusionULA = netip.MustParsePrefix("fd4d:7947:6f00::/48")
+
+// isPrivateLAN reports whether a is an RFC 1918 or non-Fusion IPv6 ULA private LAN peer,
+// explicitly rejecting proxy Fake-IPs (198.18.0.0/15), cellular CGNAT (100.64.0.0/10), EasyTier
+// MyGo Fusion sentinels (100.100.100.x, fd4d:7947:6f00::/48), loopback, link-local, and WAN (`INV-07`).
+func isPrivateLAN(a net.Addr) bool {
+	if a == nil || a.Network() == "unix" {
+		return false
+	}
+	ap, err := netip.ParseAddrPort(a.String())
+	if err != nil {
+		return false
+	}
+	addr := ap.Addr().Unmap()
+	if addr.Is6() && fusionULA.Contains(addr) {
+		return false
+	}
+	ip := net.IP(addr.AsSlice())
+	if ip == nil || ip.IsLoopback() || !ip.IsPrivate() {
+		return false
+	}
+	return !netaddr.IsInvalidProxyOrReservedIP(ip) && !netaddr.IsCGNATIP(ip)
+}
+
+func (s *Server) advertisedEndpoints() []string {
+	if s.handler.AdvertisedEndpoints == nil {
+		return nil
+	}
+	eps := s.handler.AdvertisedEndpoints()
+	if len(eps) == 0 {
+		return nil
+	}
+	return append([]string(nil), eps...)
 }
 
 // tcpPort returns the port of the server's TCP listener, or 0 without one.
@@ -1914,7 +2057,8 @@ func (s *Server) issueToken(req PairRequest) (string, error) {
 // self is how this process introduces itself to Companions (SetClient).
 var self struct {
 	sync.Mutex
-	id, name string
+	id, name    string
+	endpointsFn func() []string
 }
 
 // SetClient sets the id and name this computer gives Companions when it pairs and connects, so a
@@ -1923,6 +2067,28 @@ func SetClient(id, name string) {
 	self.Lock()
 	self.id, self.name = id, name
 	self.Unlock()
+}
+
+// SetLocalEndpointsProvider configures a callback returning this desktop's proxy-clean
+// AdvertisedEndpoints for authenticated AuthRequest frames.
+func SetLocalEndpointsProvider(fn func() []string) {
+	self.Lock()
+	self.endpointsFn = fn
+	self.Unlock()
+}
+
+func localEndpoints() []string {
+	self.Lock()
+	fn := self.endpointsFn
+	self.Unlock()
+	if fn == nil {
+		return nil
+	}
+	eps := fn()
+	if len(eps) == 0 {
+		return nil
+	}
+	return append([]string(nil), eps...)
 }
 
 func clientID() string {

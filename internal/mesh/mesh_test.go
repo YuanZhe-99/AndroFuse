@@ -166,8 +166,22 @@ func TestHostnameRoundTrip(t *testing.T) {
 			t.Errorf("ParseHostname(%q) took it for an AndroFuse device", other)
 		}
 	}
-	if a, b := NewDeviceID(), NewDeviceID(); len(a) != 8 || a == b {
-		t.Fatalf("NewDeviceID = %q, %q", a, b)
+	if id := LocalDeviceID(); !IsUnifiedNodeID(id) {
+		t.Fatalf("LocalDeviceID = %q, want canonical 16-hex NodeID", id)
+	}
+	if fmtID := FormatNodeID("0123456789abcdef"); fmtID != "0123 4567 89ab cdef" {
+		t.Fatalf("FormatNodeID = %q", fmtID)
+	}
+	// Unified 16-hex NodeID hostname must fit within EasyTier's 32-byte UTF-8 limit without splitting CJK runes.
+	longCJK := Hostname(KindPhone, "0123456789abcdef", "折叠屏手机测试设备名字很长")
+	if len(longCJK) > MaxHostnameBytes {
+		t.Fatalf("CJK Hostname exceeds 32 UTF-8 bytes: %d (%q)", len(longCJK), longCJK)
+	}
+	if kind, id, name, ok := ParseHostname(longCJK); !ok || kind != KindPhone || id != "0123456789abcdef" || name == "" {
+		t.Fatalf("ParseHostname(%q) = %q %q %q %v", longCJK, kind, id, name, ok)
+	}
+	if !SameDevice(longCJK, Hostname(KindPhone, "0123456789abcdef", "Renamed")) {
+		t.Fatal("SameDevice failed for unified 16-hex NodeID")
 	}
 }
 

@@ -11,18 +11,22 @@ import (
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 )
 
-// PairedComputer is one computer paired with this phone: its own id (the id in its mesh
-// hostname) and name, a name given here, the SHA-256 of its token (the token itself is kept only
-// by that computer), and when it paired and last connected.
+// PairedComputer is one computer paired with this phone: its own id (canonical 16-hex NodeID,
+// or legacy 8-hex id upgraded in-place on next auth), its name, a local alias, the SHA-256 of
+// its token (the token itself is kept only by that computer), synced endpoints, and timestamps.
 type PairedComputer struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Alias     string    `json:"alias,omitempty"`
-	TokenHash string    `json:"token_hash"`
-	PairedAt  time.Time `json:"paired_at"`
-	LastSeen  time.Time `json:"last_seen,omitempty"`
+	ID                  string    `json:"id"`
+	NodeID              string    `json:"node_id,omitempty"`
+	Name                string    `json:"name"`
+	Alias               string    `json:"alias,omitempty"`
+	TokenHash           string    `json:"token_hash"`
+	AdvertisedEndpoints []string  `json:"advertised_endpoints,omitempty"`
+	PairedAt            time.Time `json:"paired_at"`
+	LastSeen            time.Time `json:"last_seen,omitempty"`
 }
 
 // shownName is what the phone calls c: the name given here, else the computer's own.
@@ -48,6 +52,15 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 		return "", err
 	}
 	id := strings.TrimSpace(req.ComputerID)
+	nid := ""
+	if parsed, pErr := nodeid.Parse(req.NodeID); pErr == nil {
+		nid = parsed.Hex()
+	} else if parsed, pErr := nodeid.Parse(id); pErr == nil {
+		nid = parsed.Hex()
+	}
+	if nid != "" {
+		id = nid
+	}
 	if id == "" {
 		id = "name:" + strings.TrimSpace(req.ClientName) // a computer from before computer ids
 	}
@@ -56,14 +69,17 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 	alias := ""
 	var retired string
 	h.cfg.Computers = slices.DeleteFunc(h.cfg.Computers, func(c PairedComputer) bool {
-		if c.ID == id {
-			alias = c.Alias // pairing again keeps the name given here
+		match := c.ID == id || (nid != "" && (c.NodeID == nid || c.ID == nid))
+		if match {
+			if alias == "" {
+				alias = c.Alias // pairing again keeps the name given here
+			}
 			retired = c.TokenHash
 			return true
 		}
 		return false
 	})
-	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, Name: strings.TrimSpace(req.ClientName), Alias: alias, TokenHash: tokenHash(tok), PairedAt: now, LastSeen: now})
+	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, NodeID: nid, Name: strings.TrimSpace(req.ClientName), Alias: alias, TokenHash: tokenHash(tok), PairedAt: now, LastSeen: now})
 	if req.ScreenOff && req.UseSAS && h.cfg.Permissions.ScreenShare {
 		h.cfg.RevokeWindows = false
 		h.windowConsent = tokenHash(tok)
@@ -156,6 +172,19 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 		if name := strings.TrimSpace(req.ClientName); name != "" && name != c.Name {
 			c.Name, save = name, true
 		}
+		// Smoothly upgrade an already-paired PC's legacy 8-hex/name ID to its canonical 16-hex NodeID
+		// in place upon verified token authentication, without requiring re-pairing.
+		nid := ""
+		if parsed, pErr := nodeid.Parse(req.NodeID); pErr == nil {
+			nid = parsed.Hex()
+		} else if parsed, pErr := nodeid.Parse(req.ComputerID); pErr == nil {
+			nid = parsed.Hex()
+		}
+		if nid != "" && (c.NodeID != nid || c.ID != nid) {
+			c.NodeID = nid
+			c.ID = nid
+			save = true
+		}
 		c.LastSeen = now
 		if save {
 			h.saveConfigLocked()
@@ -167,13 +196,45 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 		return false
 	}
 	id := strings.TrimSpace(req.ComputerID)
+	nid := ""
+	if parsed, pErr := nodeid.Parse(req.NodeID); pErr == nil {
+		nid = parsed.Hex()
+	} else if parsed, pErr := nodeid.Parse(id); pErr == nil {
+		nid = parsed.Hex()
+	}
+	if nid != "" {
+		id = nid
+	}
 	if id == "" {
 		id = "name:" + strings.TrimSpace(req.ClientName)
 	}
-	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, Name: strings.TrimSpace(req.ClientName), TokenHash: hash, PairedAt: now, LastSeen: now})
+	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, NodeID: nid, Name: strings.TrimSpace(req.ClientName), TokenHash: hash, PairedAt: now, LastSeen: now})
 	h.saveConfigLocked()
 	go h.notify()
 	return true
+}
+
+// noteComputerEndpoints stores proxy-clean endpoints shared by an authenticated PC, filtering
+// out invalid/Fake-IP/sentinel/bare-zone entries and this phone's own addresses.
+func (h *Host) noteComputerEndpoints(computerID string, raw []string) {
+	id := strings.TrimSpace(computerID)
+	if id == "" || len(raw) == 0 {
+		return
+	}
+	clean := mesh.FilterPeerEndpoints(raw, h.DetectedLocalAddresses())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.cfg.Computers {
+		c := &h.cfg.Computers[i]
+		if c.ID != id && (c.NodeID == "" || !strings.EqualFold(c.NodeID, id)) {
+			continue
+		}
+		if !mesh.EqualEndpointLists(c.AdvertisedEndpoints, clean) {
+			c.AdvertisedEndpoints = clean
+			h.saveConfigLocked()
+		}
+		return
+	}
 }
 
 // Computers returns the paired computers, most recently connected first.

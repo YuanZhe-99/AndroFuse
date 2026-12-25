@@ -753,7 +753,8 @@ func (a *App) wizardMeshTab(k tokens) {
 	ui.Text(L.WizardTabMeshSub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 	a.wizardStepRow(k, "wiz-mesh-1", 1, L.WizardMeshStep1Title(), L.WizardMeshStep1Sub())
 	peers := a.othersInNetworks()
-	hasNets := len(a.networks()) > 0
+	ast := a.assistantSnapshot()
+	hasNets := len(a.networks()) > 0 || (ast.Enabled && ast.Available && len(ast.SharedNetworks) > 0)
 
 	if len(peers) == 0 {
 		ui.Column().Key("wiz-mesh-empty").Style(style.Width(style.Fill), style.Padding(14), style.Gap(10), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
@@ -775,8 +776,14 @@ func (a *App) wizardMeshTab(k tokens) {
 
 	for _, p := range peers {
 		p := p
-		_, devID, _, _ := mesh.ParseHostname(p.Peer)
+		devID := p.NodeID
+		if devID == "" {
+			_, devID, _, _ = mesh.ParseHostname(p.Peer)
+		}
 		key := "wiz-mesh-p-" + p.Peer
+		if p.ViaAssistant && devID != "" {
+			key = "wiz-mesh-ast-" + devID
+		}
 		ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(8), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
 				phoneAvatar(avatarSmall, phoneLogo(p.Name), nil, p.Name)

@@ -1,5 +1,23 @@
 # Version History
 
+## v0.4.0 (2026-12-25)
+
+- **Unified 4×4 `NodeID` Across Windows PC & Android Companion**:
+  - Replaced random 8-hex mesh device IDs with the deterministic unified **`4×4` `NodeID`** (`16-hex` canonical, formatted `xxxx xxxx xxxx xxxx`) from `MyGo-Network/nodeid` across `internal/mesh`, `internal/adb`, `internal/companion`, `internal/localapi`, `internal/androidbridge`, `internal/androidhost`, and `internal/gui`.
+  - Kept `mesh.Hostname` strictly within EasyTier's 32-byte UTF-8 limit without splitting multi-byte runes (`AF-p-<16hex>` + trimmed name) while `mesh.ParseHostname` and `mesh.SameDevice` continue accepting legacy 8-hex IDs from `<= v0.3.4` peers.
+  - Smoothly reconciled existing paired phones and PCs (`UnifiedDevice`, `CompanionBinding`, `PairedComputer`, TLS cert fingerprints, and legacy listen ports) in place so upgrading from `v0.3.4` requires zero re-pairing.
+- **Android Companion Native Bridge (`internal/androidbridge` & `internal/androidcore`)**:
+  - Added `MyGoCertAllowlist.kt` (verified official SHA-256 certificate allowlist), `MyGoIdentityProvider.kt` (exported `${applicationId}.mygo.netid` ContentProvider, dual discovery via `queryIntentContentProviders` + `GET_PROVIDERS`, lock-free IPC with `Binder.clearCallingIdentity()`, bidirectional `Earliest-Timestamp Wins` consensus bound to local `selfAndroidId`, `onConverged` push, and `onActivityResumed` refresh), `MyGoBridgeClient.kt` (Binder `Os.socketpair` FD IPC to `com.yuanzhe.easytiermygo.BridgeService`), `MyGoNetworkSnapshot.kt` (`ConnectivityManager` snapshots for Android 11+ `targetSdk 36`), and `<queries>` manifest declarations.
+  - Wired `nodeid.RegisterAndroidProvider`, `bridge.RegisterPlatformDialer`, `netaddr.RegisterInterfaceProvider`, and live runtime `NodeID` hot-update (`Host.OnNodeIDConverged`) without restarting the Companion.
+- **EasyTier MyGo App Network Assistant, `arbitrator` Deduplication, Tailscale Synergy & Unified 3-Channel Networking**:
+  - Integrated `MyGo-Network/bridge` and `MyGo-Network/arbitrator` (`UseAppAssistant`, default `true` on both PC and Android): registers service `"androfuse"` (`AppID: "com.yuanzhe.androfuse"`), acquires `"androfuse-session"` / `"androfuse-standby"` leases while active, and pauses duplicate built-in `androfuse-core` EasyTier instances matching an active EasyTier MyGo `PublicNetID` with automatic 3-second disconnect debounce fallback.
+  - Enabled seamless wireless **Samsung DeX, independent app windows, screen mirroring, audio, clipboard, and Companion file sharing** over **EasyTier MyGo's EasyTier AND Tailscale** networks across both kernel TUN and userspace/Android non-VPN Clash-coexistence modes via `mesh.BridgeForwarder` (`127.0.0.1:<ephemeral>` -> `bridge.OpenSOCKS5`) and `Server.ServeBridgeListener` (`bridge.ListenInbound`).
+  - Added direct connection by IP / hostname (`.local`, `*.ts.net`, `*.et.net`, `*.mygo.internal`) / URL (`http://`, `https://`, `tcp://`, `tls://`, `androfuse://`) and 4×4 `NodeID`, automatic post-authentication exchange of proxy-clean `AdvertisedEndpoints` (filtering Fake-IP `198.18.0.0/15`, cellular CGNAT, localized Hyper-V switches, EasyTier Fusion sentinels `100.100.100.x` / `fd4d:7947:6f00::/48`, bare DNS zone suffixes, and self IPs, while still broadcasting universal Tailscale/EasyTier IPs and FQDNs for asymmetric standalone peers), and active purging of stale cached invalid endpoints on load.
+  - Updated `Server.handlePair` to accept verified Assistant/overlay and private LAN peers with mandatory TLS 1.3 `UseSAS: true` session binding while strictly rejecting Fake-IPs, unverified carrier CGNAT, Fusion sentinels, and public WAN addresses.
+- **Windows PC & Android Companion Network UI + Localization**:
+  - Added unified 4×4 `NodeID` display with Copy button, **Connect via EasyTier MyGo App Network Assistant** toggle, live status pill, Android non-VPN coexistence indicator, shared EasyTier & Tailscale networks list, per-network **Managed by EasyTier MyGo** badge, and read-only proxy-clean detected local address chips across English and Simplified Chinese (`705` messages).
+- **Checked Upstreams**: Go `1.27.5` / MyGo `v1.0.0-beta.16` / MyGo-UI `v0.1.2` / MyGo-Helper `v0.1.1` / MyGo-Network `v0.1.4` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1` (`2026-12-25`).
+
 ## v0.3.4 (2026-12-24)
 
 - **ADB ↔ Companion Enhanced Mode Feature Alignment (Daemon Protocol 5)**:

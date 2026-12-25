@@ -8193,3 +8193,303 @@ func RouteUSBWithEnhanced() string {
 func (msgs Messages) RouteUSBWithEnhanced() string {
 	return Catalog.Format(msgs.locale, "RouteUSBWithEnhanced", nil)
 }
+
+// NetThisDevice says "This device"
+// in the language the app shows.
+func NetThisDevice() string {
+	return Catalog.Say("NetThisDevice", nil)
+}
+
+// NetThisDevice says "This device"
+// in the language of msgs.
+func (msgs Messages) NetThisDevice() string {
+	return Catalog.Format(msgs.locale, "NetThisDevice", nil)
+}
+
+// NetNodeIDLabel says "Unified NodeID"
+// in the language the app shows.
+func NetNodeIDLabel() string {
+	return Catalog.Say("NetNodeIDLabel", nil)
+}
+
+// NetNodeIDLabel says "Unified NodeID"
+// in the language of msgs.
+func (msgs Messages) NetNodeIDLabel() string {
+	return Catalog.Format(msgs.locale, "NetNodeIDLabel", nil)
+}
+
+// NetNodeIDSub says "Shared 4x4 device ID used across EasyTier MyGo, Tailscale, and AndroFuse networks."
+// in the language the app shows.
+func NetNodeIDSub() string {
+	return Catalog.Say("NetNodeIDSub", nil)
+}
+
+// NetNodeIDSub says "Shared 4x4 device ID used across EasyTier MyGo, Tailscale, and AndroFuse networks."
+// in the language of msgs.
+func (msgs Messages) NetNodeIDSub() string {
+	return Catalog.Format(msgs.locale, "NetNodeIDSub", nil)
+}
+
+// NetNodeIDPending says "Detecting…"
+// in the language the app shows.
+func NetNodeIDPending() string {
+	return Catalog.Say("NetNodeIDPending", nil)
+}
+
+// NetNodeIDPending says "Detecting…"
+// in the language of msgs.
+func (msgs Messages) NetNodeIDPending() string {
+	return Catalog.Format(msgs.locale, "NetNodeIDPending", nil)
+}
+
+// NetAssistantSection says "App Network Assistant"
+// in the language the app shows.
+func NetAssistantSection() string {
+	return Catalog.Say("NetAssistantSection", nil)
+}
+
+// NetAssistantSection says "App Network Assistant"
+// in the language of msgs.
+func (msgs Messages) NetAssistantSection() string {
+	return Catalog.Format(msgs.locale, "NetAssistantSection", nil)
+}
+
+// NetAssistantToggle says "Connect via EasyTier MyGo App Network Assistant"
+// in the language the app shows.
+func NetAssistantToggle() string {
+	return Catalog.Say("NetAssistantToggle", nil)
+}
+
+// NetAssistantToggle says "Connect via EasyTier MyGo App Network Assistant"
+// in the language of msgs.
+func (msgs Messages) NetAssistantToggle() string {
+	return Catalog.Format(msgs.locale, "NetAssistantToggle", nil)
+}
+
+// NetAssistantToggleSub says "Reuse EasyTier MyGo's shared EasyTier and Tailscale networks without running duplicate P2P tunnels."
+// in the language the app shows.
+func NetAssistantToggleSub() string {
+	return Catalog.Say("NetAssistantToggleSub", nil)
+}
+
+// NetAssistantToggleSub says "Reuse EasyTier MyGo's shared EasyTier and Tailscale networks without running duplicate P2P tunnels."
+// in the language of msgs.
+func (msgs Messages) NetAssistantToggleSub() string {
+	return Catalog.Format(msgs.locale, "NetAssistantToggleSub", nil)
+}
+
+// NetAssistantConnected says "Connected · {n} shared networks"
+// in the language the app shows.
+func NetAssistantConnected(n int) string {
+	return Catalog.Say("NetAssistantConnected", map[string]any{"n": n})
+}
+
+// NetAssistantConnected says "Connected · {n} shared networks"
+// in the language of msgs.
+func (msgs Messages) NetAssistantConnected(n int) string {
+	return Catalog.Format(msgs.locale, "NetAssistantConnected", map[string]any{"n": n})
+}
+
+// NetAssistantConnectedIdle says "Connected · no active networks"
+// in the language the app shows.
+func NetAssistantConnectedIdle() string {
+	return Catalog.Say("NetAssistantConnectedIdle", nil)
+}
+
+// NetAssistantConnectedIdle says "Connected · no active networks"
+// in the language of msgs.
+func (msgs Messages) NetAssistantConnectedIdle() string {
+	return Catalog.Format(msgs.locale, "NetAssistantConnectedIdle", nil)
+}
+
+// NetAssistantStandalone says "Standalone mode"
+// in the language the app shows.
+func NetAssistantStandalone() string {
+	return Catalog.Say("NetAssistantStandalone", nil)
+}
+
+// NetAssistantStandalone says "Standalone mode"
+// in the language of msgs.
+func (msgs Messages) NetAssistantStandalone() string {
+	return Catalog.Format(msgs.locale, "NetAssistantStandalone", nil)
+}
+
+// NetAssistantStandaloneSub says "EasyTier MyGo is not running. Using built-in EasyTier and direct LAN."
+// in the language the app shows.
+func NetAssistantStandaloneSub() string {
+	return Catalog.Say("NetAssistantStandaloneSub", nil)
+}
+
+// NetAssistantStandaloneSub says "EasyTier MyGo is not running. Using built-in EasyTier and direct LAN."
+// in the language of msgs.
+func (msgs Messages) NetAssistantStandaloneSub() string {
+	return Catalog.Format(msgs.locale, "NetAssistantStandaloneSub", nil)
+}
+
+// NetAssistantOff says "Off"
+// in the language the app shows.
+func NetAssistantOff() string {
+	return Catalog.Say("NetAssistantOff", nil)
+}
+
+// NetAssistantOff says "Off"
+// in the language of msgs.
+func (msgs Messages) NetAssistantOff() string {
+	return Catalog.Format(msgs.locale, "NetAssistantOff", nil)
+}
+
+// NetAssistantNonVPN says "Non-VPN coexistence mode"
+// in the language the app shows.
+func NetAssistantNonVPN() string {
+	return Catalog.Say("NetAssistantNonVPN", nil)
+}
+
+// NetAssistantNonVPN says "Non-VPN coexistence mode"
+// in the language of msgs.
+func (msgs Messages) NetAssistantNonVPN() string {
+	return Catalog.Format(msgs.locale, "NetAssistantNonVPN", nil)
+}
+
+// NetAssistantNonVPNSub says "Routing over EasyTier MyGo userspace hub without occupying Android's VPN slot."
+// in the language the app shows.
+func NetAssistantNonVPNSub() string {
+	return Catalog.Say("NetAssistantNonVPNSub", nil)
+}
+
+// NetAssistantNonVPNSub says "Routing over EasyTier MyGo userspace hub without occupying Android's VPN slot."
+// in the language of msgs.
+func (msgs Messages) NetAssistantNonVPNSub() string {
+	return Catalog.Format(msgs.locale, "NetAssistantNonVPNSub", nil)
+}
+
+// NetAssistantUserspaceSub says "Routing via EasyTier MyGo userspace SOCKS5 bridge."
+// in the language the app shows.
+func NetAssistantUserspaceSub() string {
+	return Catalog.Say("NetAssistantUserspaceSub", nil)
+}
+
+// NetAssistantUserspaceSub says "Routing via EasyTier MyGo userspace SOCKS5 bridge."
+// in the language of msgs.
+func (msgs Messages) NetAssistantUserspaceSub() string {
+	return Catalog.Format(msgs.locale, "NetAssistantUserspaceSub", nil)
+}
+
+// NetAssistantSharedTitle says "Shared EasyTier & Tailscale networks"
+// in the language the app shows.
+func NetAssistantSharedTitle() string {
+	return Catalog.Say("NetAssistantSharedTitle", nil)
+}
+
+// NetAssistantSharedTitle says "Shared EasyTier & Tailscale networks"
+// in the language of msgs.
+func (msgs Messages) NetAssistantSharedTitle() string {
+	return Catalog.Format(msgs.locale, "NetAssistantSharedTitle", nil)
+}
+
+// NetAssistantSharedNone says "No active shared networks reported by EasyTier MyGo."
+// in the language the app shows.
+func NetAssistantSharedNone() string {
+	return Catalog.Say("NetAssistantSharedNone", nil)
+}
+
+// NetAssistantSharedNone says "No active shared networks reported by EasyTier MyGo."
+// in the language of msgs.
+func (msgs Messages) NetAssistantSharedNone() string {
+	return Catalog.Format(msgs.locale, "NetAssistantSharedNone", nil)
+}
+
+// NetAssistantSharedMeta says "{kind} · {addr} · {peers} peers"
+// in the language the app shows.
+func NetAssistantSharedMeta(kind string, addr string, peers int) string {
+	return Catalog.Say("NetAssistantSharedMeta", map[string]any{"kind": kind, "addr": addr, "peers": peers})
+}
+
+// NetAssistantSharedMeta says "{kind} · {addr} · {peers} peers"
+// in the language of msgs.
+func (msgs Messages) NetAssistantSharedMeta(kind string, addr string, peers int) string {
+	return Catalog.Format(msgs.locale, "NetAssistantSharedMeta", map[string]any{"kind": kind, "addr": addr, "peers": peers})
+}
+
+// NetAssistantSharedMetaNoAddr says "{kind} · {peers} peers"
+// in the language the app shows.
+func NetAssistantSharedMetaNoAddr(kind string, peers int) string {
+	return Catalog.Say("NetAssistantSharedMetaNoAddr", map[string]any{"kind": kind, "peers": peers})
+}
+
+// NetAssistantSharedMetaNoAddr says "{kind} · {peers} peers"
+// in the language of msgs.
+func (msgs Messages) NetAssistantSharedMetaNoAddr(kind string, peers int) string {
+	return Catalog.Format(msgs.locale, "NetAssistantSharedMetaNoAddr", map[string]any{"kind": kind, "peers": peers})
+}
+
+// NetDelegatedBadge says "Managed by EasyTier MyGo"
+// in the language the app shows.
+func NetDelegatedBadge() string {
+	return Catalog.Say("NetDelegatedBadge", nil)
+}
+
+// NetDelegatedBadge says "Managed by EasyTier MyGo"
+// in the language of msgs.
+func (msgs Messages) NetDelegatedBadge() string {
+	return Catalog.Format(msgs.locale, "NetDelegatedBadge", nil)
+}
+
+// NetDelegatedSub says "Same network is active in EasyTier MyGo; built-in engine is paused to avoid duplicate tunnels."
+// in the language the app shows.
+func NetDelegatedSub() string {
+	return Catalog.Say("NetDelegatedSub", nil)
+}
+
+// NetDelegatedSub says "Same network is active in EasyTier MyGo; built-in engine is paused to avoid duplicate tunnels."
+// in the language of msgs.
+func (msgs Messages) NetDelegatedSub() string {
+	return Catalog.Format(msgs.locale, "NetDelegatedSub", nil)
+}
+
+// NetDirectLANTitle says "Direct LAN addresses"
+// in the language the app shows.
+func NetDirectLANTitle() string {
+	return Catalog.Say("NetDirectLANTitle", nil)
+}
+
+// NetDirectLANTitle says "Direct LAN addresses"
+// in the language of msgs.
+func (msgs Messages) NetDirectLANTitle() string {
+	return Catalog.Format(msgs.locale, "NetDirectLANTitle", nil)
+}
+
+// NetDirectLANSub says "Filtered against proxy Fake-IP TUNs, cellular CGNAT, and internal sentinel addresses."
+// in the language the app shows.
+func NetDirectLANSub() string {
+	return Catalog.Say("NetDirectLANSub", nil)
+}
+
+// NetDirectLANSub says "Filtered against proxy Fake-IP TUNs, cellular CGNAT, and internal sentinel addresses."
+// in the language of msgs.
+func (msgs Messages) NetDirectLANSub() string {
+	return Catalog.Format(msgs.locale, "NetDirectLANSub", nil)
+}
+
+// NetDirectLANNone says "No direct LAN address detected"
+// in the language the app shows.
+func NetDirectLANNone() string {
+	return Catalog.Say("NetDirectLANNone", nil)
+}
+
+// NetDirectLANNone says "No direct LAN address detected"
+// in the language of msgs.
+func (msgs Messages) NetDirectLANNone() string {
+	return Catalog.Format(msgs.locale, "NetDirectLANNone", nil)
+}
+
+// RouteViaAssistant says "EasyTier MyGo · {network}"
+// in the language the app shows.
+func RouteViaAssistant(network string) string {
+	return Catalog.Say("RouteViaAssistant", map[string]any{"network": network})
+}
+
+// RouteViaAssistant says "EasyTier MyGo · {network}"
+// in the language of msgs.
+func (msgs Messages) RouteViaAssistant(network string) string {
+	return Catalog.Format(msgs.locale, "RouteViaAssistant", map[string]any{"network": network})
+}

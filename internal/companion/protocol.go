@@ -65,10 +65,12 @@ type Envelope struct {
 type AuthRequest struct {
 	Token      string `json:"token"`
 	ClientName string `json:"client_name,omitempty"`
-	// ComputerID is the computer's own stable id (its mesh hostname's id), by which the phone
-	// keeps one pairing per computer.
-	ComputerID      string `json:"computer_id,omitempty"`
-	ProtocolVersion int    `json:"protocol_version"`
+	// ComputerID is the computer's stable device id (canonical 16-hex NodeID, or legacy 8-hex id),
+	// by which the phone keeps one pairing per computer.
+	ComputerID          string   `json:"computer_id,omitempty"`
+	NodeID              string   `json:"node_id,omitempty"`
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
+	ProtocolVersion     int      `json:"protocol_version"`
 }
 
 // AuthResponse summarizes device identity, certificate fingerprint, and active permissions.
@@ -83,10 +85,15 @@ type AuthResponse struct {
 	SDKInt          int         `json:"sdk_int"`
 	CertFingerprint string      `json:"cert_fingerprint"`
 	Permissions     Permissions `json:"permissions"`
+	// NodeID is the phone's canonical 16-hex MyGo NodeID for cross-network reconciliation.
+	NodeID string `json:"node_id,omitempty"`
 	// MeshHost is the EasyTier hostname the phone joins networks under (mesh.Hostname), so the
 	// desktop finds it in a network even after it renamed itself.
 	MeshHost string `json:"mesh_host,omitempty"`
-	Error    string `json:"error,omitempty"`
+	// AdvertisedEndpoints lists proxy-clean connectable host:port endpoints (LAN, .local,
+	// *.ts.net, *.et.net, *.mygo.internal) shared strictly after cryptographic authentication.
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
+	Error               string   `json:"error,omitempty"`
 }
 
 // DeviceStatus reports battery, thermal, foreground app, and live ADB/Enhanced-mode availability.
@@ -120,12 +127,14 @@ type DeviceStatus struct {
 	DaemonFDVerified     bool `json:"daemon_fd_verified,omitempty"`
 	// DaemonProto is the daemon's feature level (DaemonProtoAV and up stream audio and the
 	// camera, keep DeX through a network switch, turn Wireless debugging off and take files).
-	DaemonProto    int    `json:"daemon_proto,omitempty"`
-	AppVersion     string `json:"app_version,omitempty"`
-	AppBuildHash   string `json:"app_build_hash,omitempty"`
-	CompanionPort  int    `json:"companion_port,omitempty"`
-	StandbyRunning bool   `json:"standby_running,omitempty"`
-	Timestamp      int64  `json:"timestamp"`
+	DaemonProto         int      `json:"daemon_proto,omitempty"`
+	AppVersion          string   `json:"app_version,omitempty"`
+	AppBuildHash        string   `json:"app_build_hash,omitempty"`
+	CompanionPort       int      `json:"companion_port,omitempty"`
+	StandbyRunning      bool     `json:"standby_running,omitempty"`
+	NodeID              string   `json:"node_id,omitempty"`
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
+	Timestamp           int64    `json:"timestamp"`
 }
 
 // DaemonAppEntry describes one launchable application reported by Companion Enhanced mode.
@@ -309,11 +318,10 @@ type MediaFrameResponse struct {
 	Message       string `json:"message,omitempty"`
 }
 
-// PairRequest asks the phone's user to pair with a desktop reached over adb (`adb forward`) or
-// an EasyTier mesh loopback forward.
-// Notes: accepted only as the first frame of a local socket or loopback connection, so LAN peers
-// cannot raise prompts; when UseSAS is true, Code is bound to the TLS 1.3 ExportKeyingMaterial
-// SAS (`INV-07`, `INV-09`).
+// PairRequest asks the phone's user to pair with a desktop reached over adb (`adb forward`),
+// an EasyTier mesh loopback forward, a verified App Network Assistant overlay, or private LAN.
+// Notes: non-local pairing connections always require TLS 1.3 ExportKeyingMaterial SAS binding
+// (`UseSAS: true`, `INV-07`, `INV-09`).
 type PairRequest struct {
 	// ScreenOff is set by the phone before displaying the code. It is never supplied by a peer.
 	ScreenOff bool `json:"-"`
@@ -322,6 +330,7 @@ type PairRequest struct {
 	ClientName   string          `json:"client_name"`
 	Code         string          `json:"code"`
 	ComputerID   string          `json:"computer_id,omitempty"`
+	NodeID       string          `json:"node_id,omitempty"`
 	UseSAS       bool            `json:"use_sas,omitempty"`
 }
 
@@ -331,17 +340,19 @@ type PairResponse struct {
 	Token           string `json:"token"`
 	CertFingerprint string `json:"cert_fingerprint"`
 	// Port is the Companion's random TCP port and Model the name it joins the mesh under, so the
-	// desktop can reach it again over LAN or the mesh without adb; MeshHost is its EasyTier
-	// hostname (mesh.Hostname).
-	Port           int           `json:"port,omitempty"`
-	Model          string        `json:"model,omitempty"`
-	DeviceName     string        `json:"device_name,omitempty"`
-	Manufacturer   string        `json:"manufacturer,omitempty"`
-	Brand          string        `json:"brand,omitempty"`
-	AndroidRelease string        `json:"android_release,omitempty"`
-	SDKInt         int           `json:"sdk_int,omitempty"`
-	MeshHost       string        `json:"mesh_host,omitempty"`
-	Status         *DeviceStatus `json:"status,omitempty"`
+	// desktop can reach it again over LAN or the mesh without adb; NodeID is its canonical 16-hex
+	// MyGo NodeID and MeshHost is its EasyTier hostname (mesh.Hostname).
+	Port                int           `json:"port,omitempty"`
+	Model               string        `json:"model,omitempty"`
+	DeviceName          string        `json:"device_name,omitempty"`
+	Manufacturer        string        `json:"manufacturer,omitempty"`
+	Brand               string        `json:"brand,omitempty"`
+	AndroidRelease      string        `json:"android_release,omitempty"`
+	SDKInt              int           `json:"sdk_int,omitempty"`
+	NodeID              string        `json:"node_id,omitempty"`
+	MeshHost            string        `json:"mesh_host,omitempty"`
+	AdvertisedEndpoints []string      `json:"advertised_endpoints,omitempty"`
+	Status              *DeviceStatus `json:"status,omitempty"`
 }
 
 // MeshJoinRequest hands the desktop's EasyTier network to the phone so it joins the same mesh.

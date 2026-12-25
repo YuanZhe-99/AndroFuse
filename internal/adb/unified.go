@@ -3,9 +3,11 @@ package adb
 import "sort"
 
 // UnifiedDevice collapses multiple ADB transports (e.g. USB wired and TLS Wi-Fi)
-// pointing at the same physical Android hardware into a single logical device (`INV-02`).
+// pointing at the same physical Android hardware into a single logical device (`INV-02`),
+// optionally linked to the device's unified 16-hex MyGo NodeID.
 type UnifiedDevice struct {
 	HardwareHash string        `json:"hardware_hash"`
+	NodeID       string        `json:"node_id,omitempty"`
 	Primary      Device        `json:"primary"`
 	Transports   []Device      `json:"transports"`
 	Profile      DeviceProfile `json:"profile"`

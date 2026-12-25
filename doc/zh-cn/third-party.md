@@ -6,8 +6,8 @@ AndroFuse 采用 **GNU General Public License v3.0 only**（`GPL-3.0-only`）开
 
 | 组件 | 许可证 | 使用形式 | 说明 |
 |---|---|---|---|
-| `github.com/egoist/mygo`（`v1.0.0-beta.15`） | MIT | 随包编译（Go） | 原生 Direct3D 11 界面框架、`ui.Bitmap.UpdateYUV` NV12 着色器、国际化与打包工具链 |
-| `github.com/YuanZhe-99/MyGo-UI`（`v0.1.1`）与 `MyGo-Helper`（`v0.1.0`） | MIT | 随包编译（Go） | 桌面外壳组件、托盘快捷面板、响应式绑定、有界文件读取与原子写入 |
+| `github.com/egoist/mygo` (`v1.0.0-beta.16`) | MIT | 随包编译（Go） | 原生 Direct3D 11 界面框架、`ui.Bitmap.UpdateYUV` NV12 着色器、国际化与打包工具链 |
+| `github.com/YuanZhe-99/MyGo-UI`（`v0.1.2`）、`MyGo-Helper`（`v0.1.1`）与 `MyGo-Network`（`v0.1.4`） | MIT | 随包编译（Go） | 桌面外壳组件、托盘快捷面板、响应式绑定、有界文件读取、原子写入、统一 4×4 `NodeID`、`mygo-netbridge/v1` 应用组网助手 IPC、重复组网仲裁器 `arbitrator` 及代理纯净地址检测 `netaddr` |
 | `github.com/ebitengine/purego`（`v0.11.3`） | Apache-2.0 | 随包编译（Go） | Unix/Android 平台零 cgo 动态库加载器 |
 | `golang.org/x/sys`（`v0.51.0`） | BSD-3-Clause | 随包编译（Go） | 操作系统底层调用与 Windows 安全/进程接口 |
 | Rust `serde`、`serde_json`、`windows-sys`、`windows` | MIT OR Apache-2.0 | 随包编译（Rust） | 由 `cargo deny check licenses bans sources advisories` 自动核验 |

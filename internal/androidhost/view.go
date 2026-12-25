@@ -224,8 +224,13 @@ func (h *Host) homeTab(wide bool) {
 	sectionTitle(L.PhoneComputersTitle())
 	h.computersCard()
 
+	sectionTitle(L.NetThisDevice())
+	h.nodeIDCard()
+
 	sectionTitle(L.MeshPhoneTitle())
+	h.assistantCard()
 	h.meshCard()
+	h.directLANCard()
 
 	sectionTitle(L.PhoneSectionSettings())
 	h.settingsCard()
@@ -267,10 +272,144 @@ func (h *Host) linkRow(key string, icon *ui.SVG, title, sub, tab string) {
 	})
 }
 
+// nodeIDCard displays this phone's live unified 4x4 NodeID with a one-tap Copy button.
+func (h *Host) nodeIDCard() {
+	c := ui.Current()
+	formatted := h.NodeIDFormatted()
+	display := formatted
+	if display == "" {
+		display = L.NetNodeIDPending()
+	}
+	card().Key("comp-nodeid-card").Children(func() {
+		ui.Row().Key("comp-nodeid-row").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+			tile(iconShield)
+			ui.Column().Key("comp-nodeid-text").Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(L.NetNodeIDLabel()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Text(display).Style(style.FontWeight(style.Bold), style.FontSize(16), style.Font("monospace"), style.FontFeatures("tnum"))
+				ui.Text(L.NetNodeIDSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			if formatted != "" {
+				ui.Button(L.ActionCopy()).Key("comp-nodeid-copy").OnClick(func() {
+					c.WriteClipboard(formatted)
+					c.Toast(L.Copied())
+				})
+			}
+		})
+	})
+}
+
+// assistantCard renders the EasyTier MyGo App Network Assistant toggle, live connection pill,
+// Android non-VPN coexistence indicator, and shared EasyTier & Tailscale networks list.
+func (h *Host) assistantCard() {
+	snap := h.AssistantSnapshot()
+	useAssistant := h.UseAppAssistant()
+
+	card().Key("comp-assistant-card").Children(func() {
+		switchRow("comp-assistant", L.NetAssistantToggle(), L.NetAssistantToggleSub(), &useAssistant, func() {
+			h.SetUseAppAssistant(useAssistant)
+		})
+
+		ui.Row().Key("comp-assistant-status").Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
+			switch {
+			case !useAssistant:
+				phonePill("comp-ast-pill", L.NetAssistantOff(), style.Palette.Background, style.Palette.TextMuted)
+			case snap.Available && len(snap.SharedNetworks) > 0:
+				phonePill("comp-ast-pill", L.NetAssistantConnected(len(snap.SharedNetworks)), style.Palette.Accent.Alpha(0.16), style.Palette.Accent)
+			case snap.Available:
+				phonePill("comp-ast-pill", L.NetAssistantConnectedIdle(), style.Palette.Accent.Alpha(0.16), style.Palette.Accent)
+			default:
+				phonePill("comp-ast-pill", L.NetAssistantStandalone(), style.Palette.Background, style.Palette.TextMuted)
+			}
+			if useAssistant && snap.Available && snap.AndroidNonVPN {
+				phonePill("comp-ast-nonvpn", L.NetAssistantNonVPN(), style.Palette.Accent.Alpha(0.16), style.Palette.Accent)
+			}
+		})
+
+		switch {
+		case useAssistant && snap.Available && snap.AndroidNonVPN:
+			ui.Text(L.NetAssistantNonVPNSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		case useAssistant && !snap.Available:
+			ui.Text(L.NetAssistantStandaloneSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		}
+
+		if useAssistant && snap.Available {
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
+			ui.Text(L.NetAssistantSharedTitle()).Style(style.FontWeight(style.Bold), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			if len(snap.SharedNetworks) == 0 {
+				ui.Text(L.NetAssistantSharedNone()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			} else {
+				for _, n := range snap.SharedNetworks {
+					addr := strings.TrimSpace(n.SelfIPv4)
+					if addr == "" {
+						addr = strings.TrimSpace(n.ScopedDomain)
+					}
+					kind := sharedNetworkKindLabel(n.Kind)
+					meta := L.NetAssistantSharedMetaNoAddr(kind, n.PeerCount)
+					if addr != "" {
+						meta = L.NetAssistantSharedMeta(kind, addr, n.PeerCount)
+					}
+					title := strings.TrimSpace(n.Name)
+					if title == "" {
+						title = n.ID
+					}
+					ui.Row().Key("comp-shared-"+n.ID).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+						ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4), style.Background(style.Palette.Accent), style.NoShrink(true))
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+							ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(13), style.SingleLine(true))
+							ui.Text(meta).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.FontFeatures("tnum"))
+						})
+						phonePill("comp-shared-kind-"+n.ID, kind, style.Palette.Background, style.Palette.TextMuted)
+					})
+				}
+			}
+		}
+	})
+}
+
+// directLANCard displays read-only proxy-clean detected local addresses (LAN IPv4, .local,
+// *.ts.net, *.et.net, *.mygo.internal) filtered by MyGo-Network/netaddr.
+func (h *Host) directLANCard() {
+	c := ui.Current()
+	addrs := uniqueStrings(h.DetectedLocalAddresses())
+	card().Key("comp-lan-card").Children(func() {
+		ui.Text(L.NetDirectLANTitle()).Style(style.FontWeight(style.Bold), style.FontSize(14))
+		ui.Text(L.NetDirectLANSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		if len(addrs) == 0 {
+			ui.Text(L.NetDirectLANNone()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			return
+		}
+		ui.Row().Key("comp-lan-chips").Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true)).Children(func() {
+			for i, addr := range addrs {
+				addr := addr
+				b := ui.ButtonBase().Key(fmt.Sprintf("comp-lan-%d", i)).Label(addr).Style(
+					style.Height(24), style.Padding(0, 9), style.Radius(12),
+					style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+					style.Align(style.Center), style.NoShrink(true),
+				)
+				b.Children(func() {
+					ui.Text(addr).Style(style.FontSize(11), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Font("monospace"), style.FontFeatures("tnum"))
+				})
+				b.OnClick(func() {
+					c.WriteClipboard(addr)
+					c.Toast(L.Copied())
+				})
+			}
+		})
+	})
+}
+
+// phonePill renders a compact rounded badge pill on mobile views.
+func phonePill(key, text string, bg, fg style.Color) {
+	ui.Row().Key(key).Style(style.Height(24), style.Padding(0, 9), style.Radius(12), style.Background(bg), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(text).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true), style.FontFeatures("tnum"))
+	})
+}
+
 // meshCard shows the phone's EasyTier network (handed over by a paired computer or typed here),
-// Edit, its low-power switch and Leave.
+// Edit, its low-power switch, EasyTier MyGo delegation badge, and Leave.
 func (h *Host) meshCard() {
 	name, running, errMsg := h.MeshState()
+	delegated := h.MeshDelegated()
 	shown := name
 	h.mu.Lock()
 	if h.cfg.Mesh != nil && h.cfg.Mesh.Label != "" {
@@ -291,12 +430,17 @@ func (h *Host) meshCard() {
 				switch {
 				case name == "":
 					ui.Text(L.MeshPhoneNone()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				case delegated:
+					ui.Text(L.NetDelegatedSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				case running:
 					ui.Text(L.MeshPhoneJoined(shown)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				default:
 					ui.Text(L.MeshPhoneConnecting()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 			})
+			if name != "" && delegated {
+				phonePill("comp-mesh-delegated", L.NetDelegatedBadge(), style.Palette.Accent.Alpha(0.16), style.Palette.Accent)
+			}
 			h.mu.Lock()
 			editing := h.meshForm != nil
 			h.mu.Unlock()
@@ -834,12 +978,14 @@ func (h *Host) batteryReminder() {
 }
 
 // Resumed rereads what the phone's user may have changed in Android's settings while AndroFuse
-// was in the background (battery usage), and redraws; the app calls it when it comes back to the
-// front (App.OnActivate).
+// was in the background (battery usage), triggers sibling NodeID consensus refresh, and
+// reconciles App Network Assistant status immediately; the app calls it on App.OnActivate.
 func (h *Host) Resumed() {
 	h.mu.Lock()
 	h.batteryChecked = time.Time{}
 	h.mu.Unlock()
+	androidbridge.RefreshNodeID()
+	go h.reconcileAssistantNow()
 	h.notify()
 }
 

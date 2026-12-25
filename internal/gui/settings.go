@@ -86,6 +86,8 @@ func settingsIndex() []settingEntry {
 		{"cam", setCamera, L.SetDefaultCamera(), "front back"},
 		{"vcam", setCamera, L.SetCameraForApps(), "webcam virtual"},
 		{"mic", setCamera, L.SetMicToPhone(), "microphone"},
+		{"nodeid", setNetwork, L.NetNodeIDLabel(), "nodeid device id 4x4"},
+		{"assistant-net", setNetwork, L.NetAssistantToggle(), "easytier mygo tailscale assistant"},
 		{"nets", setNetwork, L.SetNetworks(), "easytier mesh"},
 		{"accept", setNetwork, L.SetAcceptDirect(), "listen port"},
 		{"p2p", setNetwork, L.SetTryDirect(), "p2p"},
@@ -919,11 +921,12 @@ func (a *App) aboutSettings(k tokens) {
 
 }
 
-// networkSettings is Kyokai's Network page: how the networks are doing, the networks with their
-// Join switches, peers and the Add / Edit form, the network new phones join, direct connections and
-// the advanced choices. While the Add/Edit form is open, background peer polls pause rebuilding the
-// network list so typing in the form never loses focus.
+// networkSettings renders This Device (unified 4x4 NodeID), the EasyTier MyGo App Network
+// Assistant (toggle, live status, shared EasyTier & Tailscale networks), built-in EasyTier
+// networks (with Managed by EasyTier MyGo badges when delegated), proxy-clean direct LAN
+// addresses, and advanced mesh options.
 func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
+	c := ui.Current()
 	pageHead(k, L.SettingsNetwork(), L.NetLead())
 	ui.Dynamic(func() {
 		rev.Get()
@@ -933,16 +936,158 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 		for id, v := range a.netViews {
 			views[id] = v
 		}
+		ast := a.assistantSnap
+		lanAddrs := slices.Clone(a.localLANAddrs)
 		a.mu.Unlock()
+		useAst := a.useAppAssistant()
+		nodeFmt := a.nodeIDFormatted()
+		if nodeFmt == "" {
+			nodeFmt = L.NetNodeIDPending()
+		}
+
+		// 1. This device (unified 4x4 NodeID + Copy)
+		section(k, "net-self", L.NetThisDevice(), nil, func() {
+			srow(k, "net-nodeid-row", true, iconShield, L.NetNodeIDLabel(), L.NetNodeIDSub(), func() {
+				ui.Text(nodeFmt).Key("net-nodeid-val").Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.Font("monospace"), style.FontFeatures("tnum"))
+				if raw := a.nodeIDFormatted(); raw != "" {
+					ui.Button(L.ActionCopy()).Key("net-nodeid-copy").OnClick(func() {
+						c.WriteClipboard(raw)
+						c.Toast(L.Copied())
+					})
+				}
+			})
+		})
+
+		// 2. EasyTier MyGo App Network Assistant (toggle, live status pill, shared EasyTier & Tailscale networks)
+		section(k, "net-assistant", L.NetAssistantSection(), func() {
+			switch {
+			case !useAst:
+				pill("net-ast-pill", L.NetAssistantOff(), k.sunk, k.text2)
+			case ast.Available && len(ast.SharedNetworks) > 0:
+				pill("net-ast-pill", L.NetAssistantConnected(len(ast.SharedNetworks)), k.good.Alpha(0.14), k.goodText)
+			case ast.Available:
+				pill("net-ast-pill", L.NetAssistantConnectedIdle(), k.good.Alpha(0.14), k.goodText)
+			default:
+				pill("net-ast-pill", L.NetAssistantStandalone(), k.sunk, k.text2)
+			}
+		}, func() {
+			sub := L.NetAssistantToggleSub()
+			if useAst && !ast.Available {
+				sub = L.NetAssistantStandaloneSub()
+			} else if useAst && ast.Available && ast.UserspaceMode {
+				sub = L.NetAssistantUserspaceSub()
+			}
+			srow(k, "net-ast-toggle", true, iconMesh, L.NetAssistantToggle(), sub, func() {
+				on := useAst
+				choice := ui.NewSignal(on)
+				ui.Switch(choice, "").Key("net-ast-sw").Label(L.NetAssistantToggle()).OnChange(func() {
+					a.SetUseAppAssistant(choice.Peek())
+				})
+			})
+			if useAst && ast.Available {
+				subRow(k, "net-ast-shared", func() {
+					ui.Text(L.NetAssistantSharedTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeSmall), style.TextColor(k.text2))
+					if len(ast.SharedNetworks) == 0 {
+						ui.Text(L.NetAssistantSharedNone()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
+					} else {
+						for _, sn := range ast.SharedNetworks {
+							kind := "EasyTier"
+							if strings.EqualFold(sn.Kind, "tailscale") {
+								kind = "Tailscale"
+							}
+							addr := strings.TrimSpace(sn.SelfIPv4)
+							if addr == "" {
+								addr = strings.TrimSpace(sn.ScopedDomain)
+							}
+							meta := L.NetAssistantSharedMetaNoAddr(kind, sn.PeerCount)
+							if addr != "" {
+								meta = L.NetAssistantSharedMeta(kind, addr, sn.PeerCount)
+							}
+							title := strings.TrimSpace(sn.Name)
+							if title == "" {
+								title = sn.ID
+							}
+							ui.Row().Key("net-ast-sn-"+sn.ID).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+								statusDot(k.good)
+								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+									ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.SingleLine(true))
+									ui.Text(meta).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"), style.SingleLine(true))
+								})
+								pill("net-ast-sn-kind-"+sn.ID, kind, k.brandSoft, k.brandSoftText)
+							})
+						}
+					}
+					if phones := ast.Phones(a.deviceID()); len(phones) > 0 {
+						for _, ph := range phones {
+							ph := ph
+							ip := ""
+							if len(ph.IPv4s) > 0 {
+								ip = ph.IPv4s[0]
+							}
+							meta := routeWords(ip, true, float64(ph.RTTMs))
+							if strings.EqualFold(ph.NetworkKind, "tailscale") {
+								meta = "Tailscale · " + meta
+							}
+							ui.Row().Key("net-ast-ph-"+ph.NodeID).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+								phoneAvatar(avatarSmall, phoneLogo(ph.Name), nil, ph.Name)
+								ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+									ui.Text(ph.Name).Style(style.FontSize(sizeBody), style.SingleLine(true))
+									ui.Text(meta).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"), style.SingleLine(true))
+								})
+								ui.Button(L.ConnectGo()).Key("net-ast-ph-go-" + ph.NodeID).OnClick(func() {
+									a.update(func() { a.settingsOpen, a.page, a.connect.Input = false, pageHome, ph.NodeID })
+									a.ConnectByAddress()
+								})
+							})
+						}
+					}
+				})
+			}
+		})
+
+		// 3. Summary & proxy-clean direct LAN addresses
 		dot, words := a.networkSummary(k)
 		up := 0
 		for _, n := range nets {
-			if views[n.ID].Status.Running {
+			if views[n.ID].Status.Running || views[n.ID].Delegated {
 				up++
 			}
 		}
-		ui.Column().Key("net-sum").Style(style.Width(style.Fill), style.Radius(radiusLG), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
-			srow(k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(len(nets), up), func() { statusDot(dot) })
+		if ast.Enabled && ast.Available {
+			up += len(ast.SharedNetworks)
+		}
+		total := len(nets)
+		if ast.Enabled && ast.Available {
+			total += len(ast.SharedNetworks)
+		}
+		section(k, "net-lan", L.NetDirectLANTitle(), nil, func() {
+			srow(k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(total, up), func() { statusDot(dot) })
+			srow(k, "net-lan-row", false, iconWifi, L.NetDirectLANTitle(), L.NetDirectLANSub(), func() {
+				if len(lanAddrs) == 0 {
+					ui.Text(L.NetDirectLANNone()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
+				}
+			})
+			if len(lanAddrs) > 0 {
+				subRow(k, "net-lan-chips", func() {
+					ui.Row().Key("net-lan-chip-row").Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true)).Children(func() {
+						for i, addr := range lanAddrs {
+							addr := addr
+							b := ui.ButtonBase().Key(fmt.Sprintf("net-lan-ip-%d", i)).Label(addr).Style(
+								style.Height(24), style.Padding(0, 9), style.Radius(12),
+								style.Background(k.sunk), style.BorderWidth(1), style.BorderColor(k.hairline),
+								style.Align(style.Center), style.NoShrink(true),
+							)
+							b.Children(func() {
+								ui.Text(addr).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true), style.Font("monospace"), style.FontFeatures("tnum"))
+							})
+							b.OnClick(func() {
+								c.WriteClipboard(addr)
+								c.Toast(L.Copied())
+							})
+						}
+					})
+				})
+			}
 		})
 	})
 
@@ -1072,6 +1217,8 @@ func (a *App) networkRow(k tokens, n MeshNetwork, v netView, first bool) {
 		errText = v.Status.LastError
 	}
 	switch {
+	case n.Join && v.Delegated:
+		sub = sub + " · " + L.NetDelegatedSub()
 	case n.Join && v.Status.Running:
 		parts := []string{sub}
 		if v.Info.IPv4 != "" {
@@ -1098,6 +1245,8 @@ func (a *App) networkRow(k tokens, n MeshNetwork, v netView, first bool) {
 	}
 	srow(k, key, first, iconGlobe, n.shownName(), sub, func() {
 		switch {
+		case n.Join && v.Delegated:
+			pill(key+"-p", L.NetDelegatedBadge(), k.brandSoft, k.brandSoftText)
 		case n.Join && v.Status.Running:
 			pill(key+"-p", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
 		case n.Join && errText != "":
