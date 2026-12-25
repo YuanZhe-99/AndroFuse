@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -212,23 +214,30 @@ func (a *App) CancelPairing() {
 }
 
 // PairMeshPhone initiates first-time Companion pairing directly over EasyTier MyGo (EasyTier or
-// Tailscale) or a built-in EasyTier mesh for an unpaired network phone without requiring ADB on
-// the desktop (`INV-07`, `INV-09`).
-// Side effects: prepares bridge/mesh loopback forwards, displays the 6-digit SAS code while the
-// phone alerts its user, remembers the device under `mesh:<id>` with its unified NodeID, and
-// checks readiness.
+// Tailscale), a built-in EasyTier mesh, or a discovered direct LAN mDNS dynamic port without
+// requiring ADB on the desktop (`INV-07`, `INV-09`).
+// Side effects: prepares bridge/mesh loopback forwards when needed, displays the 6-digit SAS code
+// while the phone alerts its user, remembers the device under `mesh:<id>` with its unified NodeID,
+// and checks readiness.
 func (a *App) PairMeshPhone(p networkPhone) {
 	devID := strings.TrimSpace(p.NodeID)
 	name := strings.TrimSpace(p.Name)
-	if !p.ViaAssistant {
-		_, parsedID, parsedName, ok := mesh.ParseHostname(p.Peer)
-		if !ok || parsedID == "" {
+	peerPort := int(p.Port)
+	if !p.ViaAssistant && p.Peer != "" {
+		_, parsedID, parsedName, parsedPort, ok := mesh.ParseHostnameWithPort(p.Peer)
+		if ok {
+			if devID == "" {
+				devID = parsedID
+			}
+			if name == "" {
+				name = parsedName
+			}
+			if peerPort == 0 && parsedPort > 0 {
+				peerPort = int(parsedPort)
+			}
+		} else if devID == "" {
 			a.update(func() { a.deviceNotice = L.ConnectBadAddress() })
 			return
-		}
-		devID = parsedID
-		if name == "" {
-			name = parsedName
 		}
 	}
 	if devID == "" {
@@ -236,7 +245,11 @@ func (a *App) PairMeshPhone(p networkPhone) {
 		return
 	}
 	if name == "" {
-		name = devID
+		if formatted := mesh.FormatNodeID(devID); formatted != "" {
+			name = formatted
+		} else {
+			name = devID
+		}
 	}
 	key := "net:" + devID
 	a.CancelPairing()
@@ -244,12 +257,21 @@ func (a *App) PairMeshPhone(p networkPhone) {
 
 	go func() {
 		var addrs []string
-		if p.ViaAssistant {
+		switch {
+		case p.DirectLAN:
+			if len(p.Targets) > 0 {
+				addrs = append(addrs, p.Targets...)
+			} else if p.IPv4 != "" && peerPort > 0 {
+				addrs = append(addrs, net.JoinHostPort(p.IPv4, strconv.Itoa(peerPort)))
+			}
+			if len(addrs) == 0 {
+				a.setCardWork(key, cardWork{Note: L.MeshPairFailedHint(name)})
+				return
+			}
+		case p.ViaAssistant:
 			targets := slices.Clone(p.Targets)
-			if len(targets) == 0 && p.IPv4 != "" {
-				for _, port := range companion.DevicePorts(devID) {
-					targets = append(targets, net.JoinHostPort(p.IPv4, strconv.Itoa(port)))
-				}
+			if len(targets) == 0 && p.IPv4 != "" && peerPort > 0 {
+				targets = append(targets, net.JoinHostPort(p.IPv4, strconv.Itoa(peerPort)))
 			}
 			for _, t := range targets {
 				if dialAddr, err := a.assistantTargetAddr(t); err == nil && dialAddr != "" {
@@ -262,18 +284,34 @@ func (a *App) PairMeshPhone(p networkPhone) {
 				a.setCardWork(key, cardWork{Note: L.MeshPairFailedHint(name)})
 				return
 			}
-		} else {
+		default:
 			netID := p.NetworkID
 			ip := p.IPv4
-			if netID == "" || ip == "" {
-				id, resolvedIP, found := a.meshPeerIPv4(p.Peer)
-				if !found {
+			if netID == "" || ip == "" || peerPort == 0 {
+				id, resolvedIP, resolvedPort, found := a.meshPeerWithPort(devID, p.Peer)
+				if !found && (netID == "" || ip == "") {
 					a.setCardWork(key, cardWork{Note: L.MeshPairFailedHint(name)})
 					return
 				}
-				netID, ip = id, resolvedIP
+				if found {
+					if netID == "" {
+						netID = id
+					}
+					if ip == "" {
+						ip = resolvedIP
+					}
+					if peerPort == 0 && resolvedPort > 0 {
+						peerPort = resolvedPort
+					}
+				}
 			}
-			ports := companion.DevicePorts(devID)
+			var ports []int
+			if peerPort > 0 {
+				ports = []int{peerPort}
+			} else {
+				// Legacy pre-v0.4.1 Channel 2 phone without "<4hexport>" in its hostname.
+				ports = companion.DevicePorts(devID)
+			}
 			locals, err := a.meshForwards(netID, ip, ports)
 			if err != nil || len(locals) == 0 {
 				if err == nil {
@@ -434,7 +472,7 @@ func (a *App) RepairMeshCompanion(r RememberedDevice) {
 				continue
 			}
 			for _, p := range v.Info.Peers {
-				if kind, id, pName, ok := mesh.ParseHostname(p.Hostname); ok && kind == mesh.KindPhone && id == devID {
+				if kind, id, pName, pPort, ok := mesh.ParseHostnameWithPort(p.Hostname); ok && kind == mesh.KindPhone && id == devID {
 					if pName == "" {
 						pName = r.displayName()
 					}
@@ -442,6 +480,8 @@ func (a *App) RepairMeshCompanion(r RememberedDevice) {
 					a.PairMeshPhone(networkPhone{
 						NetworkID: netID,
 						Network:   nets[netID],
+						NodeID:    id,
+						Port:      pPort,
 						Peer:      p.Hostname,
 						Name:      pName,
 						IPv4:      p.IPv4,
@@ -596,12 +636,14 @@ type companionRoute struct {
 
 // companionRoutes returns addresses that may reach b's Companion in priority order:
 //  1. adb forward of its local socket when the phone is on adb,
-//  2. direct proxy-clean Wi-Fi / LAN TCP to the phone's reported WifiIPv4 or remembered endpoint
-//     host (TLS 1.3 with certificate fingerprint pinning and pairing token auth),
-//  3. EasyTier MyGo App Network Assistant overlay endpoints across EasyTier and Tailscale
-//     (resolved by canonical 16-hex NodeID, dialing directly in TUN mode or through reusable
-//     local loopback TCP BridgeForwarders over bridge.OpenSOCKS5 in userspace/non-VPN mode),
-//  4. built-in EasyTier mesh loopback port forwards to its mesh IPv4 at saved/deterministic ports.
+//  2. when live Channel 1 (EasyTier MyGo Service.Port) or Channel 2 ("af-<16hex>-<4hexport>")
+//     advertises a dynamic port differing from stale cached b.Port, live Channel 1 & Channel 2
+//     routes are ranked AHEAD of stale cached b.Port / b.AdvertisedEndpoints ports so port moves
+//     (e.g. away from a port occupied by another app) reconnect immediately without stalling on
+//     a mismatched service,
+//  3. direct proxy-clean Wi-Fi / LAN TCP and authenticated peer-synced AdvertisedEndpoints,
+//  4. EasyTier MyGo App Network Assistant overlay endpoints (TUN or userspace SOCKS5 BridgeForwarder),
+//  5. built-in EasyTier mesh loopback port forwards.
 func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBinding) ([]companionRoute, error) {
 	a.mu.Lock()
 	serial := ""
@@ -612,77 +654,7 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 	}
 	a.mu.Unlock()
 	var routes []companionRoute
-	if serial != "" {
-		if client, _, err := a.ensureADBAndLeases(); err == nil {
-			fctx, fcancel := context.WithTimeout(ctx, 2*time.Second)
-			port, fErr := client.ForwardReuse(fctx, serial, "localabstract:"+companion.LocalSocket)
-			fcancel()
-			if fErr == nil {
-				routes = append(routes, companionRoute{addr: fmt.Sprintf("127.0.0.1:%d", port)})
-			}
-		}
-	}
-
-	var ports []int
-	if b.Port > 0 {
-		ports = append(ports, b.Port)
-	}
-	if b.NodeID != "" {
-		for _, p := range companion.DevicePorts(b.NodeID) {
-			if !slices.Contains(ports, p) {
-				ports = append(ports, p)
-			}
-		}
-	}
-	if _, devID, _, ok := mesh.ParseHostname(b.MeshHost); ok {
-		for _, p := range companion.DevicePorts(devID) {
-			if !slices.Contains(ports, p) {
-				ports = append(ports, p)
-			}
-		}
-	}
-
-	if len(ports) > 0 {
-		var hosts []string
-		addLANHost := func(raw string) {
-			if !mesh.IsSafeDirectLANIP(raw) {
-				return
-			}
-			s := net.ParseIP(strings.TrimSpace(raw)).String()
-			if !slices.Contains(hosts, s) {
-				hosts = append(hosts, s)
-			}
-		}
-		if st, ok := a.peerStatusFor(hash); ok {
-			addLANHost(st.WifiIPv4)
-		}
-		addLANHost(b.LANHost)
-		if r, ok := a.RememberedFor(hash); ok && r.Endpoint != "" {
-			if h, _, err := net.SplitHostPort(r.Endpoint); err == nil {
-				addLANHost(h)
-			}
-		}
-		lanPorts := ports
-		if len(lanPorts) > 2 {
-			lanPorts = lanPorts[:2]
-		}
-		for _, h := range hosts {
-			for _, p := range lanPorts {
-				routes = append(routes, companionRoute{
-					addr:      net.JoinHostPort(h, fmt.Sprintf("%d", p)),
-					port:      p,
-					directLAN: true,
-				})
-			}
-		}
-	}
-
-	// 2b. Authenticated peer-synced direct & overlay AdvertisedEndpoints (LAN, .local,
-	// *.ts.net, *.et.net, *.mygo.internal).
-	seenRoute := make(map[string]bool, len(routes)+len(b.AdvertisedEndpoints))
-	for _, r := range routes {
-		seenRoute[strings.ToLower(r.addr)] = true
-	}
+	seenRoute := make(map[string]bool)
 	addRoute := func(r companionRoute) {
 		key := strings.ToLower(r.addr)
 		if r.addr == "" || seenRoute[key] {
@@ -691,7 +663,199 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 		seenRoute[key] = true
 		routes = append(routes, r)
 	}
+
+	if serial != "" {
+		if client, _, err := a.ensureADBAndLeases(); err == nil {
+			fctx, fcancel := context.WithTimeout(ctx, 2*time.Second)
+			port, fErr := client.ForwardReuse(fctx, serial, "localabstract:"+companion.LocalSocket)
+			fcancel()
+			if fErr == nil {
+				addRoute(companionRoute{addr: fmt.Sprintf("127.0.0.1:%d", port)})
+			}
+		}
+	}
+
+	// Inspect live Channel 1 (EasyTier MyGo), Channel 2 (built-in EasyTier), and Channel 3
+	// (LAN mDNS _mygo._tcp.local.) advertisements first.
 	astSnap := a.assistantSnapshot()
+	ap, hasAssistant := a.assistantPhoneFor(b)
+	ch2NetID, ch2IP, ch2Port, hasCh2 := a.meshPeerWithPort(b.NodeID, b.MeshHost)
+
+	var lanDiscRoutes []companionRoute
+	lanDiscPort := 0
+	if b.NodeID != "" {
+		if targetID, err := nodeid.Parse(b.NodeID); err == nil {
+			for _, dp := range a.peerDiscSnapshot().ByNetwork[peerdisc.LANNetworkID] {
+				if dp.NodeID != targetID {
+					continue
+				}
+				for _, ep := range dp.Endpoints {
+					if ep.Channel == peerdisc.ChannelLAN && ep.Host != "" && ep.Port > 0 {
+						if lanDiscPort == 0 {
+							lanDiscPort = int(ep.Port)
+						}
+						lanDiscRoutes = append(lanDiscRoutes, companionRoute{
+							addr:      net.JoinHostPort(ep.Host, strconv.Itoa(int(ep.Port))),
+							port:      int(ep.Port),
+							directLAN: true,
+						})
+					}
+				}
+			}
+		}
+	}
+
+	// If paired by NodeID and neither passive Channel 1, Channel 2, nor Channel 3 LAN cache has a
+	// live port yet, run a short bounded on-demand peerdisc.ResolveNodeID (Refresh: true) which
+	// queries Channel 1 Assistant and parallel Channel 3 LAN mDNS (<450ms).
+	var resolvedEps []peerdisc.ResolvedEndpoint
+	if !hasAssistant && !hasCh2 && lanDiscPort == 0 && b.NodeID != "" && ctx.Err() == nil {
+		if targetID, err := nodeid.Parse(b.NodeID); err == nil {
+			rctx, rcancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+			if eps, rErr := a.resolveNodeIDOnDemand(rctx, targetID); rErr == nil {
+				resolvedEps = eps
+				for _, ep := range eps {
+					if ep.Channel == peerdisc.ChannelLAN && ep.Host != "" && ep.Port > 0 {
+						if lanDiscPort == 0 {
+							lanDiscPort = int(ep.Port)
+						}
+						lanDiscRoutes = append(lanDiscRoutes, companionRoute{
+							addr:      net.JoinHostPort(ep.Host, strconv.Itoa(int(ep.Port))),
+							port:      int(ep.Port),
+							directLAN: true,
+						})
+					}
+				}
+			}
+			rcancel()
+		}
+	}
+
+	liveCh1Port := 0
+	if hasAssistant && ap.Port > 0 {
+		liveCh1Port = ap.Port
+	}
+	livePort := liveCh1Port
+	if livePort == 0 && ch2Port > 0 {
+		livePort = ch2Port
+	}
+	if livePort == 0 && lanDiscPort > 0 {
+		livePort = lanDiscPort
+	}
+	if livePort == 0 && len(resolvedEps) > 0 && resolvedEps[0].Port > 0 {
+		livePort = int(resolvedEps[0].Port)
+	}
+	livePortChanged := livePort > 0 && b.Port > 0 && livePort != b.Port
+
+	addAssistantRoutes := func() bool {
+		added := false
+		if hasAssistant {
+			for _, target := range ap.Targets {
+				dialAddr, err := a.assistantTargetAddr(target)
+				if err != nil || dialAddr == "" {
+					continue
+				}
+				p := ap.Port
+				if _, pStr, sErr := net.SplitHostPort(target); sErr == nil {
+					if parsed, aErr := strconv.Atoi(pStr); aErr == nil && parsed > 0 {
+						p = parsed
+					}
+				}
+				addRoute(companionRoute{
+					addr:         dialAddr,
+					port:         p,
+					isMesh:       true,
+					viaAssistant: true,
+				})
+				added = true
+			}
+		}
+		for _, ep := range resolvedEps {
+			if ep.Channel == peerdisc.ChannelBridge {
+				dialAddr, err := a.assistantTargetAddr(ep.Addr)
+				if err != nil || dialAddr == "" {
+					continue
+				}
+				addRoute(companionRoute{
+					addr:         dialAddr,
+					port:         int(ep.Port),
+					isMesh:       true,
+					viaAssistant: true,
+				})
+				added = true
+			}
+		}
+		return added
+	}
+
+	addBuiltInCh2Routes := func(preferLiveOnly bool) {
+		var ports []int
+		if ch2Port > 0 {
+			ports = append(ports, ch2Port)
+		}
+		if !preferLiveOnly {
+			if liveCh1Port > 0 && !slices.Contains(ports, liveCh1Port) {
+				ports = append(ports, liveCh1Port)
+			}
+			if b.Port > 0 && !slices.Contains(ports, b.Port) {
+				ports = append(ports, b.Port)
+			}
+		}
+		if len(ports) == 0 {
+			return
+		}
+		netID, ip, ok := ch2NetID, ch2IP, hasCh2
+		if !ok && !preferLiveOnly && b.MeshHost != "" && len(routes) == 0 {
+			for deadline := time.Now().Add(5 * time.Second); !ok && time.Now().Before(deadline) && ctx.Err() == nil; {
+				time.Sleep(300 * time.Millisecond)
+				netID, ip, ch2Port, ok = a.meshPeerWithPort(b.NodeID, b.MeshHost)
+				if ok && ch2Port > 0 && !slices.Contains(ports, ch2Port) {
+					ports = append([]int{ch2Port}, ports...)
+				}
+			}
+		}
+		if ok {
+			if locals, err := a.meshForwards(netID, ip, ports); err == nil {
+				for i, p := range ports {
+					addRoute(companionRoute{
+						addr:   fmt.Sprintf("127.0.0.1:%d", locals[i]),
+						port:   p,
+						isMesh: true,
+					})
+				}
+			}
+		}
+	}
+
+	// Build direct LAN and cached AdvertisedEndpoints lists (splitting fresh live-port vs stale ports).
+	var lanPorts []int
+	if livePort > 0 {
+		lanPorts = append(lanPorts, livePort)
+	}
+	if b.Port > 0 && !slices.Contains(lanPorts, b.Port) {
+		lanPorts = append(lanPorts, b.Port)
+	}
+	var lanHosts []string
+	addLANHost := func(raw string) {
+		if !mesh.IsSafeDirectLANIP(raw) {
+			return
+		}
+		s := net.ParseIP(strings.TrimSpace(raw)).String()
+		if !slices.Contains(lanHosts, s) {
+			lanHosts = append(lanHosts, s)
+		}
+	}
+	if st, ok := a.peerStatusFor(hash); ok {
+		addLANHost(st.WifiIPv4)
+	}
+	addLANHost(b.LANHost)
+	if r, ok := a.RememberedFor(hash); ok && r.Endpoint != "" {
+		if h, _, err := net.SplitHostPort(r.Endpoint); err == nil {
+			addLANHost(h)
+		}
+	}
+
+	var syncedDirect []companionRoute
 	var syncedOverlay []string
 	for _, ep := range mesh.SanitizeCachedEndpoints(b.AdvertisedEndpoints) {
 		h, p, ok := mesh.NormalizeDirectTarget(ep)
@@ -702,87 +866,94 @@ func (a *App) companionRoutes(ctx context.Context, hash string, b CompanionBindi
 			syncedOverlay = append(syncedOverlay, ep)
 			continue
 		}
-		addRoute(companionRoute{
+		syncedDirect = append(syncedDirect, companionRoute{
 			addr:      net.JoinHostPort(h, strconv.Itoa(p)),
 			port:      p,
 			directLAN: mesh.IsSafeDirectLANIP(h),
 		})
 	}
 
-	// 3. EasyTier MyGo App Network Assistant (EasyTier + Tailscale, TUN or userspace SOCKS5).
-	assistantAdded := false
-	addAssistantTargets := func(ap mesh.AssistantPhone) {
-		for _, target := range ap.Targets {
-			dialAddr, err := a.assistantTargetAddr(target)
-			if err != nil || dialAddr == "" {
-				continue
-			}
-			p := ap.Port
-			if _, pStr, sErr := net.SplitHostPort(target); sErr == nil {
-				if parsed, aErr := strconv.Atoi(pStr); aErr == nil && parsed > 0 {
-					p = parsed
-				}
-			}
-			addRoute(companionRoute{
-				addr:         dialAddr,
-				port:         p,
-				isMesh:       true,
-				viaAssistant: true,
-			})
-			assistantAdded = true
+	addDirectLANAndSynced := func() {
+		for _, r := range lanDiscRoutes {
+			addRoute(r)
 		}
-	}
-	if ap, ok := a.assistantPhoneFor(b); ok {
-		addAssistantTargets(ap)
-	}
-	for _, ep := range syncedOverlay {
-		_, p, _ := mesh.NormalizeDirectTarget(ep)
-		if dialAddr, err := a.assistantTargetAddr(ep); err == nil && dialAddr != "" {
-			addRoute(companionRoute{
-				addr:         dialAddr,
-				port:         p,
-				isMesh:       true,
-				viaAssistant: true,
-			})
-		} else {
-			addRoute(companionRoute{
-				addr:   ep,
-				port:   p,
-				isMesh: true,
-			})
+		for _, p := range lanPorts {
+			for _, h := range lanHosts {
+				addRoute(companionRoute{
+					addr:      net.JoinHostPort(h, strconv.Itoa(p)),
+					port:      p,
+					directLAN: true,
+				})
+			}
+		}
+		for _, r := range syncedDirect {
+			addRoute(r)
 		}
 	}
 
-	// 4. Built-in no_tun EasyTier mesh forwards.
-	if b.MeshHost != "" {
-		id, ip, ok := a.meshPeerIPv4(b.MeshHost)
-		if !ok && len(routes) == 0 {
-			for deadline := time.Now().Add(5 * time.Second); !ok && time.Now().Before(deadline) && ctx.Err() == nil; {
-				time.Sleep(300 * time.Millisecond)
-				id, ip, ok = a.meshPeerIPv4(b.MeshHost)
+	addSyncedOverlay := func() {
+		for _, ep := range syncedOverlay {
+			_, p, _ := mesh.NormalizeDirectTarget(ep)
+			if dialAddr, err := a.assistantTargetAddr(ep); err == nil && dialAddr != "" {
+				addRoute(companionRoute{
+					addr:         dialAddr,
+					port:         p,
+					isMesh:       true,
+					viaAssistant: true,
+				})
+			} else {
+				addRoute(companionRoute{
+					addr:   ep,
+					port:   p,
+					isMesh: true,
+				})
 			}
 		}
-		if ok && len(ports) > 0 {
-			if locals, err := a.meshForwards(id, ip, ports); err == nil {
-				for i, p := range ports {
-					routes = append(routes, companionRoute{
-						addr:   fmt.Sprintf("127.0.0.1:%d", locals[i]),
-						port:   p,
-						isMesh: true,
+	}
+
+	assistantAdded := false
+	if livePortChanged {
+		// Phone moved to a new dynamic port: prioritize live Channel 1, Channel 2, and live
+		// Channel 3 LAN mDNS advertised dynamic ports ahead of stale cached b.Port / AdvertisedEndpoints!
+		assistantAdded = addAssistantRoutes()
+		addBuiltInCh2Routes(true)
+		for _, r := range lanDiscRoutes {
+			addRoute(r)
+		}
+		addDirectLANAndSynced()
+		addSyncedOverlay()
+		addBuiltInCh2Routes(false)
+	} else {
+		addDirectLANAndSynced()
+		assistantAdded = addAssistantRoutes()
+		addSyncedOverlay()
+		addBuiltInCh2Routes(false)
+	}
+
+	// Legacy v0.3.4 reconciliation: if a remembered phone has not yet stored its unified 16-hex
+	// NodeID and no direct match succeeded above, probe live Assistant phones with pinned TLS
+	// certificate verification (VerifyConnection rejects mismatches before auth).
+	if !assistantAdded && b.NodeID == "" && b.Fingerprint != "" {
+		if astSnap.Enabled && astSnap.Available {
+			for _, phone := range astSnap.Phones(a.deviceID()) {
+				for _, target := range phone.Targets {
+					dialAddr, err := a.assistantTargetAddr(target)
+					if err != nil || dialAddr == "" {
+						continue
+					}
+					p := phone.Port
+					if _, pStr, sErr := net.SplitHostPort(target); sErr == nil {
+						if parsed, aErr := strconv.Atoi(pStr); aErr == nil && parsed > 0 {
+							p = parsed
+						}
+					}
+					addRoute(companionRoute{
+						addr:         dialAddr,
+						port:         p,
+						isMesh:       true,
+						viaAssistant: true,
 					})
 				}
-			}
-		}
-	}
-
-	// 5. In-place legacy upgrade reconciliation: if a remembered v0.3.4 phone has not yet stored
-	// its unified 16-hex NodeID and no direct match succeeded above, probe live Assistant phones
-	// with pinned TLS certificate verification (VerifyConnection rejects mismatches before auth).
-	if !assistantAdded && b.NodeID == "" && b.Fingerprint != "" {
-		snap := a.assistantSnapshot()
-		if snap.Enabled && snap.Available {
-			for _, ap := range snap.Phones(a.deviceID()) {
-				addAssistantTargets(ap)
 			}
 		}
 	}
@@ -828,16 +999,29 @@ func (a *App) isMeshRoute(addr string) bool {
 // trying again for up to 12 s while a new mesh forward settles.
 // Returns: the connected client and the address that reached it.
 // Side effects: saves the authenticated host and port for subsequent connections.
+// Notes: Never aborts early on companion.ErrFingerprint while other candidate routes or ports
+// remain untried (a stale cached port may now be occupied by another sibling app while the
+// Companion moved to a fresh OS dynamic port).
 func (a *App) findCompanion(ctx context.Context, hash string, b CompanionBinding, tok string) (*companion.Client, string, error) {
 	routes, err := a.companionRoutes(ctx, hash, b)
 	if err != nil {
 		return nil, "", err
 	}
-	skipLAN := make(map[string]bool)
-	for deadline := time.Now().Add(12 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+	return a.findCompanionOnRoutes(ctx, hash, b, tok, routes)
+}
+
+func (a *App) findCompanionOnRoutes(ctx context.Context, hash string, b CompanionBinding, tok string, routes []companionRoute) (*companion.Client, string, error) {
+	if len(routes) == 0 {
+		return nil, "", errors.New(L.CompanionNoRoute())
+	}
+	skipAddr := make(map[string]bool)
+	var lastErr error
+	var fpErr error
+	var adbFPErr error
+	for deadline := time.Now().Add(12 * time.Second); ; {
 		tried := false
 		for _, r := range routes {
-			if r.directLAN && skipLAN[r.addr] {
+			if skipAddr[r.addr] {
 				continue
 			}
 			tried = true
@@ -860,20 +1044,54 @@ func (a *App) findCompanion(ctx context.Context, hash string, b CompanionBinding
 				}
 				return c, r.addr, nil
 			}
-			if errors.Is(dErr, companion.ErrFingerprint) && !r.directLAN && !r.viaAssistant {
-				return nil, "", dErr
+			if errors.Is(dErr, companion.ErrFingerprint) {
+				// Never abort early while untried candidate routes/ports remain: another app
+				// may now occupy a stale cached port while AndroFuse moved to a dynamic port.
+				fpErr = dErr
+				if !r.directLAN && !r.isMesh && r.port == 0 {
+					adbFPErr = dErr
+				}
+				skipAddr[r.addr] = true
+				continue
 			}
-			// A DHCP address or legacy reconciliation probe may belong to another peer; keep checking.
+			// A DHCP address may belong to another host; skip it on subsequent retries.
 			if r.directLAN {
-				skipLAN[r.addr] = true
+				skipAddr[r.addr] = true
 			}
-			err = dErr
+			lastErr = dErr
 		}
-		if !tried || time.Now().After(deadline) || ctx.Err() != nil {
-			if err == nil {
-				err = errors.New(L.CompanionNoRoute())
+		anyRemaining := false
+		for _, r := range routes {
+			if !skipAddr[r.addr] {
+				anyRemaining = true
+				break
 			}
-			return nil, "", err
+		}
+		if !tried || !anyRemaining || time.Now().After(deadline) || ctx.Err() != nil {
+			if adbFPErr != nil {
+				return nil, "", adbFPErr
+			}
+			if lastErr != nil {
+				return nil, "", lastErr
+			}
+			if fpErr != nil {
+				return nil, "", fpErr
+			}
+			return nil, "", errors.New(L.CompanionNoRoute())
+		}
+		select {
+		case <-ctx.Done():
+			if adbFPErr != nil {
+				return nil, "", adbFPErr
+			}
+			if lastErr != nil {
+				return nil, "", lastErr
+			}
+			if fpErr != nil {
+				return nil, "", fpErr
+			}
+			return nil, "", ctx.Err()
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }

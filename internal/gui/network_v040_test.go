@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -14,20 +15,25 @@ import (
 	"github.com/YuanZhe-99/MyGo-Helper/localipc"
 	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
+	"github.com/YuanZhe-99/MyGo-Network/landisc"
+	"github.com/YuanZhe-99/MyGo-Network/netaddr"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
 type guiMockBridge struct {
-	mu       sync.Mutex
-	status   bridge.Status
-	peers    []bridge.PeerRecord
-	services map[string]bridge.ServiceRegistration
-	leases   map[string]bridge.LeaseRequest
+	mu            sync.Mutex
+	status        bridge.Status
+	peers         []bridge.PeerRecord
+	resolvePeers  []bridge.PeerRecord
+	resolveCalled int
+	services      map[string]bridge.ServiceRegistration
+	leases        map[string]bridge.LeaseRequest
 }
 
 func (m *guiMockBridge) Status(_ context.Context, _ bridge.Caller) (bridge.Status, error) {
@@ -42,11 +48,32 @@ func (m *guiMockBridge) Peers(_ context.Context, _ bridge.Caller) ([]bridge.Peer
 	return slices.Clone(m.peers), nil
 }
 
-func (m *guiMockBridge) Resolve(_ context.Context, _ bridge.Caller, _ bridge.ResolveQuery) ([]bridge.PeerRecord, error) {
-	return m.Peers(context.Background(), bridge.Caller{})
+func (m *guiMockBridge) Resolve(_ context.Context, _ bridge.Caller, q bridge.ResolveQuery) ([]bridge.PeerRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resolveCalled++
+	var out []bridge.PeerRecord
+	source := m.peers
+	if len(m.resolvePeers) > 0 && q.Refresh {
+		source = append(slices.Clone(m.peers), m.resolvePeers...)
+	}
+	for _, p := range source {
+		if !q.NodeID.IsZero() && p.NodeID != q.NodeID {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
-func (m *guiMockBridge) Watch(ctx context.Context, _ bridge.Caller, _ func(bridge.WatchEvent) error) error {
+func (m *guiMockBridge) Watch(ctx context.Context, _ bridge.Caller, send func(bridge.WatchEvent) error) error {
+	m.mu.Lock()
+	st := m.status
+	peers := slices.Clone(m.peers)
+	m.mu.Unlock()
+	if err := send(bridge.WatchEvent{Kind: "snapshot", Status: &st, Peers: peers}); err != nil {
+		return err
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -467,5 +494,466 @@ func TestUserspaceSOCKS5RoutesSyncedEasyTierAndTailscaleIPv6Endpoints(t *testing
 	}
 	if sawDirectLAN != 1 || sawAssistantFwd != 2 {
 		t.Fatalf("expected 1 directLAN + 2 userspace Assistant routes (10.126.126.5 + Tailscale IPv6), got directLAN=%d assistant=%d routes=%+v", sawDirectLAN, sawAssistantFwd, routes)
+	}
+}
+
+// TestAndroidIsolationInAppStart verifies Bug A: calling startForOS("android") never starts
+// desktop bridge.Manager / KindPC service registration or desktop diagnostics/ADB loops.
+func TestAndroidIsolationInAppStart(t *testing.T) {
+	a := New("test-android-iso", t.TempDir())
+	defer a.stopAssistant()
+
+	hub := &guiMockBridge{
+		status: bridge.Status{Dataplane: bridge.DataplaneTUN},
+	}
+	a.SetAssistantClient(newGUIPipeBridge(t, hub), arbitrator.Options{Debounce: 100 * time.Millisecond})
+
+	a.startForOS("android")
+	time.Sleep(100 * time.Millisecond)
+
+	hub.mu.Lock()
+	nSvc := len(hub.services)
+	hub.mu.Unlock()
+	if nSvc != 0 {
+		t.Fatalf("Android startForOS registered %d desktop bridge services, want 0", nSvc)
+	}
+	a.rt.coreMu.Lock()
+	hasMgr := a.rt.bridgeMgr != nil
+	a.rt.coreMu.Unlock()
+	if hasMgr {
+		t.Fatal("Android startForOS must not initialize desktop bridge.Manager")
+	}
+}
+
+// TestDynamicPortPriorityAndNoEarlyFingerprintAbort verifies Bug B:
+//  1. When live Channel 1 advertises a new dynamic port differing from stale cached b.Port,
+//     companionRoutes places the live Channel 1 route AHEAD of stale cached b.Port / AdvertisedEndpoints.
+//  2. Even if an earlier candidate route hits another sibling app's TLS server (ErrFingerprint),
+//     findCompanionOnRoutes does NOT abort early, connects to the real Companion with matching
+//     pinned fingerprint, and persists the updated b.Port automatically.
+func TestDynamicPortPriorityAndNoEarlyFingerprintAbort(t *testing.T) {
+	dir := t.TempDir()
+	a := New("test-dynport", dir)
+	defer a.stopAssistant()
+
+	// Start a "wrong sibling app" TLS server (e.g. occupying old port 47310) and the real Companion.
+	wrongSrv, err := companion.NewServer("other-token", "OtherApp", "16", 36, companion.Handler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongPort, err := wrongSrv.ListenDynamic("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _ = wrongSrv.Serve(ctx) }()
+	defer wrongSrv.Close()
+
+	realTok := "fixture-real-token-0123456789"
+	realSrv, err := companion.NewServer(realTok, "SM-F971U1", "17", 37, companion.Handler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	realPort, err := realSrv.ListenDynamic("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = realSrv.Serve(ctx) }()
+	defer realSrv.Close()
+
+	phoneNode := nodeid.Derive("android", "fold8-port-collision")
+	sealedTok, err := sealSecret([]byte(realTok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := CompanionBinding{
+		Port:        wrongPort, // stale cached port now occupied by another app
+		Fingerprint: realSrv.Fingerprint(),
+		SealedToken: sealedTok,
+		NodeID:      phoneNode.Hex(),
+		LANHost:     "192.168.50.9",
+		AdvertisedEndpoints: []string{
+			net.JoinHostPort("192.168.50.9", strconv.Itoa(wrongPort)),
+		},
+	}
+	a.mu.Lock()
+	a.remembered = []RememberedDevice{{
+		HardwareHash:  "hw-fold8-col",
+		Name:          "Galaxy Z Fold8",
+		NodeID:        phoneNode.Hex(),
+		AutoReconnect: true,
+		Companion:     &b,
+	}}
+	a.mu.Unlock()
+
+	// Hub reports live Channel 1 dynamic port = realPort (different from stale b.Port = wrongPort).
+	hub := &guiMockBridge{
+		status: bridge.Status{
+			Dataplane:    bridge.DataplaneTUN,
+			CallerRouted: true,
+			Networks: []bridge.NetworkStatus{
+				{ID: "hub-ts", Name: "Tailnet", Kind: "tailscale", Connected: true, SelfIPv4: "100.77.1.1", PeerCount: 2},
+			},
+		},
+		peers: []bridge.PeerRecord{{
+			NodeID:      phoneNode,
+			DisplayName: "Galaxy Z Fold8",
+			IPv4s:       []string{"100.77.1.9"},
+			NetworkIDs:  []string{"hub-ts"},
+			RTTMs:       11,
+			Services: []bridge.ServiceRegistration{{
+				AppID:   mesh.AssistantAppID,
+				AppName: mesh.AssistantAppName,
+				Service: mesh.AssistantService,
+				Port:    uint16(realPort),
+				Meta:    map[string]string{"kind": mesh.KindPhone, "node_id": phoneNode.Hex(), "name": "Galaxy Z Fold8"},
+			}},
+		}},
+	}
+	a.SetAssistantClient(newGUIPipeBridge(t, hub), arbitrator.Options{Debounce: 100 * time.Millisecond})
+	a.reconcileAssistant(ctx)
+
+	routes, err := a.companionRoutes(ctx, "hw-fold8-col", b)
+	if err != nil || len(routes) < 2 {
+		t.Fatalf("companionRoutes = %+v err=%v", routes, err)
+	}
+	if !routes[0].viaAssistant || routes[0].port != realPort {
+		t.Fatalf("expected live Channel 1 port %d FIRST ahead of stale cached port %d, got routes[0]=%+v", realPort, wrongPort, routes[0])
+	}
+
+	// Now explicitly test findCompanionOnRoutes with wrong-cert port FIRST and real Companion port SECOND.
+	c, usedAddr, err := a.findCompanionOnRoutes(ctx, "hw-fold8-col", b, realTok, []companionRoute{
+		{addr: wrongSrv.Addr(), port: wrongPort, isMesh: true},
+		{addr: realSrv.Addr(), port: realPort, isMesh: true, viaAssistant: true},
+	})
+	if err != nil || c == nil {
+		t.Fatalf("findCompanionOnRoutes aborted early on ErrFingerprint instead of trying real port: err=%v", err)
+	}
+	_ = c.Close()
+	if usedAddr != realSrv.Addr() {
+		t.Fatalf("usedAddr = %q, want %q", usedAddr, realSrv.Addr())
+	}
+	updated, ok := a.RememberedFor("hw-fold8-col")
+	if !ok || updated.Companion == nil || updated.Companion.Port != realPort {
+		t.Fatalf("expected noteCompanionRoute to update b.Port to %d, got %+v", realPort, updated.Companion)
+	}
+}
+
+// TestDesktopSessionActivityLeaseAndPeerDiscDiscovery verifies Bug C on desktop:
+//  1. AcquireActivity("androfuse-session") acquires hub AcquireLease strictly while len(sessions)>0
+//     and releases immediately when sessions drop to 0.
+//  2. peerdisc.Engine surfaces Channel 1 + Channel 2 ("af-<16hex>-<4hexport>") phones in
+//     othersInNetworks() and Settings -> Network under each network with [Copy ID] and [Pair & connect].
+//  3. resolveUnpairedByNodeID resolves a 4x4 NodeID not yet in passive snapshot via Refresh:true.
+func TestDesktopSessionActivityLeaseAndPeerDiscDiscovery(t *testing.T) {
+	a := New("test-bugc", t.TempDir())
+	defer a.stopAssistant()
+
+	ch1Phone := nodeid.Derive("android", "ch1-unpaired-phone")
+	ch2Phone := nodeid.Derive("android", "ch2-dynamic-phone")
+	onDemandPhone := nodeid.Derive("android", "ondemand-resolve-phone")
+
+	hub := &guiMockBridge{
+		status: bridge.Status{
+			Dataplane:    bridge.DataplaneTUN,
+			CallerRouted: true,
+			Networks: []bridge.NetworkStatus{
+				{ID: "hub-ts", Name: "Family Tailnet", Kind: "tailscale", Connected: true, SelfIPv4: "100.88.1.1", PeerCount: 3},
+			},
+		},
+		peers: []bridge.PeerRecord{{
+			NodeID:      ch1Phone,
+			DisplayName: "Pixel 9 Pro",
+			IPv4s:       []string{"100.88.1.20"},
+			NetworkIDs:  []string{"hub-ts"},
+			RTTMs:       15,
+			Services: []bridge.ServiceRegistration{{
+				AppID:   mesh.AssistantAppID,
+				AppName: mesh.AssistantAppName,
+				Service: mesh.AssistantService,
+				Port:    51234,
+				Meta:    map[string]string{"kind": mesh.KindPhone, "node_id": ch1Phone.Hex(), "name": "Pixel 9 Pro"},
+			}},
+		}},
+		resolvePeers: []bridge.PeerRecord{{
+			NodeID:      onDemandPhone,
+			DisplayName: "Galaxy S25",
+			IPv4s:       []string{"100.88.1.35"},
+			NetworkIDs:  []string{"hub-ts"},
+			RTTMs:       18,
+			Services: []bridge.ServiceRegistration{{
+				AppID:   mesh.AssistantAppID,
+				AppName: mesh.AssistantAppName,
+				Service: mesh.AssistantService,
+				Port:    52345,
+				Meta:    map[string]string{"kind": mesh.KindPhone, "node_id": onDemandPhone.Hex(), "name": "Galaxy S25"},
+			}},
+		}},
+	}
+	a.SetAssistantClient(newGUIPipeBridge(t, hub), arbitrator.Options{Debounce: 100 * time.Millisecond})
+	a.reconcileAssistant(context.Background())
+
+	// Add a running built-in Channel 2 network with an af-<16hex>-<4hexport> dynamic-port phone.
+	a.mu.Lock()
+	a.prefs.Mesh = &MeshPrefs{
+		Networks: []MeshNetwork{{
+			ID:          "net-home",
+			Label:       "Home EasyTier",
+			NetworkName: "home-et",
+			Join:        true,
+		}},
+	}
+	a.netViews["net-home"] = netView{
+		Status: mesh.Status{Enabled: true, Running: true},
+		Info: mesh.Info{
+			IPv4: "10.126.126.1",
+			Peers: []mesh.Peer{{
+				Hostname: mesh.PhoneMeshHostname(ch2Phone.Hex(), 53456),
+				IPv4:     "10.126.126.8",
+				Direct:   true,
+				Latency:  9,
+			}},
+		},
+	}
+	a.mu.Unlock()
+
+	// 1. Desktop idle -> 0 hub AcquireLease; active session -> 1 lease; session closed -> 0 leases!
+	hub.mu.Lock()
+	idleLeases := len(hub.leases)
+	hub.mu.Unlock()
+	if idleLeases != 0 {
+		t.Fatalf("idle desktop must hold 0 hub AcquireLease, got %d", idleLeases)
+	}
+	a.mu.Lock()
+	a.sessions["s1"] = newSessionWindow(a, SessionSpec{ID: "s1", DeviceKey: "hw1"})
+	a.mu.Unlock()
+	a.syncAssistantLease()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		hub.mu.Lock()
+		n := len(hub.leases)
+		hub.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	hub.mu.Lock()
+	activeLeases := len(hub.leases)
+	hub.mu.Unlock()
+	if activeLeases == 0 {
+		t.Fatal("expected active desktop session to hold hub AcquireLease")
+	}
+	a.mu.Lock()
+	delete(a.sessions, "s1")
+	a.mu.Unlock()
+	a.syncAssistantLease()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		hub.mu.Lock()
+		n := len(hub.leases)
+		hub.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	hub.mu.Lock()
+	afterLeases := len(hub.leases)
+	hub.mu.Unlock()
+	if afterLeases != 0 {
+		t.Fatalf("expected hub AcquireLease released when sessions ended, got %d", afterLeases)
+	}
+
+	// 2. othersInNetworks() discovers both Channel 1 (port 51234) and Channel 2 (port 53456).
+	others := a.othersInNetworks()
+	var sawCh1, sawCh2 bool
+	for _, p := range others {
+		if p.NodeID == ch1Phone.Hex() && p.Port == 51234 && p.ViaAssistant {
+			sawCh1 = true
+		}
+		if p.NodeID == ch2Phone.Hex() && p.Port == 53456 && !p.ViaAssistant {
+			sawCh2 = true
+		}
+	}
+	if !sawCh1 || !sawCh2 {
+		t.Fatalf("othersInNetworks missing Channel 1 or Channel 2 phone: %+v", others)
+	}
+
+	// 3. On-demand resolveUnpairedByNodeID resolves a newly online 4x4 NodeID via Refresh:true.
+	rctx, rcancel := context.WithTimeout(context.Background(), 3*time.Second)
+	resolvedPhone, ok := a.resolveUnpairedByNodeID(rctx, onDemandPhone)
+	rcancel()
+	if !ok || resolvedPhone.NodeID != onDemandPhone.Hex() || resolvedPhone.Port != 52345 {
+		t.Fatalf("resolveUnpairedByNodeID = %+v ok=%v, want port 52345", resolvedPhone, ok)
+	}
+	hub.mu.Lock()
+	rc := hub.resolveCalled
+	hub.mu.Unlock()
+	if rc == 0 {
+		t.Fatal("expected on-demand bridge Resolve(Refresh:true) call")
+	}
+
+	// 4. Settings -> Network renders discovered phones underneath BOTH networks with [Copy ID] & [Pair & connect].
+	a.settingsOpen = true
+	a.settingsPage = setNetwork
+	for _, lang := range []string{"en", "zh-Hans"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		for _, dark := range []bool{false, true} {
+			tt := ui.NewTester(a.view, 1120, 1400)
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText("Pixel 9 Pro") || !tt.HasText(ch1Phone.Format()) {
+				t.Fatalf("%s dark=%v: Settings -> Network missing Channel 1 phone / NodeID", lang, dark)
+			}
+			if !tt.HasText(ch2Phone.Format()) {
+				t.Fatalf("%s dark=%v: Settings -> Network missing Channel 2 phone NodeID %q", lang, dark, ch2Phone.Format())
+			}
+			if !tt.HasText(L.ActionCopyID()) || !tt.HasText(L.NetworkPairConnect()) {
+				t.Fatalf("%s dark=%v: Settings -> Network missing Copy ID or Pair & connect button", lang, dark)
+			}
+			if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+				t.Fatalf("%s dark=%v: reactive leaks untracked=%v static=%v", lang, dark, tt.Untracked(), tt.StaticEffects())
+			}
+			tt.Close()
+		}
+	}
+}
+
+// TestChannelLANmDNSDiscoveryAndResolveNodeID verifies Channel 3 LAN mDNS (_mygo._tcp.local.)
+// end-to-end without EasyTier MyGo or built-in EasyTier:
+//  1. peerdisc.Engine.Refresh discovers a same-Wi-Fi phone and surfaces it in othersInNetworks()
+//     and Settings -> Network under Direct local addresses with [Copy ID] & [Pair & connect].
+//  2. resolveUnpairedByNodeID resolves a 4x4 NodeID directly to <lan_ip>:<dynamic_port>.
+//  3. companionRoutes places a fresh live Channel 3 LAN dynamic port ahead of a stale cached port.
+func TestChannelLANmDNSDiscoveryAndResolveNodeID(t *testing.T) {
+	uconn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("reserve ephemeral UDP port: %v", err)
+	}
+	lanPort := uconn.LocalAddr().(*net.UDPAddr).Port
+	_ = uconn.Close()
+	mcastAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(lanPort))
+	loSnaps := func() ([]netaddr.InterfaceSnapshot, error) {
+		return []netaddr.InterfaceSnapshot{{
+			Name:  "lo",
+			Flags: net.FlagUp | net.FlagLoopback | net.FlagMulticast,
+			Addrs: []net.IPNet{{IP: net.IPv4(127, 0, 0, 1).To4(), Mask: net.CIDRMask(8, 32)}},
+		}}, nil
+	}
+
+	phoneNode := nodeid.Derive("android", "same-wifi-lan-phone")
+	phoneAdv := landisc.New(landisc.Config{
+		Service:            mesh.AssistantService,
+		AppID:              mesh.AssistantAppID,
+		MulticastAddr:      mcastAddr,
+		AllowLoopback:      true,
+		InterfaceSnapshots: loSnaps,
+		SelfNodeID:         func() nodeid.NodeID { return phoneNode },
+	})
+	defer phoneAdv.Close()
+	if err := phoneAdv.SetAdvertising(&landisc.Advertisement{
+		NodeID:      phoneNode,
+		Service:     mesh.AssistantService,
+		AppID:       mesh.AssistantAppID,
+		DisplayName: "Galaxy Z Fold8 LAN",
+		Platform:    "android",
+		Port:        54321,
+		Meta:        map[string]string{"kind": mesh.KindPhone},
+	}); err != nil {
+		t.Fatalf("phoneAdv.SetAdvertising: %v", err)
+	}
+
+	a := New("test-lan-disc", t.TempDir())
+	defer a.stopAssistant()
+	off := false
+	a.mu.Lock()
+	a.prefs.Mesh = &MeshPrefs{UseAppAssistant: &off}
+	a.mu.Unlock()
+	a.SetLANConfig(&landisc.Config{
+		MulticastAddr:      mcastAddr,
+		AllowLoopback:      true,
+		InterfaceSnapshots: loSnaps,
+		QueryWindow:        250 * time.Millisecond,
+	})
+
+	// 1. On-demand ResolveNodeID discovers the 4x4 NodeID over Channel 3 LAN mDNS without Hub/Mesh.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	resolved, ok := a.resolveUnpairedByNodeID(ctx, phoneNode)
+	cancel()
+	if !ok || !resolved.DirectLAN || resolved.ViaAssistant || resolved.Port != 54321 || resolved.NodeID != phoneNode.Hex() {
+		t.Fatalf("resolveUnpairedByNodeID over LAN = %+v ok=%v, want DirectLAN port 54321", resolved, ok)
+	}
+	if !slices.Contains(resolved.Targets, "127.0.0.1:54321") {
+		t.Fatalf("expected 127.0.0.1:54321 in LAN targets, got %v", resolved.Targets)
+	}
+
+	// 2. Refresh populates othersInNetworks() with DirectLAN phone and localized LAN badge.
+	rctx, rcancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = a.ensurePeerDisc().Refresh(rctx, a.buildPeerDiscInput())
+	rcancel()
+	others := a.othersInNetworks()
+	var found bool
+	for _, p := range others {
+		if p.NodeID == phoneNode.Hex() && p.DirectLAN && p.Port == 54321 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("othersInNetworks missing Channel 3 LAN phone: %+v", others)
+	}
+
+	// 3. Render Settings -> Network with discovered Channel 3 LAN phone across en & zh-Hans, light & dark.
+	a.settingsOpen = true
+	a.settingsPage = setNetwork
+	for _, lang := range []string{"en", "zh-Hans"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		for _, dark := range []bool{false, true} {
+			tt := ui.NewTester(a.view, 1120, 1400)
+			tt.SetDark(dark)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText("Galaxy Z Fold8 LAN") || !tt.HasText(phoneNode.Format()) {
+				t.Fatalf("%s dark=%v: Settings -> Network missing Channel 3 LAN phone", lang, dark)
+			}
+			if !tt.HasText(L.NetChannelLAN()) {
+				t.Fatalf("%s dark=%v: Settings -> Network missing LAN channel heading", lang, dark)
+			}
+			if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+				t.Fatalf("%s dark=%v: reactive leaks untracked=%v static=%v", lang, dark, tt.Untracked(), tt.StaticEffects())
+			}
+			tt.Close()
+		}
+	}
+
+	// 4. For an already-paired phone with stale port 47310, companionRoutes prioritizes fresh LAN dynamic port 54321!
+	b := CompanionBinding{
+		Port:        47310,
+		Fingerprint: "AA:BB:CC",
+		SealedToken: []byte("tok"),
+		NodeID:      phoneNode.Hex(),
+		LANHost:     "192.168.50.9",
+		AdvertisedEndpoints: []string{
+			"192.168.50.9:47310",
+		},
+	}
+	a.mu.Lock()
+	a.remembered = []RememberedDevice{{
+		HardwareHash:  "hw-lan-moved",
+		Name:          "Galaxy Z Fold8 LAN",
+		NodeID:        phoneNode.Hex(),
+		AutoReconnect: true,
+		Companion:     &b,
+	}}
+	a.mu.Unlock()
+	routes, err := a.companionRoutes(context.Background(), "hw-lan-moved", b)
+	if err != nil || len(routes) == 0 {
+		t.Fatalf("companionRoutes over Channel 3 LAN failed: routes=%+v err=%v", routes, err)
+	}
+	if !routes[0].directLAN || routes[0].port != 54321 || routes[0].addr != "127.0.0.1:54321" {
+		t.Fatalf("expected live Channel 3 LAN dynamic port 54321 FIRST ahead of stale 47310, got routes[0]=%+v all=%+v", routes[0], routes)
 	}
 }

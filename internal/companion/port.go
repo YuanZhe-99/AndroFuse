@@ -10,7 +10,23 @@ import (
 	"net"
 	"slices"
 	"strconv"
+
+	"github.com/YuanZhe-99/MyGo-Network/endpoints"
 )
+
+// PickDynamicPort allocates a free TCP port via endpoints.ListenDynamicTCP on host, reusing
+// preferred when > 0 and available and falling back to an OS-assigned ephemeral port (:0)
+// otherwise. Closes the temporary probe listener before returning the port number.
+// Notes: Servers that bind TCP directly should prefer Server.ListenDynamic to avoid any
+// TOCTOU race between port selection and listening.
+func PickDynamicPort(host string, preferred int) (int, error) {
+	ln, port, err := endpoints.ListenDynamicTCP(host, preferred)
+	if err != nil {
+		return 0, err
+	}
+	_ = ln.Close()
+	return int(port), nil
+}
 
 // Listening ports (the phone's Companion server and the desktop's mesh listener) are drawn from
 // this range: high, and below the dynamic (ephemeral) range 49152–65535 that Windows and Android

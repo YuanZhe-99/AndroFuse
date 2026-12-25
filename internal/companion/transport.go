@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-Network/endpoints"
 	"github.com/YuanZhe-99/MyGo-Network/netaddr"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 )
@@ -282,6 +283,26 @@ func (s *Server) Listen(addr string) error {
 	return nil
 }
 
+// ListenDynamic binds a TLS 1.3 TCP listener on host using endpoints.ListenDynamicTCP:
+// when preferredPort > 0 and free it reuses that port so cached peers reconnect immediately;
+// when preferredPort == 0 or occupied by another app it falls back to :0 for a kernel-assigned
+// free dynamic port. Returns the actual bound TCP port.
+func (s *Server) ListenDynamic(host string, preferredPort int) (int, error) {
+	raw, port, err := endpoints.ListenDynamicTCP(host, preferredPort)
+	if err != nil {
+		return 0, err
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{s.cert},
+	}
+	s.mu.Lock()
+	s.listeners = append(s.listeners, tls.NewListener(raw, cfg))
+	s.closed = false
+	s.mu.Unlock()
+	return int(port), nil
+}
+
 // Serve accepts authenticated TLS clients on every listener until ctx is cancelled or Close is
 // called.
 // Returns: nil after Close, or the first accept error that was not caused by closing.
@@ -328,6 +349,36 @@ func (s *Server) ServeBridgeListener(ctx context.Context, rawLn net.Listener) er
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	return s.acceptTrusted(ctx, ln, true)
+}
+
+// ServeBridgeConn wraps one inbound virtual stream accepted by bridge.Manager's OnInbound
+// callback in TLS 1.3 and serves it with trustedOverlay=true on the Server's certificate.
+func (s *Server) ServeBridgeConn(ctx context.Context, rawConn net.Conn) {
+	if rawConn == nil {
+		return
+	}
+	cfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{s.cert},
+	}
+	tlsConn := tls.Server(rawConn, cfg)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = tlsConn.Close()
+		return
+	}
+	if s.clients == nil {
+		s.clients = make(map[net.Conn]string)
+	}
+	s.clients[tlsConn] = ""
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		defer func() { s.mu.Lock(); delete(s.clients, tlsConn); s.mu.Unlock() }()
+		s.handleConn(ctx, tlsConn, true)
+	}()
 }
 
 // accept serves connections from ln until it is closed.

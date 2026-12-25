@@ -20,6 +20,7 @@ import (
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -144,9 +145,11 @@ func TestSharingControlsAcrossFold(t *testing.T) {
 
 // TestPhoneEditsItsOwnNetwork checks that the phone's own network editor keeps the form open with
 // the reason when the network cannot be joined (outside Android there is no Keystore or embedded
-// mesh), and that the Companion listens on one of the ports its device id gives.
+// mesh), and that the Companion allocates an OS dynamic TCP port via endpoints.ListenDynamicTCP,
+// reuses it across restarts when free, and falls back to a fresh free port when occupied.
 func TestPhoneEditsItsOwnNetwork(t *testing.T) {
-	h := New(t.TempDir(), nil)
+	dir := t.TempDir()
+	h := New(dir, nil)
 	h.editMesh()
 	h.saveMeshForm(meshForm{Name: "home", Secret: "s3cret-network", Servers: " tcp://relay.example:11010 \n\n"})
 	h.mu.Lock()
@@ -158,10 +161,41 @@ func TestPhoneEditsItsOwnNetwork(t *testing.T) {
 	if err := h.StartServer(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = h.StopServer() }()
 	port := h.Config().ListenPort
-	if !slices.Contains(companion.DevicePorts(h.meshID()), port) {
-		t.Fatalf("listen port %d is not one of %v", port, companion.DevicePorts(h.meshID()))
+	if port <= 0 || port > 65535 {
+		t.Fatalf("invalid dynamic listen port %d", port)
+	}
+	// Channel 2 meshHost must encode NodeID and actual bound dynamic port via peerdisc.FormatMeshHostname.
+	if kind, id, _, parsedPort, ok := mesh.ParseHostnameWithPort(h.meshHost()); !ok || kind != mesh.KindPhone || id != h.meshID() || int(parsedPort) != port {
+		t.Fatalf("meshHost() = %q -> (%q,%q,%d,ok=%v), want phone id=%q port=%d", h.meshHost(), kind, id, parsedPort, ok, h.meshID(), port)
+	}
+	_ = h.StopServer()
+
+	// Restart while port is still free -> reuses saved dynamic port.
+	h2 := New(dir, nil)
+	if err := h2.StartServer(); err != nil {
+		t.Fatal(err)
+	}
+	if got := h2.Config().ListenPort; got != port {
+		t.Fatalf("restart with free saved port = %d, want %d", got, port)
+	}
+	_ = h2.StopServer()
+
+	// Occupy saved port (simulating another sibling app colliding on the old port) -> auto-fallback to :0!
+	blocker, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		t.Fatalf("occupy saved port %d: %v", port, err)
+	}
+	defer blocker.Close()
+
+	h3 := New(dir, nil)
+	if err := h3.StartServer(); err != nil {
+		t.Fatalf("StartServer with occupied saved port: %v", err)
+	}
+	defer func() { _ = h3.StopServer() }()
+	newPort := h3.Config().ListenPort
+	if newPort <= 0 || newPort == port {
+		t.Fatalf("expected fresh OS dynamic port after collision on %d, got %d", port, newPort)
 	}
 }
 

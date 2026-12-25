@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
@@ -154,7 +155,32 @@ func (a *App) ConnectByAddress() {
 			a.resetConnect()
 			return
 		}
-		a.update(func() { a.connect.Notice = L.ConnectNoSuchPhone(in) })
+		// Not yet in the passive snapshot: trigger bounded on-demand peerdisc.ResolveNodeID
+		// (Refresh: true) so newly online phones are discovered within ~1s over Channel 1 or 2.
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		formatted := target.NodeID.Format()
+		a.update(func() {
+			a.connect.cancel = cancel
+			a.connect.Phase, a.connect.Progress, a.connect.Host, a.connect.Port, a.connect.Notice = connectLooking, 0, formatted, 0, ""
+		})
+		go func() {
+			defer cancel()
+			p, ok := a.resolveUnpairedByNodeID(ctx, target.NodeID)
+			if ctx.Err() != nil {
+				a.resetConnect()
+				return
+			}
+			if ok {
+				a.CloseAddWizard()
+				a.PairMeshPhone(p)
+				a.resetConnect()
+				return
+			}
+			a.update(func() {
+				a.connect.Phase = connectIdle
+				a.connect.Notice = L.ConnectNoSuchPhone(formatted)
+			})
+		}()
 		return
 	}
 	if d, ok := a.onlineByName(in); ok {
@@ -214,6 +240,65 @@ func (a *App) ConnectByAddress() {
 			a.update(func() { a.connect.Phase, a.connect.Notice = connectNoAnswer, a.connectFailure(err) })
 		}
 	}()
+}
+
+// resolveUnpairedByNodeID runs on-demand peerdisc.ResolveNodeID (Refresh: true) across Channel 1
+// (EasyTier MyGo), Channel 2 (built-in EasyTier), and Channel 3 LAN mDNS (_mygo._tcp.local.) to
+// locate a phone not yet in the passive snapshot and convert its resolved endpoints into a
+// pairable networkPhone.
+func (a *App) resolveUnpairedByNodeID(ctx context.Context, target nodeid.NodeID) (networkPhone, bool) {
+	eps, err := a.resolveNodeIDOnDemand(ctx, target)
+	if err != nil || len(eps) == 0 {
+		return networkPhone{}, false
+	}
+	first := eps[0]
+	var targets []string
+	var ipv4 string
+	for _, ep := range eps {
+		if ep.Channel != first.Channel {
+			continue
+		}
+		if ep.Addr != "" && !strings.ContainsAny(ep.Addr, " \t") {
+			targets = append(targets, ep.Addr)
+		}
+		if ipv4 == "" && net.ParseIP(ep.Host) != nil && net.ParseIP(ep.Host).To4() != nil {
+			ipv4 = ep.Host
+		}
+	}
+	name := strings.TrimSpace(first.DisplayName)
+	if name == "" {
+		name = target.Format()
+	}
+	netLabel := strings.TrimSpace(first.NetworkName)
+	netKind := ""
+	switch first.Channel {
+	case peerdisc.ChannelLAN:
+		netLabel = L.NetChannelLAN()
+		netKind = peerdisc.LANNetworkID
+	case peerdisc.ChannelBridge:
+		if netLabel == "" {
+			netLabel = "EasyTier MyGo"
+		}
+	default:
+		if netLabel == "" {
+			netLabel = first.NetworkID
+		}
+	}
+	return networkPhone{
+		ViaAssistant: first.Channel == peerdisc.ChannelBridge,
+		DirectLAN:    first.Channel == peerdisc.ChannelLAN,
+		NodeID:       target.Hex(),
+		Port:         first.Port,
+		NetworkID:    first.NetworkID,
+		Network:      netLabel,
+		NetworkKind:  netKind,
+		Peer:         mesh.PhoneMeshHostname(target.Hex(), first.Port),
+		Name:         name,
+		IPv4:         ipv4,
+		Targets:      targets,
+		Direct:       true,
+		Latency:      float64(first.RTTMs),
+	}, true
 }
 
 // findAndConnect connects adb to the phone at host, finding its port when port is 0.

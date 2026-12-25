@@ -8,13 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/YuanZhe-99/MyGo-Helper/localipc"
 	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
+	"github.com/YuanZhe-99/MyGo-Network/landisc"
+	"github.com/YuanZhe-99/MyGo-Network/netaddr"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -25,12 +29,15 @@ import (
 )
 
 type mockPhoneBridge struct {
-	mu       sync.Mutex
-	status   bridge.Status
-	peers    []bridge.PeerRecord
-	services map[string]bridge.ServiceRegistration
-	leases   map[string]bridge.LeaseRequest
-	inbound  chan net.Conn
+	mu           sync.Mutex
+	status       bridge.Status
+	peers        []bridge.PeerRecord
+	services     map[string]bridge.ServiceRegistration
+	leases       map[string]bridge.LeaseRequest
+	inbound      chan net.Conn
+	watchCount   atomic.Int32
+	activeWatch  atomic.Int32
+	inboundReady atomic.Int32
 }
 
 func newMockPhoneBridge(st bridge.Status, peers []bridge.PeerRecord) *mockPhoneBridge {
@@ -59,7 +66,17 @@ func (m *mockPhoneBridge) Resolve(_ context.Context, _ bridge.Caller, _ bridge.R
 	return m.Peers(context.Background(), bridge.Caller{})
 }
 
-func (m *mockPhoneBridge) Watch(ctx context.Context, _ bridge.Caller, _ func(bridge.WatchEvent) error) error {
+func (m *mockPhoneBridge) Watch(ctx context.Context, _ bridge.Caller, send func(bridge.WatchEvent) error) error {
+	m.watchCount.Add(1)
+	m.activeWatch.Add(1)
+	defer m.activeWatch.Add(-1)
+	m.mu.Lock()
+	st := m.status
+	peers := slices.Clone(m.peers)
+	m.mu.Unlock()
+	if err := send(bridge.WatchEvent{Kind: "snapshot", Status: &st, Peers: peers}); err != nil {
+		return err
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -97,6 +114,8 @@ func (m *mockPhoneBridge) HandleSOCKS5(_ context.Context, _ bridge.Caller, conn 
 }
 
 func (m *mockPhoneBridge) HandleListenAccept(ctx context.Context, _ bridge.Caller, _ string, req bridge.ListenRequest, conn net.Conn) error {
+	m.inboundReady.Add(1)
+	defer m.inboundReady.Add(-1)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -248,16 +267,17 @@ func TestAndroidHostAssistantArbitrationAndModeBInbound(t *testing.T) {
 	}
 	defer func() { _ = h.StopServer() }()
 
-	// Wait briefly for runAssistantLoop to reconcile Mode B inbound, service registration, standby lease, and arbitration.
+	// Wait briefly for event-driven bridge.Manager OpWatch to reconcile Mode B inbound,
+	// service registration, and duplicate-network arbitration — with ZERO idle AcquireLease!
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		mockHub.mu.Lock()
-		nSvc, nLease := len(mockHub.services), len(mockHub.leases)
+		nSvc := len(mockHub.services)
 		mockHub.mu.Unlock()
-		if h.MeshDelegated() && nSvc > 0 && nLease > 0 {
+		if h.MeshDelegated() && nSvc > 0 && mockHub.inboundReady.Load() > 0 {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(25 * time.Millisecond)
 	}
 	if !h.MeshDelegated() {
 		t.Fatal("expected matching built-in EasyTier network to be delegated to EasyTier MyGo")
@@ -268,9 +288,46 @@ func TestAndroidHostAssistantArbitrationAndModeBInbound(t *testing.T) {
 	}
 	mockHub.mu.Lock()
 	nSvc, nLease := len(mockHub.services), len(mockHub.leases)
+	var registered bridge.ServiceRegistration
+	for _, s := range mockHub.services {
+		registered = s
+	}
 	mockHub.mu.Unlock()
-	if nSvc == 0 || nLease == 0 {
-		t.Fatalf("expected service registration (%d) and standby lease (%d)", nSvc, nLease)
+	if nSvc == 0 || registered.Port != uint16(h.ListenPort()) || registered.Meta["kind"] != mesh.KindPhone {
+		t.Fatalf("unexpected service registration: count=%d reg=%+v listenPort=%d", nSvc, registered, h.ListenPort())
+	}
+	if nLease != 0 {
+		t.Fatalf("idle Android Companion must hold 0 hub AcquireLease (got %d)", nLease)
+	}
+
+	// Acquiring stream activity holds a hub AcquireLease strictly while active and releases immediately.
+	rel := h.acquireStreamActivity()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mockHub.mu.Lock()
+		nLease = len(mockHub.leases)
+		mockHub.mu.Unlock()
+		if nLease > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if nLease == 0 {
+		t.Fatal("expected active stream to acquire hub wake lease")
+	}
+	rel()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mockHub.mu.Lock()
+		nLease = len(mockHub.leases)
+		mockHub.mu.Unlock()
+		if nLease == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if nLease != 0 {
+		t.Fatalf("expected hub wake lease released immediately after stream end, got %d", nLease)
 	}
 
 	// Verify Channel 3 AdvertisedEndpoints STILL broadcast Tailscale & EasyTier IPs and FQDNs
@@ -376,4 +433,189 @@ func TestAndroidHostInboundForwardOnVPNExclusion(t *testing.T) {
 		t.Fatalf("Dial over VPN-excluded ListenInbound: %v", err)
 	}
 	_ = cl.Close()
+}
+
+// TestAndroidHostBackgroundPassiveInboundAndSuspend verifies zero-timer Android power saving:
+//  1. With Standby==true, leaving foreground closes OpWatch while keeping ServiceRegistration
+//     and userspace ListenInbound alive with 0 idle AcquireLease (BackgroundPassiveInbound).
+//  2. With Standby==false, leaving foreground tears down OpWatch/Service/ListenInbound and
+//     invokes CloseBridge (OnIdleSuspend) for 0 mAh Android Cached-App Freezer suspension.
+func TestAndroidHostBackgroundPassiveInboundAndSuspend(t *testing.T) {
+	h := New(t.TempDir(), nil)
+	var closeBridgeCalls atomic.Int32
+	h.mu.Lock()
+	h.cfg.ListenPort = 0
+	h.cfg.Standby = true
+	h.idleGrace = 40 * time.Millisecond
+	h.onIdleSuspend = func() { closeBridgeCalls.Add(1) }
+	h.mu.Unlock()
+
+	mockHub := newMockPhoneBridge(bridge.Status{
+		Dataplane:    bridge.DataplaneAndroidUserspace,
+		CallerRouted: false,
+		Networks: []bridge.NetworkStatus{
+			{ID: "hub-ts", Name: "Tailnet", Kind: "tailscale", Connected: true, SelfIPv4: "100.88.2.9", PeerCount: 2},
+		},
+	}, nil)
+	h.SetAssistantClient(newPipeClientForTest(t, mockHub), arbitrator.Options{Debounce: 100 * time.Millisecond})
+
+	if err := h.StartServer(); err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	defer func() { _ = h.StopServer() }()
+
+	// Wait for active foreground OpWatch + ServiceRegistration + ListenInbound.
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		mockHub.mu.Lock()
+		nSvc := len(mockHub.services)
+		mockHub.mu.Unlock()
+		if mockHub.activeWatch.Load() > 0 && nSvc > 0 && mockHub.inboundReady.Load() > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if mockHub.activeWatch.Load() == 0 {
+		t.Fatal("expected active OpWatch in foreground")
+	}
+
+	// 1. Background with Standby==true -> BackgroundPassiveInbound: OpWatch closes, 0 AcquireLease,
+	// ServiceRegistration + ListenInbound stay open, and CloseBridge is NOT called!
+	h.SetForeground(false)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if mockHub.activeWatch.Load() == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if mockHub.activeWatch.Load() != 0 {
+		t.Fatal("BackgroundPassiveInbound must close OpWatch after IdleGrace")
+	}
+	mockHub.mu.Lock()
+	nSvc, nLease := len(mockHub.services), len(mockHub.leases)
+	mockHub.mu.Unlock()
+	if nSvc == 0 || nLease != 0 || mockHub.inboundReady.Load() == 0 || closeBridgeCalls.Load() != 0 {
+		t.Fatalf("unexpected PassiveInbound state: svc=%d lease=%d inbound=%d closeBridge=%d", nSvc, nLease, mockHub.inboundReady.Load(), closeBridgeCalls.Load())
+	}
+
+	// Unsolicited inbound Companion TLS connection still works while in BackgroundPassiveInbound!
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			mockHub.inbound <- c
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	cl, err := companion.Dial(ctx, ln.Addr().String(), h.Config().Token, h.srv.Fingerprint())
+	cancel()
+	if err != nil {
+		t.Fatalf("inbound Companion dial failed in BackgroundPassiveInbound: %v", err)
+	}
+	_ = cl.Close()
+
+	// 2. Turn Standby off while backgrounded -> BackgroundSuspend tears down everything and invokes CloseBridge!
+	h.SetStandby(false)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if closeBridgeCalls.Load() > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if closeBridgeCalls.Load() == 0 {
+		t.Fatal("BackgroundSuspend must invoke CloseBridge (OnIdleSuspend) after IdleGrace")
+	}
+	mockHub.mu.Lock()
+	nSvc, nLease = len(mockHub.services), len(mockHub.leases)
+	mockHub.mu.Unlock()
+	if nSvc != 0 || nLease != 0 || mockHub.activeWatch.Load() != 0 {
+		t.Fatalf("expected all hub sessions closed on BackgroundSuspend: svc=%d lease=%d watch=%d", nSvc, nLease, mockHub.activeWatch.Load())
+	}
+}
+
+// TestAndroidHostForegroundOnlyLANAdvertising verifies Channel 3 LAN mDNS (_mygo._tcp.local.):
+//   - Starts advertising dynamic TCP port strictly while running AND Foreground == true.
+//   - Immediately stops the UDP responder socket (TTL=0 goodbye) on SetForeground(false) for
+//     zero background Wi-Fi multicast battery drain, even when Standby == true.
+//   - Resumes advertising on SetForeground(true) and tears down completely on StopServer.
+func TestAndroidHostForegroundOnlyLANAdvertising(t *testing.T) {
+	uconn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatalf("reserve ephemeral UDP port: %v", err)
+	}
+	lanPort := uconn.LocalAddr().(*net.UDPAddr).Port
+	_ = uconn.Close()
+	mcastAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(lanPort))
+	loSnaps := func() ([]netaddr.InterfaceSnapshot, error) {
+		return []netaddr.InterfaceSnapshot{{
+			Name:  "lo",
+			Flags: net.FlagUp | net.FlagLoopback | net.FlagMulticast,
+			Addrs: []net.IPNet{{IP: net.IPv4(127, 0, 0, 1).To4(), Mask: net.CIDRMask(8, 32)}},
+		}}, nil
+	}
+
+	h := New(t.TempDir(), nil)
+	phoneID := nodeid.Derive("android", "lan-fg-only-phone")
+	h.OnNodeIDConverged(phoneID)
+	h.SetLANConfig(landisc.Config{
+		MulticastAddr:      mcastAddr,
+		AllowLoopback:      true,
+		InterfaceSnapshots: loSnaps,
+		QueryWindow:        200 * time.Millisecond,
+	})
+
+	if err := h.StartServer(); err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	defer func() { _ = h.StopServer() }()
+
+	if !h.LANAdvertising() {
+		t.Fatal("expected foreground running Companion to advertise over LAN mDNS")
+	}
+
+	// Independent querier discovers phone over _mygo._tcp.local. with actual dynamic port.
+	pcID := nodeid.Derive("desktop", "lan-querier-pc")
+	querier := landisc.New(landisc.Config{
+		MulticastAddr:      mcastAddr,
+		AllowLoopback:      true,
+		InterfaceSnapshots: loSnaps,
+		SelfNodeID:         func() nodeid.NodeID { return pcID },
+		QueryWindow:        250 * time.Millisecond,
+	})
+	defer querier.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	peers, err := querier.Query(ctx, mesh.AssistantService)
+	cancel()
+	if err != nil || len(peers) == 0 {
+		t.Fatalf("LAN mDNS query did not discover foreground Android Companion: peers=%+v err=%v", peers, err)
+	}
+	if peers[0].NodeID != phoneID || int(peers[0].Port) != h.ListenPort() || peers[0].Meta["kind"] != mesh.KindPhone {
+		t.Fatalf("unexpected LAN peer: %+v (want nodeID=%s port=%d)", peers[0], phoneID.Hex(), h.ListenPort())
+	}
+
+	// Backgrounding immediately stops the UDP responder even when Standby == true!
+	h.SetForeground(false)
+	if h.LANAdvertising() {
+		t.Fatal("Android Companion must stop LAN mDNS advertising immediately when leaving foreground")
+	}
+
+	// Returning to foreground resumes advertising cleanly.
+	h.SetForeground(true)
+	if !h.LANAdvertising() {
+		t.Fatal("expected LAN mDNS advertising to resume when returning to foreground")
+	}
+
+	// StopServer tears down responder permanently.
+	if err := h.StopServer(); err != nil {
+		t.Fatalf("StopServer: %v", err)
+	}
+	if h.LANAdvertising() {
+		t.Fatal("StopServer must close LAN mDNS responder")
+	}
 }

@@ -1,5 +1,19 @@
 # 版本历史
 
+## v0.4.1（2026-12-25）
+
+- **Android 运行态隔离与手机服务匹配加固**：
+  - 在 `cmd/androfuse/main.go` 与 `internal/gui/app.go` 中严格隔离 `gui.App.Start()`，确保 `runtime.GOOS == "android"` 时绝不启动桌面端组网、EasyTier MyGo 注册、ADB、虚拟机或伴侣健康轮询协程；Android 端的网络管理、服务注册与电源生命周期完全由 `internal/androidhost.Host` 独占负责，彻底修复 Android 伴侣在 EasyTier MyGo 中被桌面循环误覆盖为 `kind: "pc", name: "localhost"` 进而导致桌面端显示离线与 DeX 失败的问题。
+  - 加固 `internal/mesh/assistant.go`（`selectPhoneService`、`Phones`、`ResolvePhoneByNodeID`）：扫描全部 `peer.Services` 并优先匹配 `meta["kind"] == "phone"`，保留 `peer.DisplayName` 避免回退 `"localhost"`，且对已配对设备（按 `NodeID` 匹配并通过固定 TLS 证书指纹校验）绝不因历史残留的 `kind == "pc"` 元数据丢弃其覆盖网路由。
+- **操作系统动态空闲端口（`endpoints.ListenDynamicTCP`）与抗端口冲突故障切换**：
+  - 移除 Android 伴侣（`Server.ListenDynamic`）与 Windows 桌面（`desktopServicePort`）对固定哈希端口区间（`20000–48999`）的依赖，全面改用 `MyGo-Network/endpoints.ListenDynamicTCP`：优先复用上次保存且仍空闲的动态端口，若端口被其他应用占用则自动回退 `:0` 由系统分配全新空闲端口，落盘持久化并即时通过通道一（`EasyTier MyGo` `ServiceRegistration`）、通道二（`peerdisc.FormatMeshHostname("af", nodeHex, port)` → `af-<16hex>-<4hexport>`，同时兼容解析旧版 `AF-p-<16hex>` 主机名）与通道三（认证后 `AdvertisedEndpoints` 及局域网 mDNS）广播真实监听端口。
+  - 优化 `companionRoutes` 与 `findCompanion` / `findCompanionOnRoutes`：当通道一、通道二或通道三局域网 mDNS 实时通告的动态端口与旧缓存 `b.Port` 不同时，优先尝试实时动态端口路由；且在其他候选路由或端口尚未试尽前绝不因旧端口命中其他应用的 `companion.ErrFingerprint` 而提前中止，连上真实伴侣后自动更新本地缓存端口。
+- **零轮询事件驱动 `bridge.Manager`、Android 极致后台省电与统一三通道设备发现（`peerdisc` + `landisc`）**：
+  - 删除 Android 端 4 秒 `runAssistantLoop` 定时器与桌面端 3 秒桥接轮询，统一接入 `MyGo-Network v0.2.1` `bridge.Manager`（`OpWatch` 事件流 + `arbitrator.ManagerHook`），同步更新 `MyGoIdentityProvider.kt`（10 分钟 `MyGoIdentityConsensus` 冷却缓存）、`MyGoBridgeClient.kt`（`attachLifecycle`、`wake()`、`close()`）与 `Power.kt`（将 `foregroundChanged` 生命周期事件转发至 `Host.SetForeground`）。
+  - 实现按角色分级的 Android 后台省电策略：伴侣运行且开启**后台待机**时采用 `bridge.BackgroundPassiveInbound`（零后台定时器、切入后台后关闭 `OpWatch`、空闲期零 `AcquireLease`，仅在 `bridge.DataplaneNeedsInboundForward` 为真时保持用户态 `ListenInbound` 与服务注册待命）；关闭后台待机或停止服务时采用 `bridge.BackgroundSuspend`（回收桥接会话、暂停通道二并调用 `CloseBridge()` / `unbindService`）。Android 端（`"androfuse-stream"`）与桌面端（`"androfuse-session"`）均严格仅在活跃画面流、隧道或文件传输期间按需持有唤醒租约并在结束时立即释放。
+  - 集成 `MyGo-Network/peerdisc.Engine` 与 `MyGo-Network/landisc`（`_mygo._tcp.local.` 通道三局域网 mDNS）：Android 伴侣严格仅在前台可见时开启局域网 mDNS 广播（退入后台立即发送 `TTL=0` 离线包并关闭 UDP 套接字，零后台多播耗电）；Windows 桌面端在**我的手机**、**+ 添加手机**、**设置 › 网络**（每个已连 EasyTier MyGo 共享网络、内置 EasyTier 网络及局域网发现区块正下方均列出发现的手机，附带**复制 ID**与**配对并连接 / 连接**按钮）以及输入 `4×4 NodeID` 时按需并发查询通道一、通道二与 `<450ms` 通道三局域网设备（`peerdisc.ResolveNodeID` `Refresh: true`）。
+- **已核对上游版本**：Go `1.27.5` / MyGo `v1.0.0-beta.16` / MyGo-UI `v0.1.3` / MyGo-Helper `v0.1.1` / MyGo-Network `v0.2.1` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1`（`2026-12-25`）。
+
 ## v0.4.0（2026-12-25）
 
 - **Windows 桌面与 Android 伴侣统一 4×4 `NodeID`**：

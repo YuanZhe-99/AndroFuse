@@ -20,7 +20,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
+	"github.com/YuanZhe-99/MyGo-Network/landisc"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/androidhost"
@@ -82,35 +85,40 @@ type ActiveSessionSummary struct {
 }
 
 type guiRuntime struct {
-	coreMu            sync.Mutex
-	coreLib           *core.Lib
-	adbClient         *adb.Client
-	leaseStore        *lease.Store
-	vmMgr             *vm.Manager
-	androidHost       *androidhost.Host
-	mcpServer         *mcp.Server
-	meshMgr           *mesh.Manager
-	meshCfgs          map[string]mesh.Config        // the running networks by instance, with secrets and forwards, for handing one to a paired phone
-	assistant         *mesh.Assistant               // EasyTier MyGo App Network Assistant + arbitrator
-	assistantFwd      *mesh.BridgeForwarder         // reusable loopback TCP forwarders for userspace / Tailscale / EasyTier MyGo overlay targets
-	assistantSvc      *bridge.Session               // persistent "androfuse" service registration on EasyTier MyGo
-	assistantSvcID    string                        // NodeID registered in assistantSvc
-	assistantLease    *bridge.Session               // active "androfuse-session" keep-awake lease while streaming sessions run
-	assistantDebounce *time.Timer                   // 3s disconnect debounce re-evaluation timer
-	tunnels           map[string]context.CancelFunc // Wireless debugging tunnels through each phone's Companion, by HardwareHash
-	tunnelTried       map[string]time.Time          // last automatic tunnel attempt per phone
-	tunnelAddrs       map[string]string             // each tunnel's loopback adb address, by HardwareHash
-	portScanTried     map[string]time.Time          // last Wireless debugging port-range scan per phone
-	maintTried        map[string]time.Time          // last automatic APK/daemon self-heal attempt per phone
-	localAPKPath      string
-	localAPKHash      string
-	synced            map[string]bool // phones whose Companion was checked since they came online (syncCompanions)
-	micUplink         *avbridge.UplinkBridge
-	micUplinkCancel   context.CancelFunc
-	recoverRan        bool
-	adbWork           context.Context    // parent of background adb work, cancelled before an update installs
-	adbWorkCancel     context.CancelFunc // cancels adbWork
-	updating          atomic.Bool        // an update is installing: no new adb work may start
+	coreMu                 sync.Mutex
+	coreLib                *core.Lib
+	adbClient              *adb.Client
+	leaseStore             *lease.Store
+	vmMgr                  *vm.Manager
+	androidHost            *androidhost.Host
+	mcpServer              *mcp.Server
+	meshMgr                *mesh.Manager
+	meshCfgs               map[string]mesh.Config           // the running networks by instance, with secrets and forwards, for handing one to a paired phone
+	assistantClient        *bridge.Client                   // optional custom/test bridge client
+	assistantArb           *arbitrator.Arbitrator           // duplicate-network arbitrator (3s disconnect debounce)
+	bridgeMgr              *bridge.Manager                  // zero-polling event-driven OpWatch hub lifecycle manager
+	assistantFwd           *mesh.BridgeForwarder            // reusable loopback TCP forwarders for userspace / Tailscale / EasyTier MyGo overlay targets
+	peerDisc               *peerdisc.Engine                 // unified Channel 1/2/3 NodeID discovery & on-demand resolver
+	lanConfig              *landisc.Config                  // optional Channel 3 landisc override (tests)
+	lanRefreshing          atomic.Bool                      // coalesces concurrent on-demand Channel 3 LAN queries
+	sessionActivityRelease func()                           // holds AcquireActivity("androfuse-session") strictly while len(a.sessions) > 0
+	lastDelegated          map[string]arbitrator.Evaluation // latest duplicate-network arbitration evaluations
+	presentNet             map[string]bool                  // paired phones seen in overlay networks at last event
+	lastNetRoutes          map[string]string                // per-phone overlay route signature to detect shifts promptly
+	tunnels                map[string]context.CancelFunc    // Wireless debugging tunnels through each phone's Companion, by HardwareHash
+	tunnelTried            map[string]time.Time             // last automatic tunnel attempt per phone
+	tunnelAddrs            map[string]string                // each tunnel's loopback adb address, by HardwareHash
+	portScanTried          map[string]time.Time             // last Wireless debugging port-range scan per phone
+	maintTried             map[string]time.Time             // last automatic APK/daemon self-heal attempt per phone
+	localAPKPath           string
+	localAPKHash           string
+	synced                 map[string]bool // phones whose Companion was checked since they came online (syncCompanions)
+	micUplink              *avbridge.UplinkBridge
+	micUplinkCancel        context.CancelFunc
+	recoverRan             bool
+	adbWork                context.Context    // parent of background adb work, cancelled before an update installs
+	adbWorkCancel          context.CancelFunc // cancels adbWork
+	updating               atomic.Bool        // an update is installing: no new adb work may start
 }
 
 // errUpdateInProgress is ensureADBAndLeases' answer while an update installs, so no adb server
@@ -599,12 +607,14 @@ func (a *App) connectWirelessFor(ctx context.Context, client *adb.Client, hardwa
 	return false
 }
 
-// RefreshDevices scans wired USB, TLS Wi-Fi ADB, Emulator, and mDNS Wireless Debugging services,
-// deduplicating multi-transport entries for the same physical device (`INV-02`).
+// RefreshDevices scans wired USB, TLS Wi-Fi ADB, Emulator, mDNS Wireless Debugging, and
+// on-demand Channel 3 LAN mDNS (_mygo._tcp.local.) services, deduplicating multi-transport
+// entries for the same physical device (`INV-02`).
 func (a *App) RefreshDevices() {
 	if a.isInstallingUpdate() {
 		return
 	}
+	a.refreshPeerDiscovery()
 	a.RefreshVMStatus()
 	a.mu.Lock()
 	if a.scanningDevices {

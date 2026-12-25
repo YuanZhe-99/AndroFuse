@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
+	"github.com/YuanZhe-99/MyGo-Network/landisc"
 	"github.com/YuanZhe-99/MyGo-Network/netaddr"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
@@ -35,8 +38,8 @@ type MeshNetwork struct {
 	Servers      []string `json:"servers,omitempty"`
 	SealedSecret []byte   `json:"sealed_secret,omitempty"`
 	Join         bool     `json:"join"`
-	// ListenPort is this network's port for direct connections while Settings › Network accepts
-	// them: a random high port chosen the first time and kept while it stays free.
+	// ListenPort is this network's OS-allocated dynamic port for direct connections while
+	// Settings › Network accepts them: chosen on first start and reused while free.
 	ListenPort int `json:"listen_port,omitempty"`
 }
 
@@ -62,6 +65,9 @@ type MeshPrefs struct {
 	DeviceID string `json:"device_id,omitempty"`
 	// LegacyDeviceID retains a pre-v0.4.0 8-hex DeviceID after in-place upgrade to unified NodeID.
 	LegacyDeviceID string `json:"legacy_device_id,omitempty"`
+	// ServicePort is this desktop's OS-allocated dynamic TCP port advertised to EasyTier MyGo
+	// and peers (persisted across restarts without fixed port tables).
+	ServicePort int `json:"service_port,omitempty"`
 	// UseAppAssistant enables EasyTier MyGo App Network Assistant integration (default true when nil).
 	UseAppAssistant *bool `json:"use_app_assistant,omitempty"`
 
@@ -152,6 +158,43 @@ func (a *App) nodeIDFormatted() string {
 	return mesh.FormatNodeID(a.deviceID())
 }
 
+// desktopServicePort returns this desktop's OS-allocated dynamic TCP port (reusing a joined
+// network's ListenPort or saved ServicePort when present, otherwise allocating via
+// endpoints.ListenDynamicTCP and persisting in gui.json without fixed port tables).
+func (a *App) desktopServicePort() int {
+	a.mu.Lock()
+	if a.prefs.Mesh != nil {
+		for _, n := range a.prefs.Mesh.Networks {
+			if n.Join && n.ListenPort > 0 && n.ListenPort <= 65535 {
+				p := n.ListenPort
+				a.mu.Unlock()
+				return p
+			}
+		}
+		if a.prefs.Mesh.ServicePort > 0 && a.prefs.Mesh.ServicePort <= 65535 {
+			p := a.prefs.Mesh.ServicePort
+			a.mu.Unlock()
+			return p
+		}
+	}
+	a.mu.Unlock()
+
+	port, err := companion.PickDynamicPort("127.0.0.1", 0)
+	if err != nil || port <= 0 {
+		return 0
+	}
+	a.mu.Lock()
+	p := a.meshPrefsLocked()
+	if p.ServicePort == 0 {
+		p.ServicePort = port
+		a.savePrefs()
+	} else {
+		port = p.ServicePort
+	}
+	a.mu.Unlock()
+	return port
+}
+
 // useAppAssistant reports whether connecting via EasyTier MyGo App Network Assistant is enabled
 // (default true when unset).
 func (a *App) useAppAssistant() bool {
@@ -161,42 +204,162 @@ func (a *App) useAppAssistant() bool {
 }
 
 // SetUseAppAssistant enables or disables EasyTier MyGo App Network Assistant integration,
-// persisting gui.json and immediately reconciling duplicate-network arbitration and bridge leases.
+// persisting gui.json and immediately updating bridge.Manager + duplicate-network arbitration.
 func (a *App) SetUseAppAssistant(on bool) {
 	a.update(func() {
 		p := a.meshPrefsLocked()
 		p.UseAppAssistant = &on
 		a.savePrefs()
 	})
-	go a.reconcileAssistantNow()
+	mgr, _ := a.ensureBridgeManager()
+	mgr.SetEnabled(on)
+	mgr.TriggerArbitrate()
 }
 
 // SetAssistantClient replaces the bridge client used by App (intended for deterministic tests
-// exercising EasyTier MyGo arbitration, Tailscale peer resolution, and userspace forwarding).
+// exercising EasyTier MyGo OpWatch updates, arbitration, Tailscale peer resolution, and
+// userspace forwarding).
 func (a *App) SetAssistantClient(c *bridge.Client, opts arbitrator.Options) {
 	a.rt.coreMu.Lock()
-	if a.rt.assistantFwd != nil {
-		a.rt.assistantFwd.Close()
-	}
-	a.rt.assistant = mesh.NewAssistant(c, opts)
-	a.rt.assistantFwd = mesh.NewBridgeForwarder(c)
+	oldMgr := a.rt.bridgeMgr
+	oldFwd := a.rt.assistantFwd
+	oldRel := a.rt.sessionActivityRelease
+	oldPD := a.rt.peerDisc
+	a.rt.bridgeMgr = nil
+	a.rt.assistantFwd = nil
+	a.rt.sessionActivityRelease = nil
+	a.rt.peerDisc = nil
+	a.rt.assistantClient = c
+	a.rt.assistantArb = arbitrator.New(opts)
+	a.rt.lastDelegated = map[string]arbitrator.Evaluation{}
 	a.rt.coreMu.Unlock()
+
+	if oldRel != nil {
+		oldRel()
+	}
+	if oldMgr != nil {
+		_ = oldMgr.Close()
+	}
+	if oldFwd != nil {
+		oldFwd.Close()
+	}
+	if oldPD != nil {
+		_ = oldPD.Close()
+	}
 }
 
-// ensureAssistant lazily initializes the EasyTier MyGo App Network Assistant and loopback forwarder.
-func (a *App) ensureAssistant() (*mesh.Assistant, *mesh.BridgeForwarder) {
+// SetLANConfig overrides the Channel 3 landisc.Config used by peerdisc.Engine (intended for
+// deterministic unit tests exercising LAN mDNS discovery over loopback or ephemeral ports).
+func (a *App) SetLANConfig(cfg *landisc.Config) {
+	var cp *landisc.Config
+	if cfg != nil {
+		c := *cfg
+		cp = &c
+	}
 	a.rt.coreMu.Lock()
-	defer a.rt.coreMu.Unlock()
-	if a.rt.assistant == nil {
-		a.rt.assistant = mesh.NewAssistant(nil, arbitrator.Options{})
+	oldPD := a.rt.peerDisc
+	a.rt.peerDisc = nil
+	a.rt.lanConfig = cp
+	a.rt.coreMu.Unlock()
+	if oldPD != nil {
+		_ = oldPD.Close()
 	}
-	if a.rt.assistantFwd == nil {
-		a.rt.assistantFwd = mesh.NewBridgeForwarder(a.rt.assistant.Client())
-	}
-	return a.rt.assistant, a.rt.assistantFwd
 }
 
-// assistantSnapshot returns the latest polled EasyTier MyGo App Network Assistant snapshot.
+func (a *App) desktopServiceReg() *bridge.ServiceRegistration {
+	port := a.desktopServicePort()
+	if port <= 0 {
+		return nil
+	}
+	devID := a.deviceID()
+	host, _ := os.Hostname()
+	meta := map[string]string{
+		"kind": mesh.KindPC,
+	}
+	if devID != "" {
+		meta["node_id"] = devID
+	}
+	if clean := strings.TrimSpace(host); clean != "" {
+		meta["name"] = clean
+	}
+	return &bridge.ServiceRegistration{
+		AppID:   mesh.AssistantAppID,
+		AppName: mesh.AssistantAppName,
+		Service: mesh.AssistantService,
+		Port:    uint16(port),
+		Protos:  []string{"tcp"},
+		Meta:    meta,
+	}
+}
+
+// ensureBridgeManager lazily constructs the zero-polling event-driven bridge.Manager and
+// companion BridgeForwarder for EasyTier MyGo integration.
+func (a *App) ensureBridgeManager() (*bridge.Manager, *mesh.BridgeForwarder) {
+	a.rt.coreMu.Lock()
+	if a.rt.bridgeMgr != nil && a.rt.assistantFwd != nil {
+		mgr, fwd := a.rt.bridgeMgr, a.rt.assistantFwd
+		a.rt.coreMu.Unlock()
+		return mgr, fwd
+	}
+	client := a.rt.assistantClient
+	if client == nil {
+		client = bridge.NewDefaultClient()
+		a.rt.assistantClient = client
+	}
+	if a.rt.assistantArb == nil {
+		a.rt.assistantArb = arbitrator.New(arbitrator.Options{})
+	}
+	arb := a.rt.assistantArb
+	if a.rt.assistantFwd == nil {
+		a.rt.assistantFwd = mesh.NewBridgeForwarder(client)
+	}
+	fwd := a.rt.assistantFwd
+	if a.rt.lastDelegated == nil {
+		a.rt.lastDelegated = map[string]arbitrator.Evaluation{}
+	}
+	a.rt.coreMu.Unlock()
+
+	reg := a.desktopServiceReg()
+	enabled := a.useAppAssistant()
+
+	mgr := bridge.NewManager(bridge.ManagerConfig{
+		Client:            client,
+		AppID:             mesh.AssistantAppID,
+		AppName:           mesh.AssistantAppName,
+		Service:           reg,
+		InitialForeground: true,
+		BackgroundPolicy:  bridge.BackgroundSuspend,
+		Disabled:          !enabled,
+		Arbitrate:         arb.ManagerHook(a.builtInArbitratorConfigs, a.applyDesktopArbitration),
+		OnUpdate:          a.onBridgeManagerUpdate,
+	})
+
+	a.rt.coreMu.Lock()
+	if a.rt.bridgeMgr != nil {
+		existing := a.rt.bridgeMgr
+		a.rt.coreMu.Unlock()
+		_ = mgr.Close()
+		return existing, fwd
+	}
+	a.rt.bridgeMgr = mgr
+	a.rt.coreMu.Unlock()
+	a.syncAssistantLease()
+	return mgr, fwd
+}
+
+// startAssistantManager initializes the zero-polling event-driven bridge.Manager and waits
+// briefly for the initial OpWatch snapshot on desktop startup.
+func (a *App) startAssistantManager() {
+	mgr, _ := a.ensureBridgeManager()
+	if a.useAppAssistant() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = mgr.EnsureAwake(ctx)
+		cancel()
+	}
+	mgr.TriggerArbitrate()
+}
+
+// assistantSnapshot returns the latest EasyTier MyGo App Network Assistant snapshot.
 func (a *App) assistantSnapshot() mesh.AssistantSnapshot {
 	a.mu.Lock()
 	snap := a.assistantSnap
@@ -245,34 +408,73 @@ func assistantSnapVisibleEqual(x, y mesh.AssistantSnapshot) bool {
 	}
 	for i := range x.Peers {
 		px, py := x.Peers[i], y.Peers[i]
-		if px.NodeID != py.NodeID || px.DisplayName != py.DisplayName || px.ScopedDomain != py.ScopedDomain ||
-			!slices.Equal(px.IPv4s, py.IPv4s) || len(px.Services) != len(py.Services) {
+		if px.NodeID != py.NodeID || px.DisplayName != py.DisplayName || px.Hostname != py.Hostname ||
+			px.ScopedDomain != py.ScopedDomain || !slices.Equal(px.IPv4s, py.IPv4s) || len(px.Services) != len(py.Services) {
 			return false
 		}
 	}
 	return true
 }
 
-// reconcileAssistantNow runs one bounded App Network Assistant probe and arbitration pass.
+// reconcileAssistantNow wakes bridge.Manager and triggers one immediate arbitration pass.
 func (a *App) reconcileAssistantNow() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	a.reconcileAssistant(ctx)
 }
 
-// reconcileAssistant queries EasyTier MyGo's bridge status/peers, maintains the desktop "androfuse"
-// service registration and session lease, and arbitrates built-in EasyTier instances against
-// active EasyTier MyGo networks with a 3-second disconnect debounce.
+// reconcileAssistant ensures bridge.Manager is awake (when enabled), synchronizes snapshot state,
+// and runs duplicate-network arbitration on demand without any periodic polling ticker.
 func (a *App) reconcileAssistant(ctx context.Context) {
 	enabled := a.useAppAssistant()
-	ast, fwd := a.ensureAssistant()
-	configs := a.builtInArbitratorConfigs()
-	snap, debouncePending := ast.Probe(ctx, enabled, configs)
+	mgr, _ := a.ensureBridgeManager()
+	mgr.SetEnabled(enabled)
+	if enabled {
+		_, _ = mgr.EnsureAwake(ctx)
+	}
+	mgr.TriggerArbitrate()
+	a.onBridgeManagerUpdate(mgr.Snapshot())
+}
 
-	if snap.Available {
-		fwd.UpdateStatus(snap.Status)
-	} else {
-		fwd.Reset()
+// onBridgeManagerUpdate processes coalesced event-driven OpWatch updates from bridge.Manager,
+// refreshes BridgeForwarder and peerdisc.Engine snapshots, and nudges paired phones whose overlay
+// route just appeared or changed.
+func (a *App) onBridgeManagerUpdate(ms bridge.ManagerSnapshot) {
+	a.rt.coreMu.Lock()
+	fwd := a.rt.assistantFwd
+	delegated := make(map[string]arbitrator.Evaluation, len(a.rt.lastDelegated))
+	for k, v := range a.rt.lastDelegated {
+		delegated[k] = v
+	}
+	a.rt.coreMu.Unlock()
+
+	snap := mesh.AssistantSnapshotFromManager(ms, delegated)
+	if fwd != nil {
+		if snap.Available {
+			fwd.UpdateStatus(snap.Status)
+		} else {
+			fwd.Reset()
+		}
+	}
+
+	a.mu.Lock()
+	visibleChanged := !assistantSnapVisibleEqual(a.assistantSnap, snap)
+	a.assistantSnap = snap
+	a.mu.Unlock()
+
+	a.refreshPeerDiscSnapshot()
+	a.checkOverlayRouteTransitions(context.Background())
+
+	if visibleChanged {
+		a.refreshViews()
+		a.refreshTray()
+	}
+}
+
+func (a *App) applyDesktopArbitration(evals []arbitrator.Evaluation) {
+	delegatedMap := make(map[string]arbitrator.Evaluation, len(evals))
+	for _, ev := range evals {
+		delegatedMap[ev.NetworkID] = ev
 	}
 
 	var toStop []string
@@ -280,15 +482,9 @@ func (a *App) reconcileAssistant(ctx context.Context) {
 	visibleChanged := false
 
 	a.mu.Lock()
-	if !assistantSnapVisibleEqual(a.assistantSnap, snap) {
-		visibleChanged = true
-	}
-	a.assistantSnap = snap
-
-	for _, cfg := range configs {
-		ev, ok := snap.Delegated[cfg.ID]
-		delegated := ok && ev.Decision == arbitrator.DelegatedToHub
-		prev := a.netViews[cfg.ID]
+	for _, ev := range evals {
+		delegated := ev.Decision == arbitrator.DelegatedToHub
+		prev := a.netViews[ev.NetworkID]
 		if prev.Delegated != delegated || prev.MatchedHubNetID != ev.MatchedHubNetworkID {
 			visibleChanged = true
 		}
@@ -298,32 +494,26 @@ func (a *App) reconcileAssistant(ctx context.Context) {
 			v.MatchedHubNetID = ev.MatchedHubNetworkID
 			v.Err = ""
 			v.Status.Running = false
-			a.netViews[cfg.ID] = v
-			toStop = append(toStop, cfg.ID)
-		} else {
-			if prev.Delegated {
-				v := prev
-				v.Delegated = false
-				v.MatchedHubNetID = ""
-				a.netViews[cfg.ID] = v
-				toResume = append(toResume, cfg.ID)
-			}
+			a.netViews[ev.NetworkID] = v
+			toStop = append(toStop, ev.NetworkID)
+		} else if prev.Delegated {
+			v := prev
+			v.Delegated = false
+			v.MatchedHubNetID = ""
+			a.netViews[ev.NetworkID] = v
+			toResume = append(toResume, ev.NetworkID)
 		}
+	}
+	if a.assistantSnap.Delegated == nil {
+		a.assistantSnap.Delegated = map[string]arbitrator.Evaluation{}
+	}
+	for k, v := range delegatedMap {
+		a.assistantSnap.Delegated[k] = v
 	}
 	a.mu.Unlock()
 
 	a.rt.coreMu.Lock()
-	if debouncePending {
-		if a.rt.assistantDebounce != nil {
-			a.rt.assistantDebounce.Stop()
-		}
-		a.rt.assistantDebounce = time.AfterFunc(arbitrator.DefaultDisconnectDebounce+150*time.Millisecond, func() {
-			go a.reconcileAssistantNow()
-		})
-	} else if a.rt.assistantDebounce != nil {
-		a.rt.assistantDebounce.Stop()
-		a.rt.assistantDebounce = nil
-	}
+	a.rt.lastDelegated = delegatedMap
 	mgr := a.rt.meshMgr
 	var actualStop []string
 	for _, id := range toStop {
@@ -348,149 +538,299 @@ func (a *App) reconcileAssistant(ctx context.Context) {
 	for _, id := range actualResume {
 		go a.startBuiltInNetwork(id)
 	}
-
-	if enabled && snap.Available {
-		a.ensureAssistantService(ctx, ast)
-		a.syncAssistantLease()
-	} else {
-		a.closeAssistantSessions()
-	}
-
 	if visibleChanged {
 		a.refreshViews()
 		a.refreshTray()
 	}
 }
 
-func (a *App) ensureAssistantService(ctx context.Context, ast *mesh.Assistant) {
-	devID := a.deviceID()
-	host, _ := os.Hostname()
-	port := uint16(companion.DevicePorts(devID)[0])
-	a.mu.Lock()
-	if a.prefs.Mesh != nil {
-		for _, n := range a.prefs.Mesh.Networks {
-			if n.Join && n.ListenPort >= companion.PortMin && n.ListenPort <= companion.PortMax {
-				port = uint16(n.ListenPort)
-				break
-			}
-		}
-	}
-	a.mu.Unlock()
-
-	a.rt.coreMu.Lock()
-	svc := a.rt.assistantSvc
-	need := svc == nil || a.rt.assistantSvcID != devID
-	if !need {
-		select {
-		case <-svc.Done():
-			need = true
-		default:
-		}
-	}
-	a.rt.coreMu.Unlock()
-	if !need {
-		return
-	}
-	if svc != nil {
-		_ = svc.Close()
-	}
-	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	newSvc, err := ast.RegisterService(rctx, port, mesh.KindPC, devID, host)
-	cancel()
-	a.rt.coreMu.Lock()
-	if err == nil {
-		a.rt.assistantSvc = newSvc
-		a.rt.assistantSvcID = devID
-	} else {
-		a.rt.assistantSvc = nil
-		a.rt.assistantSvcID = ""
-	}
-	a.rt.coreMu.Unlock()
-}
-
-// syncAssistantLease acquires an "androfuse-session" lease on EasyTier MyGo while one or more
-// desktop streaming sessions (DeX, mirror, app window, camera) are active and releases it once idle.
+// syncAssistantLease holds bridge.Manager.AcquireActivity("androfuse-session") strictly while one
+// or more desktop streaming sessions (DeX, mirror, app window, camera) are active and releases it
+// immediately when len(a.sessions) drops to 0.
 func (a *App) syncAssistantLease() {
 	a.mu.Lock()
 	active := len(a.sessions) > 0
-	avail := a.assistantSnap.Enabled && a.assistantSnap.Available
 	a.mu.Unlock()
 
 	a.rt.coreMu.Lock()
-	ast := a.rt.assistant
-	lease := a.rt.assistantLease
-	leaseDead := false
-	if lease != nil {
-		select {
-		case <-lease.Done():
-			leaseDead = true
-		default:
-		}
-	}
-	a.rt.coreMu.Unlock()
-
-	if !active || !avail || ast == nil {
-		if lease != nil {
-			_ = lease.Close()
-			a.rt.coreMu.Lock()
-			if a.rt.assistantLease == lease {
-				a.rt.assistantLease = nil
-			}
-			a.rt.coreMu.Unlock()
+	mgr := a.rt.bridgeMgr
+	rel := a.rt.sessionActivityRelease
+	if !active {
+		a.rt.sessionActivityRelease = nil
+		a.rt.coreMu.Unlock()
+		if rel != nil {
+			rel()
 		}
 		return
 	}
-	if lease != nil && !leaseDead {
+	if rel != nil || mgr == nil {
+		a.rt.coreMu.Unlock()
 		return
 	}
-	if lease != nil {
-		_ = lease.Close()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	newLease, err := ast.AcquireLease(ctx, mesh.LeaseReasonSession)
-	cancel()
-	a.rt.coreMu.Lock()
-	if err == nil {
-		a.rt.assistantLease = newLease
-	} else if a.rt.assistantLease == lease {
-		a.rt.assistantLease = nil
-	}
 	a.rt.coreMu.Unlock()
-}
 
-func (a *App) closeAssistantSessions() {
+	newRel := mgr.AcquireActivity(mesh.LeaseReasonSession)
 	a.rt.coreMu.Lock()
-	svc := a.rt.assistantSvc
-	a.rt.assistantSvc = nil
-	a.rt.assistantSvcID = ""
-	lease := a.rt.assistantLease
-	a.rt.assistantLease = nil
+	a.mu.Lock()
+	stillActive := len(a.sessions) > 0
+	a.mu.Unlock()
+	if !stillActive || a.rt.sessionActivityRelease != nil {
+		a.rt.coreMu.Unlock()
+		newRel()
+		return
+	}
+	a.rt.sessionActivityRelease = newRel
 	a.rt.coreMu.Unlock()
-	if svc != nil {
-		_ = svc.Close()
-	}
-	if lease != nil {
-		_ = lease.Close()
-	}
 }
 
 func (a *App) stopAssistant() {
-	a.closeAssistantSessions()
 	a.rt.coreMu.Lock()
-	if a.rt.assistantDebounce != nil {
-		a.rt.assistantDebounce.Stop()
-		a.rt.assistantDebounce = nil
-	}
+	rel := a.rt.sessionActivityRelease
+	a.rt.sessionActivityRelease = nil
+	mgr := a.rt.bridgeMgr
+	a.rt.bridgeMgr = nil
 	fwd := a.rt.assistantFwd
 	a.rt.assistantFwd = nil
+	pd := a.rt.peerDisc
+	a.rt.peerDisc = nil
 	a.rt.coreMu.Unlock()
+
+	if rel != nil {
+		rel()
+	}
+	if mgr != nil {
+		_ = mgr.Close()
+	}
 	if fwd != nil {
 		fwd.Close()
 	}
+	if pd != nil {
+		_ = pd.Close()
+	}
+}
+
+// ensurePeerDisc lazily constructs the unified Channel 1 + Channel 2 + Channel 3 (LAN mDNS
+// _mygo._tcp.local.) NodeID discovery engine for AndroFuse phones.
+func (a *App) ensurePeerDisc() *peerdisc.Engine {
+	a.rt.coreMu.Lock()
+	if a.rt.peerDisc != nil {
+		eng := a.rt.peerDisc
+		a.rt.coreMu.Unlock()
+		return eng
+	}
+	client := a.rt.assistantClient
+	if client == nil && a.rt.bridgeMgr != nil {
+		client = a.rt.bridgeMgr.Client()
+	}
+	lanCfg := a.rt.lanConfig
+	a.rt.coreMu.Unlock()
+
+	eng := peerdisc.New(peerdisc.Config{
+		Service:        mesh.AssistantService,
+		AppID:          mesh.AssistantAppID,
+		ServiceAliases: []string{"af"},
+		EnableLAN:      true,
+		LANConfig:      lanCfg,
+		SelfNodeID: func() nodeid.NodeID {
+			id, _ := nodeid.Parse(a.deviceID())
+			return id
+		},
+		BridgeClient: client,
+		ParseCustomHostname: func(raw string) (peerdisc.HostIdentity, bool) {
+			kind, id, name, port, ok := mesh.ParseHostnameWithPort(raw)
+			if !ok {
+				return peerdisc.HostIdentity{}, false
+			}
+			hi := peerdisc.HostIdentity{
+				Service:     "af",
+				Kind:        kind,
+				Port:        port,
+				DisplayName: name,
+				Raw:         raw,
+			}
+			if parsed, err := nodeid.Parse(id); err == nil {
+				hi.NodeID = parsed
+			} else {
+				hi.LegacyID = id
+			}
+			return hi, true
+		},
+		FilterService: func(reg bridge.ServiceRegistration) bool {
+			if !strings.EqualFold(strings.TrimSpace(reg.Service), mesh.AssistantService) {
+				return false
+			}
+			kind := strings.ToLower(strings.TrimSpace(reg.Meta["kind"]))
+			return kind == "" || kind == mesh.KindPhone
+		},
+		FilterLANPeer: func(lp landisc.Peer) bool {
+			if !strings.EqualFold(strings.TrimSpace(lp.Service), mesh.AssistantService) {
+				return false
+			}
+			kind := strings.ToLower(strings.TrimSpace(lp.Meta["kind"]))
+			return kind == "" || kind == mesh.KindPhone
+		},
+	})
+
+	a.rt.coreMu.Lock()
+	if a.rt.peerDisc != nil {
+		existing := a.rt.peerDisc
+		a.rt.coreMu.Unlock()
+		_ = eng.Close()
+		return existing
+	}
+	a.rt.peerDisc = eng
+	a.rt.coreMu.Unlock()
+	return eng
+}
+
+// buildPeerDiscInput assembles current Channel 1 (EasyTier MyGo) and Channel 2 (built-in EasyTier)
+// peer tables for pure in-memory O(N) Snapshot construction or on-demand ResolveNodeID.
+func (a *App) buildPeerDiscInput() peerdisc.Input {
+	ast := a.assistantSnapshot()
+	var in peerdisc.Input
+	if ast.Enabled && ast.Available {
+		st := ast.Status
+		in.HubStatus = &st
+		in.BridgePeers = slices.Clone(ast.Peers)
+	}
+
+	netMeta := make(map[string]MeshNetwork)
+	for _, n := range a.networks() {
+		netMeta[n.ID] = n
+	}
+
+	a.mu.Lock()
+	views := make(map[string]netView, len(a.netViews))
+	for id, v := range a.netViews {
+		views[id] = v
+	}
+	a.mu.Unlock()
+
+	for netID, v := range views {
+		if !v.Status.Running {
+			continue
+		}
+		meta := netMeta[netID]
+		netName := meta.shownName()
+		if netName == "" {
+			netName = netID
+		}
+		for _, p := range v.Info.Peers {
+			kind, devID, parsedName, port, ok := mesh.ParseHostnameWithPort(p.Hostname)
+			if !ok || kind != mesh.KindPhone {
+				continue
+			}
+			dispName := a.meshPeerName(p.Hostname)
+			if dispName == "" {
+				dispName = parsedName
+			}
+			if dispName == "" {
+				dispName = devID
+			}
+			var ports []uint16
+			if port > 0 {
+				ports = []uint16{port}
+			}
+			in.StandalonePeers = append(in.StandalonePeers, peerdisc.StandalonePeer{
+				NetworkID:   netID,
+				NetworkName: netName,
+				Hostname:    p.Hostname,
+				DisplayName: dispName,
+				Platform:    "android",
+				IPv4:        p.IPv4,
+				Direct:      p.Direct,
+				RTTMs:       int(math.Round(p.Latency)),
+				Ports:       ports,
+			})
+		}
+	}
+	return in
+}
+
+// refreshPeerDiscSnapshot rebuilds the unified passive discovery Snapshot in O(N) memory.
+func (a *App) refreshPeerDiscSnapshot() peerdisc.Snapshot {
+	snap := a.ensurePeerDisc().BuildSnapshot(a.buildPeerDiscInput())
+	a.mu.Lock()
+	a.peerDiscSnap = snap
+	a.mu.Unlock()
+	return snap
+}
+
+// peerDiscSnapshot builds and returns the up-to-date passive Channel 1 + Channel 2 + Channel 3
+// (cached LAN mDNS) discovery Snapshot.
+func (a *App) peerDiscSnapshot() peerdisc.Snapshot {
+	return a.refreshPeerDiscSnapshot()
+}
+
+// refreshPeerDiscovery executes a strictly on-demand, coalesced non-blocking Channel 3 LAN mDNS
+// query (<450ms ephemeral UDP socket) alongside passive Channel 1/2 snapshot rebuild, refreshing
+// views only if discovered peers or endpoints changed. Zero background polling timers.
+func (a *App) refreshPeerDiscovery() {
+	if runtime.GOOS == "android" {
+		return
+	}
+	if !a.rt.lanRefreshing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer a.rt.lanRefreshing.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+		defer cancel()
+		prev := a.peerDiscSnapshot()
+		snap := a.ensurePeerDisc().Refresh(ctx, a.buildPeerDiscInput())
+		a.mu.Lock()
+		a.peerDiscSnap = snap
+		a.mu.Unlock()
+		if !peerDiscSnapSummaryEqual(prev, snap) {
+			a.refreshViews()
+			a.refreshTray()
+		}
+	}()
+}
+
+func peerDiscSnapSummaryEqual(x, y peerdisc.Snapshot) bool {
+	if len(x.Peers) != len(y.Peers) {
+		return false
+	}
+	for i := range x.Peers {
+		px, py := x.Peers[i], y.Peers[i]
+		if px.NodeID != py.NodeID || px.LegacyID != py.LegacyID || px.DisplayName != py.DisplayName || len(px.Endpoints) != len(py.Endpoints) {
+			return false
+		}
+		for j := range px.Endpoints {
+			if px.Endpoints[j].Addr != py.Endpoints[j].Addr || px.Endpoints[j].Channel != py.Endpoints[j].Channel || px.Endpoints[j].Port != py.Endpoints[j].Port {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// resolveNodeIDOnDemand runs peerdisc.Engine.ResolveNodeID with Refresh: true across Channel 1
+// (EasyTier MyGo EasyTier+Tailscale), Channel 2 (built-in EasyTier dynamic-port hostnames), and
+// parallel Channel 3 LAN mDNS (_mygo._tcp.local., <450ms) so newly online phones are discovered
+// within ~1s when the user enters a 4x4 NodeID.
+func (a *App) resolveNodeIDOnDemand(ctx context.Context, target nodeid.NodeID) ([]peerdisc.ResolvedEndpoint, error) {
+	var client *bridge.Client
+	if a.useAppAssistant() {
+		mgr, _ := a.ensureBridgeManager()
+		wctx, wcancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		_, _ = mgr.EnsureAwake(wctx)
+		wcancel()
+		client = mgr.Client()
+	}
+	eng := a.ensurePeerDisc()
+	eps, err := eng.ResolveNodeID(ctx, target, client, a.buildPeerDiscInput())
+	if err != nil {
+		return nil, err
+	}
+	a.refreshPeerDiscSnapshot()
+	return eps, nil
 }
 
 // assistantPhoneFor resolves paired phone b on EasyTier MyGo's EasyTier and Tailscale networks
-// by canonical NodeID (falling back to the device ID parsed from b.MeshHost).
+// by canonical NodeID (falling back to the device ID parsed from b.MeshHost). Uses only the
+// advertised live dynamic port and b.Port (never deterministic DevicePorts).
 func (a *App) assistantPhoneFor(b CompanionBinding) (mesh.AssistantPhone, bool) {
 	nodeID := strings.TrimSpace(b.NodeID)
 	if nodeID == "" && b.MeshHost != "" {
@@ -505,11 +845,6 @@ func (a *App) assistantPhoneFor(b CompanionBinding) (mesh.AssistantPhone, bool) 
 	if b.Port > 0 {
 		fallbackPorts = append(fallbackPorts, b.Port)
 	}
-	for _, p := range companion.DevicePorts(nodeID) {
-		if !slices.Contains(fallbackPorts, p) {
-			fallbackPorts = append(fallbackPorts, p)
-		}
-	}
 	return a.assistantSnapshot().ResolvePhoneByNodeID(nodeID, fallbackPorts...)
 }
 
@@ -522,7 +857,7 @@ func (a *App) assistantTargetAddr(target string) (string, error) {
 	if !snap.Enabled || !snap.Available {
 		return "", errors.New(L.CompanionNoRoute())
 	}
-	_, fwd := a.ensureAssistant()
+	_, fwd := a.ensureBridgeManager()
 	fwd.UpdateStatus(snap.Status)
 	if snap.UserspaceMode || netaddr.IsHostname(target) {
 		return fwd.Forward(target)
@@ -577,7 +912,7 @@ func (a *App) ensureMeshMgr() (*mesh.Manager, error) {
 // MyGo already manages the matching network (`arbitrator.DelegatedToHub`), the built-in engine
 // stays paused to avoid duplicate P2P tunnels.
 // Side effects: opens outbound connections to its servers and, while Settings › Network accepts
-// direct connections, TCP and UDP listeners on its random high port (see companion.PickPort).
+// direct connections, TCP and UDP listeners on its OS-allocated dynamic port.
 func (a *App) JoinNetwork(id string) {
 	n, ok := a.network(id)
 	if !ok {
@@ -593,36 +928,48 @@ func (a *App) JoinNetwork(id string) {
 		secret = string(b)
 	}
 	if a.useAppAssistant() {
-		ast, _ := a.ensureAssistant()
-		ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
-		snap, _ := ast.Probe(ctx, true, []arbitrator.NetworkConfig{{
-			ID:          n.ID,
-			Name:        n.NetworkName,
-			Secret:      secret,
-			PublicNetID: mesh.PublicNetID(n.NetworkName, secret),
-		}})
-		cancel()
-		if ev, matched := snap.Delegated[n.ID]; matched && ev.Decision == arbitrator.DelegatedToHub {
-			a.rt.coreMu.Lock()
-			mgr := a.rt.meshMgr
-			delete(a.rt.meshCfgs, id)
-			a.rt.coreMu.Unlock()
-			if mgr != nil {
-				_ = mgr.Stop(id)
+		mgr, _ := a.ensureBridgeManager()
+		st := mgr.Status()
+		if st == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+			st, _ = mgr.EnsureAwake(ctx)
+			cancel()
+		}
+		a.rt.coreMu.Lock()
+		arb := a.rt.assistantArb
+		a.rt.coreMu.Unlock()
+		if arb != nil && st != nil {
+			evals := arb.Evaluate([]arbitrator.NetworkConfig{{
+				ID:          n.ID,
+				Name:        n.NetworkName,
+				Secret:      secret,
+				PublicNetID: mesh.PublicNetID(n.NetworkName, secret),
+			}}, st)
+			if len(evals) > 0 && evals[0].Decision == arbitrator.DelegatedToHub {
+				a.rt.coreMu.Lock()
+				meshMgr := a.rt.meshMgr
+				delete(a.rt.meshCfgs, id)
+				if a.rt.lastDelegated == nil {
+					a.rt.lastDelegated = map[string]arbitrator.Evaluation{}
+				}
+				a.rt.lastDelegated[id] = evals[0]
+				a.rt.coreMu.Unlock()
+				if meshMgr != nil {
+					_ = meshMgr.Stop(id)
+				}
+				a.update(func() {
+					if i := a.netIndexLocked(id); i >= 0 {
+						a.prefs.Mesh.Networks[i].Join = true
+						a.savePrefs()
+					}
+					a.netViews[id] = netView{
+						Delegated:       true,
+						MatchedHubNetID: evals[0].MatchedHubNetworkID,
+					}
+				})
+				a.refreshTray()
+				return
 			}
-			a.update(func() {
-				if i := a.netIndexLocked(id); i >= 0 {
-					a.prefs.Mesh.Networks[i].Join = true
-					a.savePrefs()
-				}
-				a.assistantSnap = snap
-				a.netViews[id] = netView{
-					Delegated:       true,
-					MatchedHubNetID: ev.MatchedHubNetworkID,
-				}
-			})
-			a.refreshTray()
-			return
 		}
 	}
 	a.startBuiltInNetwork(id)
@@ -654,7 +1001,7 @@ func (a *App) startBuiltInNetwork(id string) {
 	cfg := mesh.Config{Instance: n.ID, Enabled: true, NetworkName: n.NetworkName, NetworkSecret: secret, DeviceName: a.meshHostname(),
 		Peers: n.Servers, DisableP2P: p.NoDirect, LatencyFirst: p.LatencyFirst}
 	if p.Accept {
-		port, err := companion.PickPort(n.ListenPort)
+		port, err := companion.PickDynamicPort("", n.ListenPort)
 		if err != nil {
 			a.setNetErr(id, err.Error())
 			return
@@ -687,7 +1034,11 @@ func (a *App) startBuiltInNetwork(id string) {
 	if err == nil {
 		a.rt.coreMu.Lock()
 		a.rt.meshCfgs[id] = cfg
+		bm := a.rt.bridgeMgr
 		a.rt.coreMu.Unlock()
+		if bm != nil && n.ListenPort > 0 {
+			bm.SetService(a.desktopServiceReg())
+		}
 	}
 	a.refreshTray()
 }
@@ -713,6 +1064,7 @@ func (a *App) LeaveNetwork(id string) {
 		}
 		a.netViews[id] = v
 	})
+	a.refreshPeerDiscSnapshot()
 	a.refreshTray()
 }
 
@@ -882,26 +1234,57 @@ func netViewVisibleEqual(x, y netView) bool {
 	return true
 }
 
-// pollNetworks refreshes EasyTier MyGo App Network Assistant state, proxy-clean local LAN
-// endpoints, and any joined built-in EasyTier networks every few seconds while AndroFuse runs,
-// so Home, Settings › Network, and the tray stay current without asking the core per frame.
-func (a *App) pollNetworks(ctx context.Context) {
-	t := time.NewTicker(3 * time.Second)
-	defer t.Stop()
-	present := map[string]bool{}      // paired phones seen in a network at the last poll
-	lastRoutes := map[string]string{} // per-phone mesh/assistant route key to detect 5G <-> Wi-Fi shifts promptly
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+// checkOverlayRouteTransitions detects when a remembered phone appears or switches overlay routes
+// across EasyTier MyGo or built-in EasyTier networks and triggers an immediate health check.
+func (a *App) checkOverlayRouteTransitions(ctx context.Context) {
+	now := map[string]bool{}
+	routesNow := map[string]string{}
+	var nudge []RememberedDevice
+	changed := false
+
+	a.rt.coreMu.Lock()
+	if a.rt.presentNet == nil {
+		a.rt.presentNet = map[string]bool{}
+	}
+	if a.rt.lastNetRoutes == nil {
+		a.rt.lastNetRoutes = map[string]string{}
+	}
+	prevPresent := a.rt.presentNet
+	prevRoutes := a.rt.lastNetRoutes
+	a.rt.coreMu.Unlock()
+
+	for _, r := range a.rememberedList() {
+		if way, in := a.networkWay(r); in {
+			now[r.HardwareHash] = true
+			direct, _, _ := a.peerRouteInfo(r.Companion)
+			sig := fmt.Sprintf("%v|%s", direct, way)
+			routesNow[r.HardwareHash] = sig
+			if !prevPresent[r.HardwareHash] || prevRoutes[r.HardwareHash] != sig {
+				changed = true
+				nudge = append(nudge, r)
+			}
 		}
+	}
 
-		// 1. Reconcile EasyTier MyGo App Network Assistant & duplicate-network arbitration.
-		a.reconcileAssistant(ctx)
+	a.rt.coreMu.Lock()
+	a.rt.presentNet = now
+	a.rt.lastNetRoutes = routesNow
+	a.rt.coreMu.Unlock()
 
-		// 2. Refresh proxy-clean detected local addresses (LAN IPv4, .local, *.ts.net, *.et.net,
-		// *.mygo.internal, plus active built-in EasyTier virtual IPv4s).
+	if changed {
+		a.RefreshDevices()
+		for _, r := range nudge {
+			r := r
+			go a.checkCompanionHealthOnce(ctx, r)
+		}
+	}
+}
+
+// pollNetworks refreshes proxy-clean local LAN addresses and any running built-in EasyTier
+// instances. EasyTier MyGo App Network Assistant state is strictly event-driven over bridge.Manager's
+// single OpWatch stream (zero bridge Status/Peers polling).
+func (a *App) pollNetworks(ctx context.Context) {
+	refreshLAN := func() {
 		lanAddrs := a.detectLocalAddresses(ctx)
 		lanChanged := false
 		a.mu.Lock()
@@ -913,16 +1296,31 @@ func (a *App) pollNetworks(ctx context.Context) {
 		if lanChanged {
 			a.refreshViews()
 		}
+	}
+	refreshLAN()
 
-		// 3. Poll running built-in EasyTier instances (if any).
-		a.rt.coreMu.Lock()
-		mgr := a.rt.meshMgr
-		ids := make([]string, 0, len(a.rt.meshCfgs))
-		for id := range a.rt.meshCfgs {
-			ids = append(ids, id)
-		}
-		a.rt.coreMu.Unlock()
-		if mgr != nil && len(ids) > 0 {
+	builtInTick := time.NewTicker(3 * time.Second)
+	lanTick := time.NewTicker(15 * time.Second)
+	defer builtInTick.Stop()
+	defer lanTick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-lanTick.C:
+			refreshLAN()
+		case <-builtInTick.C:
+			a.rt.coreMu.Lock()
+			mgr := a.rt.meshMgr
+			ids := make([]string, 0, len(a.rt.meshCfgs))
+			for id := range a.rt.meshCfgs {
+				ids = append(ids, id)
+			}
+			a.rt.coreMu.Unlock()
+			if mgr == nil || len(ids) == 0 {
+				continue
+			}
 			views := make(map[string]netView, len(ids))
 			for _, id := range ids {
 				v := netView{Status: mgr.Status(id)}
@@ -945,36 +1343,10 @@ func (a *App) pollNetworks(ctx context.Context) {
 				a.netViews[id] = v
 			}
 			a.mu.Unlock()
+			a.refreshPeerDiscSnapshot()
+			a.checkOverlayRouteTransitions(ctx)
 			if visibleChanged {
 				a.refreshViews()
-			}
-		}
-
-		// A paired phone that just appeared in EasyTier MyGo or a built-in network, or switched
-		// routes (e.g. 5G <-> Wi-Fi), triggers an immediate device scan & reconnect check.
-		now := map[string]bool{}
-		routesNow := map[string]string{}
-		var nudge []RememberedDevice
-		changed := false
-		for _, r := range a.rememberedList() {
-			if way, in := a.networkWay(r); in {
-				now[r.HardwareHash] = true
-				direct, _, _ := a.peerRouteInfo(r.Companion)
-				sig := fmt.Sprintf("%v|%s", direct, way)
-				routesNow[r.HardwareHash] = sig
-				if !present[r.HardwareHash] || lastRoutes[r.HardwareHash] != sig {
-					changed = true
-					nudge = append(nudge, r)
-				}
-			}
-		}
-		present = now
-		lastRoutes = routesNow
-		if changed {
-			a.RefreshDevices()
-			for _, r := range nudge {
-				r := r
-				go a.checkCompanionHealthOnce(ctx, r)
 			}
 		}
 	}
@@ -989,21 +1361,29 @@ func (a *App) peerRouteInfo(b *CompanionBinding) (direct bool, latencyMs float64
 	if ap, found := a.assistantPhoneFor(*b); found {
 		return true, float64(ap.RTTMs), true
 	}
+	if b.NodeID != "" {
+		if d, lat, found := a.meshPeerRoute(b.NodeID); found {
+			return d, lat, true
+		}
+	}
 	return a.meshPeerRoute(b.MeshHost)
 }
 
-// meshPeerRoute reports whether hostname is in a running network (including EasyTier MyGo
-// peers matched by unified NodeID) along with whether its route is direct and its RTT in ms.
+// meshPeerRoute reports whether hostname or canonical NodeID is in a running network (including
+// EasyTier MyGo peers matched by unified NodeID) along with whether its route is direct and its RTT in ms.
 func (a *App) meshPeerRoute(hostname string) (direct bool, latencyMs float64, ok bool) {
 	if hostname == "" {
 		return false, 0, false
 	}
+	wantID := ""
 	if _, devID, _, parsed := mesh.ParseHostname(hostname); parsed && mesh.IsUnifiedNodeID(devID) {
+		wantID = devID
 		if ap, found := a.assistantSnapshot().ResolvePhoneByNodeID(devID); found {
 			return true, float64(ap.RTTMs), true
 		}
 	} else if mesh.IsUnifiedNodeID(hostname) {
-		if ap, found := a.assistantSnapshot().ResolvePhoneByNodeID(hostname); found {
+		wantID = strings.ToLower(strings.TrimSpace(hostname))
+		if ap, found := a.assistantSnapshot().ResolvePhoneByNodeID(wantID); found {
 			return true, float64(ap.RTTMs), true
 		}
 	}
@@ -1014,9 +1394,65 @@ func (a *App) meshPeerRoute(hostname string) (direct bool, latencyMs float64, ok
 			if p.Hostname == hostname || mesh.SameDevice(p.Hostname, hostname) {
 				return p.Direct, p.Latency, true
 			}
+			if wantID != "" {
+				if kind, pid, _, parsed := mesh.ParseHostname(p.Hostname); parsed && kind == mesh.KindPhone && strings.EqualFold(pid, wantID) {
+					return p.Direct, p.Latency, true
+				}
+			}
 		}
 	}
 	return false, 0, false
+}
+
+// meshPeerWithPort finds a phone peer matching targetNodeID or meshHost across running Channel 2
+// built-in EasyTier networks, returning its network ID, virtual IPv4, and any dynamic port decoded
+// from its "af-<16hex>-<4hexport>" hostname (0 for legacy hostnames).
+func (a *App) meshPeerWithPort(targetNodeID, meshHost string) (netID, ip string, port int, ok bool) {
+	wantID := strings.ToLower(strings.TrimSpace(targetNodeID))
+	if wantID == "" && meshHost != "" {
+		if _, id, _, parsed := mesh.ParseHostname(meshHost); parsed {
+			wantID = strings.ToLower(id)
+		}
+	}
+	a.mu.Lock()
+	views := make(map[string]netView, len(a.netViews))
+	for id, v := range a.netViews {
+		views[id] = v
+	}
+	a.mu.Unlock()
+
+	ids := make([]string, 0, len(views))
+	for id := range views {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		v := views[id]
+		if !v.Status.Running {
+			continue
+		}
+		for _, p := range v.Info.Peers {
+			if p.IPv4 == "" {
+				continue
+			}
+			kind, pid, _, pPort, parsed := mesh.ParseHostnameWithPort(p.Hostname)
+			matched := false
+			if meshHost != "" && (p.Hostname == meshHost || mesh.SameDevice(p.Hostname, meshHost)) {
+				matched = true
+			} else if wantID != "" && parsed && kind == mesh.KindPhone && strings.EqualFold(pid, wantID) {
+				matched = true
+			}
+			if matched {
+				return id, p.IPv4, int(pPort), true
+			}
+		}
+	}
+	if meshHost != "" {
+		if id, mip, found := a.meshPeerIPv4(meshHost); found {
+			return id, mip, 0, true
+		}
+	}
+	return "", "", 0, false
 }
 
 // meshPeerIPv4 finds hostname in the running networks.
@@ -1066,7 +1502,7 @@ func (a *App) meshForwards(id, ip string, ports []int) ([]int, error) {
 		if locals[i] != 0 {
 			continue
 		}
-		local, err := companion.PickPort(0)
+		local, err := companion.PickDynamicPort("127.0.0.1", 0)
 		if err != nil {
 			return nil, err
 		}
@@ -1123,17 +1559,10 @@ func (a *App) detectLocalAddresses(ctx context.Context) []string {
 // advertisedLocalEndpoints returns proxy-clean `host:port` endpoints for this desktop, shared
 // strictly inside authenticated Companion AuthRequest frames.
 func (a *App) advertisedLocalEndpoints() []string {
-	port := companion.DevicePorts(a.deviceID())[0]
-	a.mu.Lock()
-	if a.prefs.Mesh != nil {
-		for _, n := range a.prefs.Mesh.Networks {
-			if n.Join && n.ListenPort >= companion.PortMin && n.ListenPort <= companion.PortMax {
-				port = n.ListenPort
-				break
-			}
-		}
+	port := a.desktopServicePort()
+	if port <= 0 {
+		return nil
 	}
-	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	snap := a.assistantSnapshot()

@@ -69,9 +69,43 @@ func TestMyGoCertAllowlistAndManifestContract(t *testing.T) {
 		"GET_PROVIDERS",
 		"selfAndroidId",
 		"onConverged",
+		"MIN_RECONCILE_INTERVAL_MS",
 	} {
 		if !strings.Contains(idStr, want) {
 			t.Errorf("MyGoIdentityProvider.kt missing %q", want)
+		}
+	}
+
+	bridgeRaw, err := os.ReadFile(filepath.Join("android", "MyGoBridgeClient.kt"))
+	if err != nil {
+		t.Fatalf("read MyGoBridgeClient.kt: %v", err)
+	}
+	bridgeStr := string(bridgeRaw)
+	for _, want := range []string{
+		"attachLifecycle",
+		"onForegroundChanged",
+		"autoIdleUnbind",
+		"fun wake()",
+		"fun close()",
+	} {
+		if !strings.Contains(bridgeStr, want) {
+			t.Errorf("MyGoBridgeClient.kt missing %q", want)
+		}
+	}
+
+	powerRaw, err := os.ReadFile(filepath.Join("android", "Power.kt"))
+	if err != nil {
+		t.Fatalf("read Power.kt: %v", err)
+	}
+	powerStr := string(powerRaw)
+	for _, want := range []string{
+		"attachLifecycle(",
+		"\"foregroundChanged\"",
+		"\"wakeBridge\"",
+		"\"closeBridge\"",
+	} {
+		if !strings.Contains(powerStr, want) {
+			t.Errorf("Power.kt missing %q", want)
 		}
 	}
 }

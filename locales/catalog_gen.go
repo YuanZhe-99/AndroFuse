@@ -8493,3 +8493,27 @@ func RouteViaAssistant(network string) string {
 func (msgs Messages) RouteViaAssistant(network string) string {
 	return Catalog.Format(msgs.locale, "RouteViaAssistant", map[string]any{"network": network})
 }
+
+// ActionCopyID says "Copy ID"
+// in the language the app shows.
+func ActionCopyID() string {
+	return Catalog.Say("ActionCopyID", nil)
+}
+
+// ActionCopyID says "Copy ID"
+// in the language of msgs.
+func (msgs Messages) ActionCopyID() string {
+	return Catalog.Format(msgs.locale, "ActionCopyID", nil)
+}
+
+// NetChannelLAN says "Same Wi-Fi (LAN)"
+// in the language the app shows.
+func NetChannelLAN() string {
+	return Catalog.Say("NetChannelLAN", nil)
+}
+
+// NetChannelLAN says "Same Wi-Fi (LAN)"
+// in the language of msgs.
+func (msgs Messages) NetChannelLAN() string {
+	return Catalog.Format(msgs.locale, "NetChannelLAN", nil)
+}

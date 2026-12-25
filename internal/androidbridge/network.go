@@ -12,8 +12,28 @@ func InitMyGoNetwork(onNodeIDChanged func(nodeid.NodeID)) func() {
 	return initMyGoNetworkPlatform(onNodeIDChanged)
 }
 
-// RefreshNodeID triggers an asynchronous MyGoIdentityConsensus pass on Android so any newly
-// installed or updated sibling MyGo app converges immediately.
+// RefreshNodeID triggers an asynchronous MyGoIdentityConsensus pass on Android (honoring the
+// 10-minute cooldown cache) so any newly installed or updated sibling MyGo app converges.
 func RefreshNodeID() {
 	refreshNodeIDPlatform()
+}
+
+// WatchForeground subscribes fn to Android Activity foreground/background transitions emitted
+// by MyGoBridgeClient.attachLifecycle (`foregroundChanged`), driving bridge.Manager.SetForeground
+// and LAN advertising lifecycle. On desktop platforms it is a safe no-op.
+func WatchForeground(fn func(bool)) (stop func()) {
+	return watchForegroundPlatform(fn)
+}
+
+// CloseBridge unbinds Android's Easytier-MyGo BridgeService immediately (`MyGoBridgeClient.close`),
+// allowing Easytier-MyGo to enter zero-power StateStandby and Android's Cached-App Freezer to
+// freeze the backgrounded Companion at 0% CPU. On desktop platforms it is a safe no-op.
+func CloseBridge() {
+	closeBridgePlatform()
+}
+
+// WakeBridge clears idle-suspended state in Android's MyGoBridgeClient (`MyGoBridgeClient.wake`)
+// before resuming active bridge sessions. On desktop platforms it is a safe no-op.
+func WakeBridge() {
+	wakeBridgePlatform()
 }

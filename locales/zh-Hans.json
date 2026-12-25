@@ -710,5 +710,7 @@
   "NetDirectLANSub": "已自动过滤代理 Fake-IP 虚拟网卡、蜂窝 CGNAT 与内部哨兵地址。",
   "NetDirectLANNone": "未检测到可用的局域网直连地址",
   "RouteViaAssistant": "EasyTier MyGo · {network}",
-  "@RouteViaAssistant": {"placeholders": {"network": {"type": "String"}}}
+  "@RouteViaAssistant": {"placeholders": {"network": {"type": "String"}}},
+  "ActionCopyID": "复制 ID",
+  "NetChannelLAN": "同局域网 (Wi-Fi)"
 }

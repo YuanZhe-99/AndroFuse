@@ -978,12 +978,13 @@ func (h *Host) batteryReminder() {
 }
 
 // Resumed rereads what the phone's user may have changed in Android's settings while AndroFuse
-// was in the background (battery usage), triggers sibling NodeID consensus refresh, and
-// reconciles App Network Assistant status immediately; the app calls it on App.OnActivate.
+// was in the background (battery usage), transitions foreground state back on, triggers sibling
+// NodeID consensus refresh, and wakes bridge.Manager immediately; the app calls it on App.OnActivate.
 func (h *Host) Resumed() {
 	h.mu.Lock()
 	h.batteryChecked = time.Time{}
 	h.mu.Unlock()
+	h.SetForeground(true)
 	androidbridge.RefreshNodeID()
 	go h.reconcileAssistantNow()
 	h.notify()

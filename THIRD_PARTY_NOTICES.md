@@ -5,7 +5,7 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 ## Active Dependencies
 
 ### Go Modules
-- **MyGo-UI v0.1.2, MyGo-Helper v0.1.1, and MyGo-Network v0.1.4** (github.com/YuanZhe-99) use the following MIT License.
+- **MyGo-UI v0.1.3, MyGo-Helper v0.1.1, and MyGo-Network v0.2.1** (github.com/YuanZhe-99) use the following MIT License.
 
 ```text
 Copyright (c) 2026 YuanZhe-99

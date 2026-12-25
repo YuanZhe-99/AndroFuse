@@ -166,7 +166,11 @@ func (h *Host) onNetworkChanged(kind string) {
 		h.meshRebindTimer = time.AfterFunc(delay, fn)
 		h.appendAuditLocked(fmt.Sprintf("network switched (%s -> %s), refreshing mesh", prev, kind))
 	}
+	refreshLAN := h.running && h.foreground && kind != "" && kind != "none"
 	h.mu.Unlock()
+	if refreshLAN {
+		h.syncLANAdvertising()
+	}
 	h.notify()
 }
 
@@ -375,11 +379,15 @@ func (h *Host) MeshFullSpeed() bool {
 	return h.cfg.Mesh != nil && h.cfg.Mesh.FullSpeed
 }
 
-// meshHost is the EasyTier hostname the phone joins networks under: its unified 16-hex NodeID
-// and friendly device name trimmed safely to EasyTier's 32-byte UTF-8 limit.
+// meshHost is the EasyTier hostname the phone joins networks under: its canonical 16-hex
+// unified NodeID and actual OS-allocated dynamic TCP port encoded via peerdisc.FormatMeshHostname
+// ("af-<16hex>-<4hexport>", fitting within EasyTier's 32-byte limit).
 func (h *Host) meshHost() string {
-	name, _, _, _ := deviceIdentity()
-	return mesh.Hostname(mesh.KindPhone, h.meshID(), name)
+	port := h.ListenPort()
+	if port < 0 || port > 65535 {
+		port = 0
+	}
+	return mesh.PhoneMeshHostname(h.meshID(), uint16(port))
 }
 
 // nodeIDHex returns this phone's canonical 16-hex unified NodeID from MyGo-Network/nodeid,

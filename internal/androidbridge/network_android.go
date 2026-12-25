@@ -127,3 +127,24 @@ func refreshNodeIDPlatform() {
 		}
 	}()
 }
+
+func watchForegroundPlatform(fn func(bool)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	_ = callPower("initMyGoNetwork", nil)
+	return power.On("foregroundChanged", func(data []byte) {
+		var fg bool
+		if json.Unmarshal(data, &fg) == nil {
+			fn(fg)
+		}
+	})
+}
+
+func closeBridgePlatform() {
+	_ = callPower("closeBridge", nil)
+}
+
+func wakeBridgePlatform() {
+	_ = callPower("wakeBridge", nil)
+}

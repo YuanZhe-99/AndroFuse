@@ -691,8 +691,9 @@ func (a *App) wizardWifiTab(k tokens, rev *ui.Signal[uint64]) {
 	a.wizardStepRow(k, "wiz-wifi-1", 1, L.WizardWifiStep1Title(), L.WizardWifiStep1Sub())
 
 	type wifiPairKey struct {
-		addrs string
-		busy  bool
+		addrs    string
+		lanPeers string
+		busy     bool
 	}
 	ui.DynamicOn(func() wifiPairKey {
 		rev.Get()
@@ -701,13 +702,58 @@ func (a *App) wizardWifiTab(k tokens, rev *ui.Signal[uint64]) {
 		for i, s := range svcs {
 			addrs[i] = s.Addr
 		}
+		var lanIDs []string
+		for _, p := range a.othersInNetworks() {
+			if p.DirectLAN {
+				lanIDs = append(lanIDs, p.NodeID+":"+strconv.Itoa(int(p.Port)))
+			}
+		}
 		a.mu.Lock()
 		busy := a.addWizard.Busy
 		a.mu.Unlock()
-		return wifiPairKey{addrs: strings.Join(addrs, ","), busy: busy}
+		return wifiPairKey{addrs: strings.Join(addrs, ","), lanPeers: strings.Join(lanIDs, ","), busy: busy}
 	}, func(wk wifiPairKey) {
+		c := ui.Current()
 		svcs := a.unpairedPairMDNSServices()
-		if len(svcs) == 0 {
+		var lanCompanions []networkPhone
+		for _, p := range a.othersInNetworks() {
+			if p.DirectLAN {
+				lanCompanions = append(lanCompanions, p)
+			}
+		}
+		for _, p := range lanCompanions {
+			p := p
+			devID := p.NodeID
+			formattedID := mesh.FormatNodeID(devID)
+			key := "wiz-lan-p-" + devID
+			meta := wayWords(true, p.Latency)
+			if formattedID != "" {
+				meta = formattedID + " · " + meta
+			}
+			ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(8), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(k.brand)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+					phoneAvatar(avatarSmall, phoneLogo(p.Name), nil, p.Name)
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+							ui.Text(p.Name).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.SingleLine(true))
+							pill(key+"-net", L.NetChannelLAN(), k.brandSoft, k.brandSoftText)
+						})
+						ui.Text(meta).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Font("monospace"), style.FontFeatures("tnum"), style.SingleLine(true))
+					})
+					if formattedID != "" {
+						ui.Button(L.ActionCopyID()).Key(key + "-copy").OnClick(func() {
+							c.WriteClipboard(formattedID)
+							c.Toast(L.Copied())
+						})
+					}
+					ui.PrimaryButton(L.NetworkPairConnect()).Key(key + "-pair").OnClick(func() {
+						a.PairMeshPhone(p)
+					})
+				})
+				a.cardWorkLine(k, key, "net:"+devID)
+			})
+		}
+		if len(svcs) == 0 && len(lanCompanions) == 0 {
 			ui.Row().Key("wiz-wifi-none").Style(style.Width(style.Fill), style.Padding(14), style.Gap(10), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
 				ui.Spinner().Style(style.Width(16), style.Height(16))
 				ui.Text(L.WizardWifiNone()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.Grow(1))
@@ -774,24 +820,40 @@ func (a *App) wizardMeshTab(k tokens) {
 		return
 	}
 
+	c := ui.Current()
 	for _, p := range peers {
 		p := p
 		devID := p.NodeID
 		if devID == "" {
 			_, devID, _, _ = mesh.ParseHostname(p.Peer)
 		}
+		formattedID := mesh.FormatNodeID(devID)
 		key := "wiz-mesh-p-" + p.Peer
-		if p.ViaAssistant && devID != "" {
-			key = "wiz-mesh-ast-" + devID
+		if devID != "" {
+			key = "wiz-mesh-p-" + devID
+		}
+		meta := wayWords(p.Direct, p.Latency)
+		if formattedID != "" {
+			meta = formattedID + " · " + meta
 		}
 		ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(8), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
 				phoneAvatar(avatarSmall, phoneLogo(p.Name), nil, p.Name)
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-					ui.Text(p.Name).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.SingleLine(true))
-
-					ui.Text(L.InNetworkNever(p.Network)+" · "+wayWords(p.Direct, p.Latency)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Text(p.Name).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.SingleLine(true))
+						if p.Network != "" {
+							pill(key+"-net", p.Network, k.brandSoft, k.brandSoftText)
+						}
+					})
+					ui.Text(meta).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Font("monospace"), style.FontFeatures("tnum"), style.SingleLine(true))
 				})
+				if formattedID != "" {
+					ui.Button(L.ActionCopyID()).Key(key + "-copy").OnClick(func() {
+						c.WriteClipboard(formattedID)
+						c.Toast(L.Copied())
+					})
+				}
 				ui.PrimaryButton(L.NetworkPairConnect()).Key(key + "-pair").OnClick(func() {
 					a.PairMeshPhone(p)
 				})

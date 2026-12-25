@@ -74,7 +74,11 @@ func main() {
 		if runtime.GOOS == "windows" {
 			app.OpenShortcut(os.Args[1:])
 		}
-		app.Start()
+		// Android networking, EasyTier MyGo service registration, and power lifecycle belong
+		// exclusively to internal/androidhost.Host; never launch desktop background loops on Android.
+		if runtime.GOOS != "android" {
+			app.Start()
+		}
 	})
 
 	if err := mygo.App.Run(); err != nil {

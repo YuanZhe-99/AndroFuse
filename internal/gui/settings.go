@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -42,6 +43,9 @@ func (a *App) openSettings(page string) {
 	})
 	if a.mainWindow() != nil {
 		a.Focus()
+	}
+	if page == setNetwork {
+		a.refreshPeerDiscovery()
 	}
 }
 
@@ -142,7 +146,12 @@ func (a *App) settingsSheet(rev *ui.Signal[uint64], scrolls reactive.ScrollRegis
 					ui.PopoverMenuButton(settingsPageName(page), func(m *ui.Menu) {
 						for _, id := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout} {
 							id := id
-							m.Item(settingsPageName(id)).Checked(id == page).OnClick(func() { a.update(func() { a.settingsPage = id }) })
+							m.Item(settingsPageName(id)).Checked(id == page).OnClick(func() {
+								a.update(func() { a.settingsPage = id })
+								if id == setNetwork {
+									a.refreshPeerDiscovery()
+								}
+							})
 						}
 					}).Key("category")
 				})
@@ -194,6 +203,9 @@ func (a *App) settingsSheet(rev *ui.Signal[uint64], scrolls reactive.ScrollRegis
 								})
 								b.OnClick(func() {
 									a.update(func() { a.settingsPage = id })
+									if id == setNetwork {
+										a.refreshPeerDiscovery()
+									}
 								})
 							}
 							group("sg-pref", L.SetGroupPrefs())
@@ -939,6 +951,7 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 		ast := a.assistantSnap
 		lanAddrs := slices.Clone(a.localLANAddrs)
 		a.mu.Unlock()
+		peerSnap := a.peerDiscSnapshot()
 		useAst := a.useAppAssistant()
 		nodeFmt := a.nodeIDFormatted()
 		if nodeFmt == "" {
@@ -991,6 +1004,7 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 						ui.Text(L.NetAssistantSharedNone()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 					} else {
 						for _, sn := range ast.SharedNetworks {
+							sn := sn
 							kind := "EasyTier"
 							if strings.EqualFold(sn.Kind, "tailscale") {
 								kind = "Tailscale"
@@ -1015,30 +1029,11 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 								})
 								pill("net-ast-sn-kind-"+sn.ID, kind, k.brandSoft, k.brandSoftText)
 							})
-						}
-					}
-					if phones := ast.Phones(a.deviceID()); len(phones) > 0 {
-						for _, ph := range phones {
-							ph := ph
-							ip := ""
-							if len(ph.IPv4s) > 0 {
-								ip = ph.IPv4s[0]
+							// Directly underneath this connected EasyTier MyGo shared network, list
+							// discovered phones with [Copy ID] and [Pair / Connect] actions.
+							for _, dp := range peerSnap.ByNetwork[sn.ID] {
+								a.settingsDiscoveredPhoneRow(k, "net-ast-sn-"+sn.ID+"-ph", dp, sn.ID, title, sn.Kind)
 							}
-							meta := routeWords(ip, true, float64(ph.RTTMs))
-							if strings.EqualFold(ph.NetworkKind, "tailscale") {
-								meta = "Tailscale · " + meta
-							}
-							ui.Row().Key("net-ast-ph-"+ph.NodeID).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
-								phoneAvatar(avatarSmall, phoneLogo(ph.Name), nil, ph.Name)
-								ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-									ui.Text(ph.Name).Style(style.FontSize(sizeBody), style.SingleLine(true))
-									ui.Text(meta).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"), style.SingleLine(true))
-								})
-								ui.Button(L.ConnectGo()).Key("net-ast-ph-go-" + ph.NodeID).OnClick(func() {
-									a.update(func() { a.settingsOpen, a.page, a.connect.Input = false, pageHome, ph.NodeID })
-									a.ConnectByAddress()
-								})
-							})
 						}
 					}
 				})
@@ -1088,6 +1083,14 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 					})
 				})
 			}
+			if lanPeers := peerSnap.ByNetwork[peerdisc.LANNetworkID]; len(lanPeers) > 0 {
+				subRow(k, "net-lan-peers", func() {
+					ui.Text(L.NetChannelLAN()).Style(style.FontWeight(style.Bold), style.FontSize(sizeSmall), style.TextColor(k.text2))
+					for _, dp := range lanPeers {
+						a.settingsDiscoveredPhoneRow(k, "net-lan-ph", dp, peerdisc.LANNetworkID, L.NetChannelLAN(), peerdisc.LANNetworkID)
+					}
+				})
+			}
 		})
 	})
 
@@ -1114,6 +1117,7 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 		}
 		form, formErr := a.netForm, a.netFormErr
 		a.mu.Unlock()
+		peerSnap := a.peerDiscSnapshot()
 		section(k, "net-list", L.SetNetworks(), func() {
 			ui.Button(L.NetAdd()).Key("net-add").Disabled(len(nets) >= maxNetworks).OnClick(func() {
 				a.update(func() { a.netForm, a.netFormErr = &netForm{}, "" })
@@ -1126,7 +1130,7 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 				srow(k, "net-none", true, iconGlobe, L.NetNone(), L.NetNoneSub(), nil)
 			}
 			for i, n := range nets {
-				a.networkRow(k, n, views[n.ID], i == 0 && (form == nil || form.ID != ""))
+				a.networkRow(k, n, views[n.ID], peerSnap.ByNetwork[n.ID], i == 0 && (form == nil || form.ID != ""))
 				if form != nil && form.ID == n.ID {
 					a.networkForm(k, formErr, false)
 				}
@@ -1207,9 +1211,65 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 	})
 }
 
+// settingsDiscoveredPhoneRow renders one discovered phone row directly underneath a connected
+// EasyTier MyGo shared network or built-in EasyTier network with [Copy ID] and [Pair / Connect].
+func (a *App) settingsDiscoveredPhoneRow(k tokens, keyPrefix string, dp peerdisc.DiscoveredPeer, netID, netName, netKind string) {
+	c := ui.Current()
+	np := networkPhoneFromDiscovered(dp, netID, netName, netKind)
+	devID := np.NodeID
+	formattedID := dp.NodeIDFormatted
+	if formattedID == "" {
+		formattedID = mesh.FormatNodeID(devID)
+	}
+	pairedDev, isPaired := a.rememberedByNodeID(devID)
+	name := np.Name
+	if isPaired && pairedDev.displayName() != "" {
+		name = pairedDev.displayName()
+	}
+	metaParts := []string{}
+	if formattedID != "" {
+		metaParts = append(metaParts, formattedID)
+	}
+	if np.IPv4 != "" || np.Latency > 0 {
+		metaParts = append(metaParts, routeWords(np.IPv4, np.Direct, np.Latency))
+	}
+	meta := strings.Join(metaParts, " · ")
+
+	rowKey := keyPrefix + "-" + devID
+	if devID == "" {
+		rowKey = keyPrefix + "-" + np.Peer
+	}
+	ui.Row().Key(rowKey).Style(style.Width(style.Fill), style.Padding(4, 0, 4, 18), style.Gap(10), style.Align(style.Center)).Children(func() {
+		phoneAvatar(avatarSmall, phoneLogo(name, np.Peer), nil, name)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+			ui.Text(name).Style(style.FontSize(sizeBody), style.SingleLine(true))
+			if meta != "" {
+				ui.Text(meta).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.Font("monospace"), style.FontFeatures("tnum"), style.SingleLine(true))
+			}
+		})
+		if formattedID != "" {
+			ui.Button(L.ActionCopyID()).Key(rowKey + "-copy").OnClick(func() {
+				c.WriteClipboard(formattedID)
+				c.Toast(L.Copied())
+			})
+		}
+		if isPaired {
+			ui.Button(L.ConnectGo()).Key(rowKey + "-conn").OnClick(func() {
+				a.update(func() { a.settingsOpen, a.page = false, pageHome })
+				a.connectRemembered(pairedDev, openAsDeX)
+			})
+		} else {
+			ui.PrimaryButton(L.NetworkPairConnect()).Key(rowKey + "-pair").OnClick(func() {
+				a.update(func() { a.settingsOpen, a.page = false, pageHome })
+				a.PairMeshPhone(np)
+			})
+		}
+	})
+}
+
 // networkRow is one network: its name, network name and live state, a state pill, the Join switch
-// and ⋯ (Edit, Remove); under a connected one, the phones it reaches.
-func (a *App) networkRow(k tokens, n MeshNetwork, v netView, first bool) {
+// and ⋯ (Edit, Remove); under a connected one, the phones it reaches with [Copy ID] and [Pair / Connect].
+func (a *App) networkRow(k tokens, n MeshNetwork, v netView, discovered []peerdisc.DiscoveredPeer, first bool) {
 	key := "net-" + n.ID
 	sub := L.NetName(n.NetworkName)
 	errText := v.Err
@@ -1280,32 +1340,10 @@ func (a *App) networkRow(k tokens, n MeshNetwork, v netView, first bool) {
 			})
 		})
 	})
-	var devices []mesh.Peer // AndroFuse devices only, not relay servers (mesh.HostPrefix)
-	for _, p := range v.Info.Peers {
-		if _, _, _, ok := mesh.ParseHostname(p.Hostname); ok {
-			devices = append(devices, p)
-		}
-	}
-	if n.Join && v.Status.Running && len(devices) > 0 {
+	if n.Join && v.Status.Running && len(discovered) > 0 {
 		subRow(k, key+"-peers", func() {
-			for _, p := range devices {
-				p := p
-				kind, _, _, _ := mesh.ParseHostname(p.Hostname)
-				name := a.meshPeerName(p.Hostname)
-				ui.Row().Key(key+"-peer-"+p.Hostname).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
-					phoneAvatar(avatarSmall, phoneLogo(name, p.Hostname), nil, name)
-					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-						ui.Text(name).Style(style.FontSize(sizeBody), style.SingleLine(true))
-
-						ui.Text(routeWords(p.IPv4, p.Direct, p.Latency)).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.FontFeatures("tnum"), style.SingleLine(true))
-					})
-					if kind == mesh.KindPhone && p.IPv4 != "" {
-						ui.Button(L.ConnectGo()).Key(key + "-peer-go-" + p.Hostname).OnClick(func() {
-							a.update(func() { a.settingsOpen, a.page, a.connect.Input = false, pageHome, p.IPv4 })
-							a.ConnectByAddress()
-						})
-					}
-				})
+			for _, dp := range discovered {
+				a.settingsDiscoveredPhoneRow(k, key+"-peer", dp, n.ID, n.shownName(), "easytier")
 			}
 		})
 	}

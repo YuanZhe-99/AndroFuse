@@ -10,7 +10,6 @@
 
 package dev.mygo
 
-import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -20,7 +19,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
-import android.os.Bundle
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
@@ -70,19 +68,22 @@ class AndroFusePowerPlugin : MyGoPlugin {
             MyGoIdentityConsensus.onConverged = { newNodeId ->
                 PluginHost.emit("androfusePower", "nodeIdConverged", newNodeId)
             }
-            (appCtx as? Application)?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-                override fun onActivityStarted(activity: Activity) {}
-                override fun onActivityResumed(activity: Activity) {
-                    Thread {
-                        runCatching { MyGoIdentityConsensus.resolve(appCtx) }
-                    }.apply { isDaemon = true; start() }
-                }
-                override fun onActivityPaused(activity: Activity) {}
-                override fun onActivityStopped(activity: Activity) {}
-                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-                override fun onActivityDestroyed(activity: Activity) {}
-            })
+            val client = bridgeClient ?: MyGoBridgeClient(appCtx).also { bridgeClient = it }
+            (appCtx as? Application)?.let { app ->
+                client.attachLifecycle(
+                    app = app,
+                    onForegroundChanged = { fg ->
+                        if (fg) {
+                            Thread {
+                                runCatching { MyGoIdentityConsensus.resolve(appCtx) }
+                            }.apply { isDaemon = true; start() }
+                        }
+                        PluginHost.emit("androfusePower", "foregroundChanged", fg)
+                    },
+                    initiallyForeground = false,
+                    autoIdleUnbind = false,
+                )
+            }
         }
     }
 
@@ -279,10 +280,11 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
             "resolveNodeId" -> {
                 ensureIdentityHooks(ctx)
+                val force = args.optBoolean("force", false)
                 val appCtx = ctx.applicationContext
                 Thread {
                     try {
-                        val rec = MyGoIdentityConsensus.resolve(appCtx)
+                        val rec = MyGoIdentityConsensus.resolve(appCtx, force)
                         reply.success(JSONObject()
                             .put("nodeId", rec.nodeId)
                             .put("selfAndroidId", rec.selfAndroidId)
@@ -294,6 +296,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 }.apply { isDaemon = true; start() }
             }
             "openBridgeFd" -> {
+                ensureIdentityHooks(ctx)
                 val timeoutMs = args.optLong("timeoutMs", 3000L).coerceIn(500L, 10_000L)
                 val client = ensureBridgeClient(ctx)
                 Thread {
@@ -304,6 +307,11 @@ class AndroFusePowerPlugin : MyGoPlugin {
                         reply.failure(PluginFailure("bridge_unavailable", t.message ?: "BridgeService unavailable"))
                     }
                 }.apply { isDaemon = true; start() }
+            }
+            "wakeBridge" -> {
+                ensureIdentityHooks(ctx)
+                ensureBridgeClient(ctx).wake()
+                reply.success(true)
             }
             "closeBridge" -> {
                 synchronized(bridgeLock) {

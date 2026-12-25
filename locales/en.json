@@ -788,5 +788,7 @@
   "NetDirectLANSub": "Filtered against proxy Fake-IP TUNs, cellular CGNAT, and internal sentinel addresses.",
   "NetDirectLANNone": "No direct LAN address detected",
   "RouteViaAssistant": "EasyTier MyGo · {network}",
-  "@RouteViaAssistant": {"placeholders": {"network": {"type": "String"}}}
+  "@RouteViaAssistant": {"placeholders": {"network": {"type": "String"}}},
+  "ActionCopyID": "Copy ID",
+  "NetChannelLAN": "Same Wi-Fi (LAN)"
 }

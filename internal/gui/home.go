@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -1246,25 +1247,158 @@ func lastSeenWords(t time.Time) string {
 	return t.Local().Format("01-02 15:04")
 }
 
-// networkPhone is an unpaired phone seen in EasyTier MyGo (EasyTier / Tailscale) or a joined
-// built-in EasyTier network.
+// networkPhone is an unpaired phone discovered via EasyTier MyGo (EasyTier / Tailscale),
+// a joined built-in EasyTier network, or direct LAN mDNS discovery (`peerdisc.Engine`).
 type networkPhone struct {
 	ViaAssistant bool   // true when discovered through EasyTier MyGo App Network Assistant
+	DirectLAN    bool   // true when discovered directly on local LAN (mDNS)
 	NodeID       string // canonical 16-hex NodeID (or legacy 8-hex id for built-in peers)
+	Port         uint16 // dynamic Companion TCP port (from Channel 1 Service.Port, Channel 2 hostname, or LAN SRV)
 	NetworkID    string // local network ID (`MeshNetwork.ID`) or hub network ID
 	Network      string // the network's shown name
-	NetworkKind  string // "easytier" | "tailscale" (for Assistant peers)
-	Peer         string // EasyTier hostname, the name it joined under (mesh.Hostname)
+	NetworkKind  string // "easytier" | "tailscale" | "lan"
+	Peer         string // EasyTier hostname, the name it joined under (mesh.PhoneMeshHostname / mesh.Hostname)
 	Name         string // the name the phone gives itself
 	IPv4         string
 	ScopedDomain string   // optional overlay FQDN (e.g. phone.home.mygo.internal or *.ts.net)
-	Targets      []string // candidate overlay host:port targets (for Assistant peers)
+	Targets      []string // candidate host:port targets
 	Direct       bool
 	Latency      float64
 }
 
-// othersInNetworks lists unpaired AndroFuse phones discovered via EasyTier MyGo (EasyTier and
-// Tailscale) or running built-in EasyTier networks, each once by canonical device ID.
+// networkPhoneFromDiscovered converts one peerdisc.DiscoveredPeer (optionally scoped to a
+// specific networkID/networkName/networkKind) into a pairable networkPhone.
+func networkPhoneFromDiscovered(dp peerdisc.DiscoveredPeer, scopeNetID, scopeNetName, scopeNetKind string) networkPhone {
+	devID := dp.NodeID.Hex()
+	if devID == "" {
+		devID = strings.TrimSpace(dp.LegacyID)
+	}
+	name := strings.TrimSpace(dp.DisplayName)
+	if name == "" {
+		if dp.NodeIDFormatted != "" {
+			name = dp.NodeIDFormatted
+		} else {
+			name = devID
+		}
+	}
+	var primaryEp *peerdisc.DiscoveredEndpoint
+	for i := range dp.Endpoints {
+		ep := &dp.Endpoints[i]
+		if scopeNetID != "" && ep.NetworkID != scopeNetID {
+			continue
+		}
+		if primaryEp == nil {
+			primaryEp = ep
+		}
+		if ep.Port > 0 {
+			primaryEp = ep
+			break
+		}
+	}
+	if primaryEp == nil && len(dp.Endpoints) > 0 {
+		primaryEp = &dp.Endpoints[0]
+	}
+
+	viaAssistant := false
+	directLAN := false
+	var primaryChannel peerdisc.Channel
+	netID := scopeNetID
+	netName := scopeNetName
+	netKind := scopeNetKind
+	var port uint16
+	var ipv4, scoped string
+	var targets []string
+	direct := true
+	latency := float64(dp.RTTMs)
+
+	if primaryEp != nil {
+		primaryChannel = primaryEp.Channel
+		viaAssistant = primaryEp.Channel == peerdisc.ChannelBridge
+		directLAN = primaryEp.Channel == peerdisc.ChannelLAN
+		if netID == "" {
+			netID = primaryEp.NetworkID
+		}
+		if netName == "" {
+			netName = primaryEp.NetworkName
+		}
+		if netKind == "" {
+			netKind = primaryEp.NetworkKind
+		}
+		port = primaryEp.Port
+		scoped = primaryEp.ScopedDomain
+		if primaryEp.Channel == peerdisc.ChannelStandalone {
+			direct = primaryEp.Direct
+		}
+		if primaryEp.RTTMs > 0 {
+			latency = float64(primaryEp.RTTMs)
+		}
+	}
+	for _, ep := range dp.Endpoints {
+		if scopeNetID != "" && ep.NetworkID != scopeNetID {
+			continue
+		}
+		if primaryChannel != "" && ep.Channel != primaryChannel {
+			continue
+		}
+		if ep.Port > 0 && port == 0 {
+			port = ep.Port
+		}
+		if ep.Host != "" && ipv4 == "" {
+			if !strings.Contains(ep.Host, ":") && strings.Count(ep.Host, ".") == 3 {
+				ipv4 = ep.Host
+			}
+		}
+		if ep.ScopedDomain != "" && scoped == "" {
+			scoped = ep.ScopedDomain
+		}
+		if ep.Addr != "" && ep.Port > 0 && !slices.Contains(targets, ep.Addr) {
+			targets = append(targets, ep.Addr)
+		}
+	}
+	if directLAN {
+		netName = L.NetChannelLAN()
+		if netKind == "" {
+			netKind = peerdisc.LANNetworkID
+		}
+	} else if netName == "" {
+		if viaAssistant {
+			netName = "EasyTier MyGo"
+		} else {
+			netName = netID
+		}
+	}
+	if strings.EqualFold(netKind, "tailscale") && !strings.Contains(strings.ToLower(netName), "tailscale") {
+		netName = "Tailscale · " + netName
+	}
+	peerHost := strings.TrimSpace(dp.Hostname)
+	if peerHost == "" && devID != "" {
+		if mesh.IsUnifiedNodeID(devID) {
+			peerHost = mesh.PhoneMeshHostname(devID, port)
+		} else {
+			peerHost = mesh.Hostname(mesh.KindPhone, devID, name)
+		}
+	}
+	return networkPhone{
+		ViaAssistant: viaAssistant,
+		DirectLAN:    directLAN,
+		NodeID:       devID,
+		Port:         port,
+		NetworkID:    netID,
+		Network:      netName,
+		NetworkKind:  netKind,
+		Peer:         peerHost,
+		Name:         name,
+		IPv4:         ipv4,
+		ScopedDomain: scoped,
+		Targets:      targets,
+		Direct:       direct,
+		Latency:      latency,
+	}
+}
+
+// othersInNetworks lists unpaired AndroFuse phones discovered across Channel 1 (EasyTier MyGo
+// EasyTier & Tailscale) and Channel 2 (running built-in EasyTier networks) via peerdisc.Engine,
+// each once by canonical device ID.
 func (a *App) othersInNetworks() []networkPhone {
 	var rememberedHosts []string
 	rememberedIDs := map[string]bool{}
@@ -1284,73 +1418,21 @@ func (a *App) othersInNetworks() []networkPhone {
 			}
 		}
 	}
+
+	snap := a.peerDiscSnapshot()
 	known := map[string]bool{}
 	var out []networkPhone
-
-	// 1. Unpaired phones advertised on EasyTier MyGo's EasyTier & Tailscale networks.
-	snap := a.assistantSnapshot()
-	for _, ap := range snap.Phones(a.deviceID()) {
-		lid := strings.ToLower(ap.NodeID)
+	for _, dp := range snap.Peers {
+		np := networkPhoneFromDiscovered(dp, "", "", "")
+		lid := strings.ToLower(strings.TrimSpace(np.NodeID))
 		if lid == "" || known[lid] || rememberedIDs[lid] {
 			continue
 		}
+		if np.Peer != "" && slices.ContainsFunc(rememberedHosts, func(h string) bool { return mesh.SameDevice(h, np.Peer) }) {
+			continue
+		}
 		known[lid] = true
-		netLabel := ap.NetworkName
-		if netLabel == "" {
-			netLabel = "EasyTier MyGo"
-		}
-		if strings.EqualFold(ap.NetworkKind, "tailscale") && !strings.Contains(strings.ToLower(netLabel), "tailscale") {
-			netLabel = "Tailscale · " + netLabel
-		}
-		ip := ""
-		if len(ap.IPv4s) > 0 {
-			ip = ap.IPv4s[0]
-		}
-		out = append(out, networkPhone{
-			ViaAssistant: true,
-			NodeID:       ap.NodeID,
-			NetworkID:    ap.NetworkID,
-			Network:      netLabel,
-			NetworkKind:  ap.NetworkKind,
-			Peer:         mesh.Hostname(mesh.KindPhone, ap.NodeID, ap.Name),
-			Name:         ap.Name,
-			IPv4:         ip,
-			ScopedDomain: ap.ScopedDomain,
-			Targets:      ap.Targets,
-			Direct:       true,
-			Latency:      float64(ap.RTTMs),
-		})
-	}
-
-	// 2. Unpaired phones in running built-in EasyTier networks.
-	nets := map[string]string{}
-	for _, n := range a.networks() {
-		nets[n.ID] = n.shownName()
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for id, v := range a.netViews {
-		for _, p := range v.Info.Peers {
-			kind, devID, name, ok := mesh.ParseHostname(p.Hostname)
-			lid := strings.ToLower(devID)
-			if !ok || kind != mesh.KindPhone || known[lid] || rememberedIDs[lid] || slices.ContainsFunc(rememberedHosts, func(h string) bool { return mesh.SameDevice(h, p.Hostname) }) {
-				continue
-			}
-			known[lid] = true
-			if name == "" {
-				name = devID
-			}
-			out = append(out, networkPhone{
-				NodeID:    devID,
-				NetworkID: id,
-				Network:   nets[id],
-				Peer:      p.Hostname,
-				Name:      name,
-				IPv4:      p.IPv4,
-				Direct:    p.Direct,
-				Latency:   p.Latency,
-			})
-		}
+		out = append(out, np)
 	}
 	return out
 }
@@ -1398,21 +1480,32 @@ func (a *App) mdnsWifiCard(k tokens, idx int, svc adb.MDNSService) {
 	})
 }
 
-// networkPhoneCard is a dashed card for an unpaired phone discovered in a joined network.
+// networkPhoneCard is a dashed card for an unpaired phone discovered in EasyTier MyGo,
+// a joined built-in EasyTier network, or local LAN mDNS.
 // Clicking Pair & connect opens cross-network Companion pairing without exposing raw mesh IPs (`INV-08`).
 func (a *App) networkPhoneCard(k tokens, p networkPhone) {
+	c := ui.Current()
 	devID := p.NodeID
 	if devID == "" {
 		_, devID, _, _ = mesh.ParseHostname(p.Peer)
 	}
+	formattedID := mesh.FormatNodeID(devID)
 	key := "netp-" + p.Peer
-	if p.ViaAssistant && devID != "" {
-		key = "netp-ast-" + devID
+	if devID != "" {
+		key = "netp-" + devID
+	}
+	detail := L.InNetworkNever(p.Network)
+	if formattedID != "" {
+		detail = formattedID
 	}
 	phoneShell(key, true).Children(func() {
 		phoneHeader(k, key+"-h", func() {
 			phoneAvatar(avatarSize, phoneLogo(p.Name), nil, p.Name)
-		}, p.Name, L.InNetworkNever(p.Network), nil, nil)
+		}, p.Name, detail, func() {
+			if p.Network != "" {
+				pill(key+"-net", p.Network, k.brandSoft, k.brandSoftText)
+			}
+		}, nil)
 		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
 			col := k.warn
 			if p.Direct {
@@ -1429,7 +1522,13 @@ func (a *App) networkPhoneCard(k tokens, p networkPhone) {
 			busy = a.cardWorkLine(k, key, "net:"+devID)
 		}
 		ui.Box().Style(style.Grow(1))
-		ui.Row().Key(key + "-acts").Children(func() {
+		ui.Row().Key(key+"-acts").Style(style.Gap(6), style.Wrap(true)).Children(func() {
+			if formattedID != "" {
+				ui.Button(L.ActionCopyID()).Key(key + "-copy").OnClick(func() {
+					c.WriteClipboard(formattedID)
+					c.Toast(L.Copied())
+				})
+			}
 			ui.PrimaryButton(L.NetworkPairConnect()).Key(key + "-pair").Disabled(busy).OnClick(func() {
 				a.PairMeshPhone(p)
 			})
@@ -1622,7 +1721,11 @@ func (a *App) networkWay(r RememberedDevice) (string, bool) {
 		}
 		return base, true
 	}
-	if r.Companion.MeshHost == "" {
+	wantNodeID := strings.ToLower(strings.TrimSpace(r.Companion.NodeID))
+	if wantNodeID == "" {
+		wantNodeID = strings.ToLower(strings.TrimSpace(r.NodeID))
+	}
+	if r.Companion.MeshHost == "" && wantNodeID == "" {
 		return "", false
 	}
 	names := map[string]string{}
@@ -1636,7 +1739,13 @@ func (a *App) networkWay(r RememberedDevice) (string, bool) {
 			continue
 		}
 		for _, p := range v.Info.Peers {
-			if mesh.SameDevice(p.Hostname, r.Companion.MeshHost) {
+			matched := r.Companion.MeshHost != "" && mesh.SameDevice(p.Hostname, r.Companion.MeshHost)
+			if !matched && wantNodeID != "" {
+				if kind, pid, _, ok := mesh.ParseHostname(p.Hostname); ok && kind == mesh.KindPhone && strings.EqualFold(pid, wantNodeID) {
+					matched = true
+				}
+			}
+			if matched {
 				return L.RouteInNetwork(names[id]) + " · " + wayWords(p.Direct, p.Latency), true
 			}
 		}

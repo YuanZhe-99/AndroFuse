@@ -505,3 +505,107 @@ func TestBridgeForwarderUserspaceSOCKS5(t *testing.T) {
 		t.Fatal("OwnsAddr must be false after Reset")
 	}
 }
+
+// TestPhoneMeshHostnameAndHardenedPhoneMatching verifies:
+//  1. PhoneMeshHostname encodes/decodes "af-<16hex>-<4hexport>" within 32 bytes and matches
+//     legacy "AF-p-<16hex> <Name>" via SameDevice.
+//  2. Phones() scans all peer.Services preferring meta["kind"]=="phone" even when a stale
+//     meta["kind"]=="pc" entry also exists on the same peer.
+//  3. ResolvePhoneByNodeID NEVER discards an already-paired RememberedDevice even when legacy
+//     or stale metadata had meta["kind"]=="pc" and name=="localhost".
+func TestPhoneMeshHostnameAndHardenedPhoneMatching(t *testing.T) {
+	nid := "6dfc47e6b1f97ee5"
+	h := PhoneMeshHostname(nid, 53124)
+	if len(h) > MaxHostnameBytes {
+		t.Fatalf("PhoneMeshHostname exceeded 32 bytes: %q (%d)", h, len(h))
+	}
+	kind, id, _, port, ok := ParseHostnameWithPort(h)
+	if !ok || kind != KindPhone || id != nid || port != 53124 {
+		t.Fatalf("ParseHostnameWithPort(%q) = (%q,%q,%d,ok=%v)", h, kind, id, port, ok)
+	}
+	if !SameDevice(h, "AF-p-6dfc47e6b1f97ee5 Galaxy Z Fold8") {
+		t.Fatal("SameDevice failed between v0.4.1 dynamic hostname and legacy v0.4.0 hostname")
+	}
+	if !SameDevice(h, PhoneMeshHostname(nid, 54000)) {
+		t.Fatal("SameDevice failed across dynamic port change")
+	}
+
+	phoneNode, _ := nodeid.Parse(nid)
+	dualNode := nodeid.Derive("android", "dual-service-phone")
+	pcNode := nodeid.Derive("desktop", "real-windows-pc")
+	snap := AssistantSnapshot{
+		Enabled:   true,
+		Available: true,
+		Status: bridge.Status{
+			Networks: []bridge.NetworkStatus{
+				{ID: "ts1", Name: "My Tailnet", Kind: "tailscale", Connected: true},
+			},
+		},
+		Peers: []bridge.PeerRecord{
+			{
+				// Simulates the live v0.4.0 Galaxy Z Fold 8 bug: stale kind=="pc", name=="localhost".
+				NodeID:      phoneNode,
+				DisplayName: "Galaxy Z Fold 8",
+				Platform:    "android",
+				IPv4s:       []string{"100.77.1.8"},
+				NetworkIDs:  []string{"ts1"},
+				RTTMs:       12,
+				Services: []bridge.ServiceRegistration{{
+					AppID:   AssistantAppID,
+					Service: AssistantService,
+					Port:    47310,
+					Meta:    map[string]string{"kind": KindPC, "node_id": nid, "name": "localhost"},
+				}},
+			},
+			{
+				// Peer with BOTH stale kind=="pc" and real kind=="phone" entries.
+				NodeID:      dualNode,
+				DisplayName: "Pixel 9",
+				IPv4s:       []string{"100.77.1.9"},
+				NetworkIDs:  []string{"ts1"},
+				Services: []bridge.ServiceRegistration{
+					{AppID: AssistantAppID, Service: AssistantService, Port: 47310, Meta: map[string]string{"kind": KindPC, "name": "localhost"}},
+					{AppID: AssistantAppID, Service: AssistantService, Port: 55111, Meta: map[string]string{"kind": KindPhone, "name": "Pixel 9"}},
+				},
+			},
+			{
+				// Real Windows PC must NOT show up in Phones().
+				NodeID:      pcNode,
+				DisplayName: "Workstation",
+				Platform:    "windows",
+				IPv4s:       []string{"100.77.1.2"},
+				NetworkIDs:  []string{"ts1"},
+				Services: []bridge.ServiceRegistration{{
+					AppID:   AssistantAppID,
+					Service: AssistantService,
+					Port:    51000,
+					Meta:    map[string]string{"kind": KindPC, "name": "Workstation"},
+				}},
+			},
+		},
+	}
+
+	// Already-paired phone matched by NodeID must NEVER be discarded even with stale kind=="pc"!
+	resolved, ok := snap.ResolvePhoneByNodeID(nid, 53124)
+	if !ok || resolved.Name != "Galaxy Z Fold 8" || len(resolved.Targets) < 2 || resolved.Targets[0] != "100.77.1.8:53124" {
+		t.Fatalf("ResolvePhoneByNodeID failed to preserve already-paired phone with stale kind=pc: %+v ok=%v", resolved, ok)
+	}
+
+	// Phones() must pick the kind=="phone" entry (port 55111) on dualNode, include Android phoneNode, and exclude Windows pcNode.
+	phones := snap.Phones("")
+	var foundDual, foundPC bool
+	for _, p := range phones {
+		if p.NodeID == dualNode.Hex() {
+			if p.Port != 55111 {
+				t.Fatalf("dualNode selected wrong service port %d, want 55111", p.Port)
+			}
+			foundDual = true
+		}
+		if p.NodeID == pcNode.Hex() {
+			foundPC = true
+		}
+	}
+	if !foundDual || foundPC {
+		t.Fatalf("Phones() mismatch: foundDual=%v foundPC=%v phones=%+v", foundDual, foundPC, phones)
+	}
+}

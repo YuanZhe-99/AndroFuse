@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -163,6 +164,7 @@ type App struct {
 	pendingOpen   *pendingOpen
 	netViews      map[string]netView     // joined networks' state, by network ID
 	assistantSnap mesh.AssistantSnapshot // latest EasyTier MyGo App Network Assistant snapshot
+	peerDiscSnap  peerdisc.Snapshot      // latest unified Channel 1/2/3 peer discovery snapshot
 	localLANAddrs []string               // proxy-clean local LAN IPv4 addresses from netaddr
 	netForm       *netForm               // Settings › Network's Add / Edit form while open
 	netFormErr    string
@@ -259,7 +261,16 @@ func (a *App) SetTray(t *Tray) {
 }
 
 // Start kicks off the host check, the device scan, the joined networks and the update check.
+// Notes: Strictly desktop-only; on Android all Companion networking, EasyTier MyGo service
+// registration, and power lifecycle belong exclusively to internal/androidhost.Host.
 func (a *App) Start() {
+	a.startForOS(runtime.GOOS)
+}
+
+func (a *App) startForOS(goos string) {
+	if goos == "android" {
+		return
+	}
 	go func() {
 		on := mygo.App.OpenAtLogin()
 		a.update(func() { a.openAtLogin = on })
@@ -271,7 +282,7 @@ func (a *App) Start() {
 	a.RefreshDevices()
 	a.RefreshVMStatus()
 	go func() {
-		a.reconcileAssistantNow()
+		a.startAssistantManager()
 		a.resumeNetworks()
 	}()
 	go a.pollNetworks(context.Background())

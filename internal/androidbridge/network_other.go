@@ -9,3 +9,11 @@ func initMyGoNetworkPlatform(func(nodeid.NodeID)) func() {
 }
 
 func refreshNodeIDPlatform() {}
+
+func watchForegroundPlatform(func(bool)) func() {
+	return func() {}
+}
+
+func closeBridgePlatform() {}
+
+func wakeBridgePlatform() {}

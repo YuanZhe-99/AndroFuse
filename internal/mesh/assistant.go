@@ -223,6 +223,73 @@ func (a *Assistant) AcquireLease(ctx context.Context, reason string) (*bridge.Se
 	})
 }
 
+// AssistantSnapshotFromManager converts a bridge.ManagerSnapshot and its latest duplicate-
+// network arbitration evaluations into an immutable AssistantSnapshot for UI and routing.
+func AssistantSnapshotFromManager(ms bridge.ManagerSnapshot, delegated map[string]arbitrator.Evaluation) AssistantSnapshot {
+	out := AssistantSnapshot{
+		Enabled:   ms.Enabled,
+		Available: ms.Enabled && ms.Connected && ms.Status != nil,
+		Peers:     slices.Clone(ms.Peers),
+		Delegated: make(map[string]arbitrator.Evaluation, len(delegated)),
+	}
+	for k, v := range delegated {
+		out.Delegated[k] = v
+	}
+	if ms.Status != nil {
+		out.Status = *ms.Status
+		out.UserspaceMode = UsesUserspaceDataplane(*ms.Status)
+		out.AndroidNonVPN = ms.Status.Dataplane == bridge.DataplaneAndroidUserspace
+		for _, n := range ms.Status.Networks {
+			if n.Connected {
+				out.SharedNetworks = append(out.SharedNetworks, n)
+			}
+		}
+	}
+	return out
+}
+
+// selectPhoneService scans all peer.Services for AssistantService, preferring meta["kind"]=="phone",
+// then empty kind, and (when allowStalePC is true, e.g. for an already-paired RememberedDevice
+// verified by pinned TLS certificate or a peer whose Platform is explicitly "android") falling back
+// to any AssistantService entry so stale/legacy "pc" metadata never hides a real phone.
+func selectPhoneService(peer bridge.PeerRecord, allowStalePC bool) (*bridge.ServiceRegistration, bool) {
+	var phoneSvc, untypedSvc, stalePCSvc *bridge.ServiceRegistration
+	sawPC := false
+	for i := range peer.Services {
+		svc := &peer.Services[i]
+		if svc.Service != AssistantService {
+			continue
+		}
+		kind := strings.ToLower(strings.TrimSpace(svc.Meta["kind"]))
+		switch kind {
+		case KindPhone:
+			if phoneSvc == nil {
+				phoneSvc = svc
+			}
+		case KindPC:
+			sawPC = true
+			if stalePCSvc == nil {
+				stalePCSvc = svc
+			}
+		default:
+			if untypedSvc == nil {
+				untypedSvc = svc
+			}
+		}
+	}
+	if phoneSvc != nil {
+		return phoneSvc, false
+	}
+	isAndroid := strings.EqualFold(strings.TrimSpace(peer.Platform), "android")
+	if untypedSvc != nil && (!sawPC || isAndroid || allowStalePC) {
+		return untypedSvc, false
+	}
+	if stalePCSvc != nil && (allowStalePC || isAndroid) {
+		return stalePCSvc, true
+	}
+	return nil, sawPC
+}
+
 // Phones extracts all remote Android Companion phones visible in snap across EasyTier MyGo's
 // connected EasyTier and Tailscale networks.
 func (snap AssistantSnapshot) Phones(selfNodeID string) []AssistantPhone {
@@ -239,42 +306,27 @@ func (snap AssistantSnapshot) Phones(selfNodeID string) []AssistantPhone {
 	seen := map[string]bool{}
 	for _, peer := range snap.Peers {
 		id := peer.NodeID.Hex()
-		if id == "" {
-			for _, svc := range peer.Services {
-				if svc.Service == AssistantService {
-					if mid := normalizeDeviceID(svc.Meta["node_id"]); mid != "" {
-						id = mid
-						break
-					}
-				}
-			}
+		afSvc, stalePC := selectPhoneService(peer, false)
+		hostKind, hostID, _, hostPort, hasHost := ParseHostnameWithPort(peer.Hostname)
+		if id == "" && afSvc != nil {
+			id = normalizeDeviceID(afSvc.Meta["node_id"])
+		}
+		if id == "" && hasHost {
+			id = hostID
 		}
 		if id == "" || (selfID != "" && id == selfID) || seen[id] {
 			continue
 		}
-
-		var afSvc *bridge.ServiceRegistration
-		for i := range peer.Services {
-			svc := &peer.Services[i]
-			if svc.Service != AssistantService {
-				continue
-			}
-			kind := strings.ToLower(strings.TrimSpace(svc.Meta["kind"]))
-			if kind == KindPC {
-				afSvc = nil
-				break
-			}
-			if kind == KindPhone || kind == "" {
-				afSvc = svc
-				break
-			}
-		}
-		if afSvc == nil {
+		if afSvc == nil && (!hasHost || hostKind != KindPhone || hostPort == 0) {
 			continue
 		}
 		seen[id] = true
 
-		ap := buildAssistantPhone(id, peer, afSvc, netByID)
+		var fallbackPorts []int
+		if hostKind == KindPhone && hostPort > 0 {
+			fallbackPorts = append(fallbackPorts, int(hostPort))
+		}
+		ap := buildAssistantPhone(id, peer, afSvc, stalePC, netByID, fallbackPorts...)
 		if len(ap.IPv4s) > 0 || ap.ScopedDomain != "" || len(ap.Targets) > 0 {
 			out = append(out, ap)
 		}
@@ -283,8 +335,10 @@ func (snap AssistantSnapshot) Phones(selfNodeID string) []AssistantPhone {
 }
 
 // ResolvePhoneByNodeID looks up a paired Android Companion by its canonical 16-hex NodeID across
-// all connected EasyTier and Tailscale networks in snap (falling back to peers with matching
-// NodeID even before the peer's service advertisement has propagated).
+// all connected EasyTier and Tailscale networks in snap. For an already-paired RememberedDevice
+// (matched by NodeID and verified via pinned TLS certificate), it scans all peer.Services
+// preferring meta["kind"]=="phone" and NEVER discards the peer's overlay route even if legacy or
+// stale metadata carried kind=="pc".
 func (snap AssistantSnapshot) ResolvePhoneByNodeID(targetNodeID string, fallbackPorts ...int) (AssistantPhone, bool) {
 	if !snap.Enabled || !snap.Available {
 		return AssistantPhone{}, false
@@ -300,23 +354,27 @@ func (snap AssistantSnapshot) ResolvePhoneByNodeID(targetNodeID string, fallback
 
 	for _, peer := range snap.Peers {
 		id := peer.NodeID.Hex()
-		var afSvc *bridge.ServiceRegistration
-		for i := range peer.Services {
-			if peer.Services[i].Service == AssistantService {
-				afSvc = &peer.Services[i]
-				if id == "" {
-					id = normalizeDeviceID(afSvc.Meta["node_id"])
-				}
-				break
-			}
+		afSvc, stalePC := selectPhoneService(peer, true)
+		hostKind, hostID, _, hostPort, hasHost := ParseHostnameWithPort(peer.Hostname)
+		if id == "" && afSvc != nil {
+			id = normalizeDeviceID(afSvc.Meta["node_id"])
+		}
+		if id == "" && hasHost {
+			id = hostID
 		}
 		if id != want {
 			continue
 		}
-		if afSvc != nil && strings.EqualFold(strings.TrimSpace(afSvc.Meta["kind"]), KindPC) {
-			continue
+		ports := make([]int, 0, len(fallbackPorts)+1)
+		if hostKind == KindPhone && hostPort > 0 {
+			ports = append(ports, int(hostPort))
 		}
-		ap := buildAssistantPhone(id, peer, afSvc, netByID, fallbackPorts...)
+		for _, p := range fallbackPorts {
+			if p > 0 && !slices.Contains(ports, p) {
+				ports = append(ports, p)
+			}
+		}
+		ap := buildAssistantPhone(id, peer, afSvc, stalePC, netByID, ports...)
 		if len(ap.Targets) > 0 || len(ap.IPv4s) > 0 || ap.ScopedDomain != "" {
 			return ap, true
 		}
@@ -435,10 +493,12 @@ func IsSafeDirectLANIP(raw string) bool {
 	return !IsDisallowedIP(ip) && !netaddr.IsCGNATIP(ip)
 }
 
-func buildAssistantPhone(id string, peer bridge.PeerRecord, afSvc *bridge.ServiceRegistration, netByID map[string]bridge.NetworkStatus, fallbackPorts ...int) AssistantPhone {
+func buildAssistantPhone(id string, peer bridge.PeerRecord, afSvc *bridge.ServiceRegistration, stalePC bool, netByID map[string]bridge.NetworkStatus, fallbackPorts ...int) AssistantPhone {
 	name := strings.TrimSpace(peer.DisplayName)
-	if afSvc != nil && strings.TrimSpace(afSvc.Meta["name"]) != "" {
-		name = strings.TrimSpace(afSvc.Meta["name"])
+	if afSvc != nil {
+		if metaName := strings.TrimSpace(afSvc.Meta["name"]); metaName != "" && (!strings.EqualFold(metaName, "localhost") || name == "") {
+			name = metaName
+		}
 	}
 	if name == "" {
 		if f := nodeid.FormatHex(id); f != "" {
@@ -464,7 +524,7 @@ func buildAssistantPhone(id string, peer bridge.PeerRecord, afSvc *bridge.Servic
 
 	var ports []int
 	svcPort := 0
-	if afSvc != nil && afSvc.Port > 0 {
+	if afSvc != nil && afSvc.Port > 0 && !stalePC {
 		svcPort = int(afSvc.Port)
 		ports = append(ports, svcPort)
 	}
@@ -472,6 +532,18 @@ func buildAssistantPhone(id string, peer bridge.PeerRecord, afSvc *bridge.Servic
 		if p > 0 && !slices.Contains(ports, p) {
 			ports = append(ports, p)
 		}
+	}
+	// If only a legacy stale kind=="pc" service entry existed, still try its port after fallbackPorts.
+	if afSvc != nil && afSvc.Port > 0 && stalePC {
+		if !slices.Contains(ports, int(afSvc.Port)) {
+			ports = append(ports, int(afSvc.Port))
+		}
+		if svcPort == 0 {
+			svcPort = int(afSvc.Port)
+		}
+	}
+	if svcPort == 0 && len(ports) > 0 {
+		svcPort = ports[0]
 	}
 
 	var ipv4s []string

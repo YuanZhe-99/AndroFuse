@@ -15,6 +15,7 @@ import (
 
 	"github.com/YuanZhe-99/MyGo-Network/netkey"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/core"
 )
@@ -147,6 +148,13 @@ func trimUTF8Bytes(s string, maxBytes int) string {
 	return strings.TrimSpace(s[:end])
 }
 
+// PhoneMeshHostname encodes an Android Companion's canonical 16-hex NodeID and actual
+// OS-allocated dynamic TCP port into EasyTier's compact 32-byte hostname budget using
+// MyGo-Network/peerdisc: "af-<16hex>-<4hexport>" (or "af-<16hex>" when port is 0).
+func PhoneMeshHostname(nodeIDHex string, port uint16) string {
+	return peerdisc.FormatMeshHostname("af", nodeIDHex, port)
+}
+
 // Hostname builds the EasyTier hostname an AndroFuse device joins every network under:
 // "AF-<p|c>-<id>[ <name>]", where id is the device's canonical 16-hex NodeID (or legacy ID)
 // and name is an optional friendly label trimmed on UTF-8 rune boundaries so the resulting
@@ -175,24 +183,44 @@ func Hostname(kind, id, name string) string {
 	return h
 }
 
-// ParseHostname reads an AndroFuse hostname back, accepting unified 16-hex NodeIDs, legacy
-// 8-hex IDs from <= v0.3.4 peers, compact "AF-<p|c>-<id>" hostnames, and legacy
-// "AndroFuse-<phone|pc>-<id>" hostnames. EasyTier hostnames are whatever a node chose, so name
-// is only a display label.
+// ParseHostnameWithPort reads an AndroFuse hostname back alongside any dynamic TCP port
+// encoded via peerdisc.FormatMeshHostname ("af-<16hex>-<4hexport>" or "af-<16hex>"), while
+// continuing to parse legacy "AF-<p|c>-<id>[ <name>]" (16-hex and 8-hex) and
+// "AndroFuse-<phone|pc>-<id>[ <name>]" hostnames with port=0.
 // Returns: ok false for a node that is not an AndroFuse device.
-func ParseHostname(h string) (kind, id, name string, ok bool) {
+func ParseHostnameWithPort(h string) (kind, id, name string, port uint16, ok bool) {
+	trimmed := strings.TrimSpace(h)
+	if trimmed == "" {
+		return "", "", "", 0, false
+	}
+	if hi, parsed := peerdisc.ParseMeshHostname(trimmed); parsed && !hi.NodeID.IsZero() && (hi.Service == "af" || hi.Service == "androfuse") {
+		switch hi.Kind {
+		case "":
+			if hi.Service == "af" {
+				disp := strings.TrimSpace(hi.DisplayName)
+				if hi.Port == 0 && strings.EqualFold(disp, "af") && !strings.ContainsAny(trimmed, " \t") {
+					disp = ""
+				}
+				return KindPhone, hi.NodeID.Hex(), disp, hi.Port, true
+			}
+		case "p", KindPhone:
+			return KindPhone, hi.NodeID.Hex(), strings.TrimSpace(hi.DisplayName), hi.Port, true
+		case "c", KindPC:
+			return KindPC, hi.NodeID.Hex(), strings.TrimSpace(hi.DisplayName), hi.Port, true
+		}
+	}
 	var rest string
 	switch {
-	case strings.HasPrefix(h, HostPrefix):
-		rest = h[len(HostPrefix):]
-	case strings.HasPrefix(h, legacyHostPrefix):
-		rest = h[len(legacyHostPrefix):]
+	case strings.HasPrefix(trimmed, HostPrefix):
+		rest = trimmed[len(HostPrefix):]
+	case strings.HasPrefix(trimmed, legacyHostPrefix):
+		rest = trimmed[len(legacyHostPrefix):]
 	default:
-		return "", "", "", false
+		return "", "", "", 0, false
 	}
 	tag, after, found := strings.Cut(rest, "-")
 	if !found {
-		return "", "", "", false
+		return "", "", "", 0, false
 	}
 	switch tag {
 	case "p", KindPhone:
@@ -200,14 +228,24 @@ func ParseHostname(h string) (kind, id, name string, ok bool) {
 	case "c", KindPC:
 		kind = KindPC
 	default:
-		return "", "", "", false
+		return "", "", "", 0, false
 	}
 	rawID, rawName, _ := strings.Cut(after, " ")
 	id = normalizeDeviceID(rawID)
 	if id == "" {
-		return "", "", "", false
+		return "", "", "", 0, false
 	}
-	return kind, id, strings.TrimSpace(rawName), true
+	return kind, id, strings.TrimSpace(rawName), 0, true
+}
+
+// ParseHostname reads an AndroFuse hostname back, accepting dynamic-port "af-<16hex>-<4hexport>"
+// phone hostnames, unified 16-hex NodeIDs, legacy 8-hex IDs from <= v0.3.4 peers, compact
+// "AF-<p|c>-<id>" hostnames, and legacy "AndroFuse-<phone|pc>-<id>" hostnames. EasyTier hostnames
+// are whatever a node chose, so name is only a display label.
+// Returns: ok false for a node that is not an AndroFuse device.
+func ParseHostname(h string) (kind, id, name string, ok bool) {
+	kind, id, name, _, ok = ParseHostnameWithPort(h)
+	return kind, id, name, ok
 }
 
 // SameDevice reports whether hostnames a and b name the same AndroFuse device: the same kind and
