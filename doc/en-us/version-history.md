@@ -1,5 +1,14 @@
 # Version History
 
+## v0.5.1 (2026-12-26)
+
+- **Pairing and reconnection.** The desktop verifies the phone’s certificate and token on a second connection before saving a pairing. Reconnection tries one address per network before trying aliases. Late probes cannot overwrite newer status, and Enhanced mode selects video quality from the authenticated route.
+- **Android network changes and power management.** The Companion detects switches between Wi-Fi networks and ignores delayed callbacks after suspension or shutdown. It reports active locks only when the latest receipt confirms both CPU and Wi-Fi locks. Releasing the locks invalidates pending receipts.
+- **Incremental port forwarding.** `mesh.add_forward` adds a TCP rule to a running EasyTier instance and checks the local binding. Existing sessions stay connected, and a failed addition leaves other rules intact.
+- **Proxy routing.** When network address ranges overlap, the Assistant keeps each network’s addresses and ports together. A network-specific proxy must confirm the selected network before receiving the destination. Renaming or reordering networks preserves active streams.
+- **Windows tray.** Closing all sessions keeps discovery and joined networks active. The tray and Settings identify networks managed by the Assistant, and the summary counts each shared connection once. Quitting from the tray runs cleanup off the UI thread.
+- **Dependency versions checked against the project files.** Go `1.27.5` / MyGo `v1.0.0-beta.16` / MyGo-UI `v0.2.0` / MyGo-Helper `v0.1.2` / MyGo-Network `v0.3.0` / Rust `1.99.1` / EasyTier `v2.7.2` / `scrcpy-server` `v5.0.1`.
+
 ## v0.5.0 (2026-12-26)
 
 - **A+B 4-Tier Shell Redesign Across Sidebar, Icon Rail & Top Bar (`chrome.TopTabs`)**:
