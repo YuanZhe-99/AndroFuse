@@ -408,7 +408,7 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 			})
 		}
 		if len(st.Paths) > 0 {
-			ui.Text(fmt.Sprintf("%s  ·  %d / %d", p.name, st.Completed, len(st.Paths))).Style(s.FontWeight(s.Bold))
+			ui.Textf("%s  ·  %d / %d", p.name, st.Completed, len(st.Paths)).Style(s.FontWeight(s.Bold))
 			if st.TotalBytes > 0 {
 				ui.ProgressBar(float32(st.Acknowledged) / float32(st.TotalBytes)).Style(s.Width(s.Fill))
 			}
@@ -449,7 +449,7 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 			}
 			ui.Row().Style(s.Align(s.Center), s.Gap(gap), s.Width(s.Fill)).Children(func() {
 				ui.Text(file.Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-				ui.Text(fmt.Sprintf("%d KB", (file.Size+1023)/1024))
+				ui.Textf("%d KB", (file.Size+1023)/1024)
 				switch strings.ToLower(filepath.Ext(file.Name)) {
 				case ".jpg", ".jpeg", ".png":
 					iconBtn("preview-"+file.Handle+file.Name, iconEye, L.SharePreview(), false).Disabled(st.Busy || file.Size > companion.MaxFilePushBytes).OnClick(func() { a.previewFile(hash, file) })

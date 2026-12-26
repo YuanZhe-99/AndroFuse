@@ -2,9 +2,29 @@ package lease
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+// TestAcquireRenameFailure checks that a failed ledger replacement leaves no staging file.
+func TestAcquireRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "leases.json")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Acquire(Lease{SessionID: "fixture"}); err == nil {
+		t.Fatal("replaced a directory with a ledger")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || !entries[0].IsDir() {
+		t.Fatalf("unexpected files after failed rename: %v, %v", entries, err)
+	}
+}
 
 func TestAcquireRecoverReleaseRoundtrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "leases.json")

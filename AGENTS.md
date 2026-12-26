@@ -252,6 +252,12 @@ Do not change these invariants without the user explicitly deciding to:
 
 ## Verification
 
+For daily edits, reuse caches and start with a changed package, e.g. `go test -p 1 ./internal/lease`.
+Use `-count=1` for a deliberate fresh run. Keep Rust builds on CI for this workflow. The dev/test
+profiles retain workspace line tables and omit dependency symbols. Avoid routine cache purges.
+Clean up only owned staging files on errors and check idle loops for unchanged writes.
+The full CI and release checks below still apply.
+
 ```bash
 gofmt -l cmd internal tools
 go vet ./...

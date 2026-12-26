@@ -11,6 +11,7 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"flag"
@@ -305,8 +306,8 @@ func downloadAndVerify(url, dst, wantHex string) error {
 		return fmt.Errorf("GET %s: HTTP %s", url, resp.Status)
 	}
 
-	tmp := dst + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	tmp := filepath.Join(filepath.Dir(dst), ".fetchdeps-"+rand.Text()+".tmp")
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
@@ -326,5 +327,9 @@ func downloadAndVerify(url, dst, wantHex string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("SHA-256 mismatch for %s: got %s want %s", dst, got, wantHex)
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

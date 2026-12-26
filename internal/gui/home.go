@@ -60,7 +60,8 @@ func (a *App) homePane(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) 
 
 // homeInnerWidth returns the usable content width inside Home's scroll body, accounting for the
 // active sidebar, collapsed icon rail, or top bar, pane margins, and horizontal padding.
-func (a *App) homeInnerWidth(c *ui.Context) float32 {
+func (a *App) homeInnerWidth() float32 {
+	c := ui.Current()
 	w := c.Size().Peek().Width
 	a.mu.Lock()
 	navLayout := a.prefs.NavLayout
@@ -79,7 +80,6 @@ func (a *App) homeInnerWidth(c *ui.Context) float32 {
 // homeHero renders Home's clean top header: "My phones", phone count pill, network status, All/Online
 // filter, refresh, and the primary "+ Add a phone" action.
 func (a *App) homeHero(k tokens) {
-	c := ui.Current()
 	a.mu.Lock()
 	devs := append([]DiscoveredDevice(nil), a.devices...)
 	onlineOnly := a.prefs.HomeOnlineOnly
@@ -95,7 +95,7 @@ func (a *App) homeHero(k tokens) {
 	count := len(devs) + len(offline)
 	dot, netWords := a.networkSummary(k)
 
-	stack := a.homeInnerWidth(c) < homeHeroStackW
+	stack := a.homeInnerWidth() < homeHeroStackW
 	heroDir := ui.Row
 	heroAlign := style.Center
 	heroGap := gap
@@ -190,7 +190,6 @@ func (a *App) adbBanner(k tokens) {
 
 		ui.Box().Style(style.Width(noticeEdge), style.Height(style.Fill), style.Background(edge))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(12, 16), style.Gap(8)).Children(func() {
-
 			switch {
 			case installing:
 				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
@@ -204,7 +203,6 @@ func (a *App) adbBanner(k tokens) {
 				ui.ProgressBar(float64(pct) / 100.0).Key("adb-dl-prog").Style(style.Width(style.Fill))
 			case errMsg != "":
 				ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-
 					ui.Icon(iconWarn).Style(style.Width(18), style.Height(18), style.TextColor(k.warnText))
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 						ui.Text(errMsg).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
@@ -217,7 +215,6 @@ func (a *App) adbBanner(k tokens) {
 				})
 			default:
 				ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-
 					ui.Icon(iconDownload).Style(style.Width(18), style.Height(18), style.TextColor(k.warnText))
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 						ui.Text(L.CheckToolsMissing()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody))
@@ -453,16 +450,13 @@ func (a *App) pairForm(k tokens, f connectFlow) {
 	ui.Text(L.PairSteps()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 	ui.Row().Key("pair-fields").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.End)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(6)).Children(func() {
-
 			ui.Text(L.PairCodeLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 
 			ui.TextInput(pin).Placeholder("123456").Key("pair-code").Style(style.Width(style.Fill))
 		})
 		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(6)).Children(func() {
-
 			ui.Text(L.PairPortLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 			ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-
 				ui.Text(f.Host+" :").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.NoShrink(true))
 
 				ui.TextInput(port).Key("pair-port").Style(style.Grow(1), style.MinWidth(0))
@@ -478,7 +472,6 @@ func (a *App) pairForm(k tokens, f connectFlow) {
 	})
 
 	if code := strings.ReplaceAll(strings.TrimSpace(f.PairCode), " ", ""); code != "" && !validPairCode(code) {
-
 		ui.Text(L.PairCodeError()).Style(style.FontSize(sizeSmall), style.TextColor(k.badText))
 	}
 }
@@ -505,7 +498,6 @@ func (a *App) phonesSection(k tokens) {
 	a.usbAuthBanner(k, devs)
 
 	if notice != "" {
-
 		ui.Text(notice).Key("phones-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
 	}
 	if renaming != "" {
@@ -514,7 +506,6 @@ func (a *App) phonesSection(k tokens) {
 
 	if count == 0 {
 		ui.Column().Key("phones-empty").Style(style.Width(style.Fill), style.Padding(28, 20), style.Gap(10), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
-
 			ui.Icon(iconDevices).Style(style.Width(32), style.Height(32), style.TextColor(k.text3))
 			ui.Text(L.HomeEmptyTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading))
 
@@ -536,7 +527,7 @@ func (a *App) phonesSection(k tokens) {
 	// Two columns across Home, four when wide enough, one when narrow.
 
 	w := c.Size().Peek().Width
-	inner := a.homeInnerWidth(c)
+	inner := a.homeInnerWidth()
 	cols := 2
 	switch {
 	case inner < 2*devCardMinW+homeGap:
@@ -575,7 +566,6 @@ func (a *App) phonesSection(k tokens) {
 		meshPeers := a.othersInNetworks()
 		if len(wifiPairs)+len(meshPeers) > 0 {
 			ui.Row().Key("found-head").Style(style.Width(style.Fill), style.Padding(10, 0, 0, 0), style.Gap(8), style.Align(style.Center)).Children(func() {
-
 				ui.Text(L.HomeFoundNew()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.TextColor(k.text2))
 				pill("found-count", strconv.Itoa(len(wifiPairs)+len(meshPeers)), k.sunk, k.text2)
 			})
@@ -598,7 +588,6 @@ func phoneShell(key string, dashed bool) ui.Element {
 	k := tok()
 	e := ui.Column().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(14), style.Gap(12), style.Radius(cardRadius))
 	if dashed {
-
 		return e.Style(style.BorderWidth(1), style.BorderColor(k.text3.Alpha(0.5)))
 	}
 
@@ -612,7 +601,6 @@ func phoneHeader(k tokens, key string, avatar func(), name, detail string, state
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 			ui.Text(name).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.SingleLine(true))
 			if detail != "" {
-
 				ui.Text(detail).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
 			}
 		})
@@ -732,7 +720,6 @@ func (a *App) phoneCard(k tokens, d DiscoveredDevice) {
 
 		route, warn := a.routeLine(d)
 		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-
 			if isEmulator(d) && !online {
 				// Booting: adb lists it, Android is not up yet.
 				ui.Spinner().Style(style.Width(12), style.Height(12))
@@ -795,9 +782,7 @@ func (a *App) hasWirelessADBPaired(hash string, d *DiscoveredDevice) bool {
 // pairAssistBanner renders a subtle inline reminder inside a phone card when only one of Enhanced
 // mode or Wireless debugging (ADB) is paired yet.
 func pairAssistBanner(k tokens, key string, icon *ui.SVG, text, btnLabel string, disabled bool, onClick func()) {
-
 	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(8), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center)).Children(func() {
-
 		ui.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(k.brandSoftText), style.NoShrink(true))
 
 		ui.Text(text).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.Grow(1), style.MinWidth(0))
@@ -817,11 +802,9 @@ func (a *App) phoneFigures(k tokens, key, hash string) {
 	// fig is one figure; frac < 0 draws no bar (unknown values, and words such as the network).
 	fig := func(fkey, label, value string, frac float32, col style.Color) {
 		ui.Column().Key(fkey).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
-
 			ui.Text(label).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
 			ui.Text(value).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.FontFeatures("tnum"), style.SingleLine(true))
 			if frac >= 0 {
-
 				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(k.hairline)).Children(func() {
 					ui.Box().Style(style.Width(style.Percent(min(100, frac*100))), style.Height(style.Fill), style.Radius(2), style.Background(col))
 				})
@@ -946,7 +929,6 @@ func (a *App) phoneMenu(key string, d DiscoveredDevice) {
 		m.Separator()
 		if a.compHashConnected(hash) {
 			m.Item(L.ActionSendClipboard()).OnClick(func() {
-
 				a.sendTextTo(hash, c.Clipboard().Text())
 			})
 			m.Item(L.ActionSendFileMenu()).OnClick(func() {
@@ -1120,7 +1102,6 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 						}
 					})
 				} else {
-
 					if !daemonAppsOK {
 						m.Item(L.ActionActivateEnhanced()).OnClick(func() {
 							a.OpenActivateModal(r.HardwareHash, 0)
@@ -1159,7 +1140,6 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 			})
 		})
 		ui.Row().Key(key+"-route").Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-
 			if reachable {
 				statusDot(k.good)
 
@@ -1191,7 +1171,6 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 				}
 			}
 		} else if r.AutoReconnect {
-
 			ui.Text(L.OfflineAutoHint()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
 		}
 		busy := a.cardWorkLine(k, key, r.HardwareHash)
@@ -1529,9 +1508,7 @@ func (a *App) mdnsWifiCard(k tokens, idx int, svc adb.MDNSService) {
 	key := fmt.Sprintf("mdns-wifi-%d", idx)
 	phoneShell(key, true).Children(func() {
 		phoneHeader(k, key+"-h", func() {
-
 			ui.Box().Style(style.Width(avatarSize), style.Height(avatarSize), style.Radius(radiusMD), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-
 				ui.Icon(iconWifi).Style(style.Width(18), style.Height(18), style.TextColor(k.brandSoftText))
 			})
 		}, L.HomeDiscoveredSameWifi(), L.HomeDiscoveredWifiHint(), func() {
@@ -1637,7 +1614,6 @@ func (a *App) renameEditor(k tokens, hash string) {
 	ui.Row().Key("rename-card").Style(style.Width(style.Fill), style.Padding(14), style.Gap(12), style.Radius(cardRadius), style.Align(style.Center), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(k.brand)).OnShortcut(0, ui.KeyEscape, func() { done(false) }).Children(func() {
 		phoneAvatar(avatarLarge, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, r.displayName())
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
-
 			ui.Text(L.RenameLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 
 			in := ui.TextInput(a.draft(&a.renameText))

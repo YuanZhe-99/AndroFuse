@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
+	"github.com/YuanZhe-99/AndroFuse/internal/atomicfile"
 )
 
 type rawAppRecord struct {
@@ -135,13 +136,8 @@ func ParseAppsOutput(raw, iconCacheDir string) ([]adb.AppEntry, error) {
 		if iconCacheDir != "" && rec.IconB64 != "" {
 			if pngBytes, err := base64.StdEncoding.DecodeString(rec.IconB64); err == nil && len(pngBytes) > 0 {
 				dst := filepath.Join(iconCacheDir, sanitizePkgFilename(pkg)+".png")
-				tmp := dst + ".tmp"
-				if err := os.WriteFile(tmp, pngBytes, 0o600); err == nil {
-					if err := os.Rename(tmp, dst); err == nil {
-						iconPath = dst
-					} else {
-						_ = os.Remove(tmp)
-					}
+				if err := atomicfile.WriteFile(dst, pngBytes); err == nil {
+					iconPath = dst
 				}
 			}
 		}

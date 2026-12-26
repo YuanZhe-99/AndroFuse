@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
+	"github.com/YuanZhe-99/AndroFuse/internal/atomicfile"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/dex"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
@@ -1080,10 +1081,7 @@ func (a *App) saveDeviceApps(hash string, apps []adb.AppEntry) {
 	dir := a.deviceIconDir(hash)
 	_ = os.MkdirAll(dir, 0o755)
 	if raw, err := json.Marshal(cp); err == nil {
-		tmp := filepath.Join(dir, "apps.json.tmp")
-		if os.WriteFile(tmp, raw, 0o600) == nil {
-			_ = os.Rename(tmp, filepath.Join(dir, "apps.json"))
-		}
+		_ = atomicfile.WriteFile(filepath.Join(dir, "apps.json"), raw)
 	}
 }
 
@@ -1415,9 +1413,7 @@ func (a *App) migrateCachedAppsLocked(oldHash, realHash string) {
 			dstPath := filepath.Join(newDir, sanitizeIconPkg(ap.Package)+".png")
 			if _, err := os.Stat(dstPath); err != nil {
 				if raw, rErr := os.ReadFile(srcPath); rErr == nil && len(raw) > 0 {
-					if os.WriteFile(dstPath+".tmp", raw, 0o600) == nil {
-						_ = os.Rename(dstPath+".tmp", dstPath)
-					}
+					_ = atomicfile.WriteFile(dstPath, raw)
 				}
 			}
 			if _, err := os.Stat(dstPath); err == nil {
@@ -1436,9 +1432,7 @@ func (a *App) migrateCachedAppsLocked(oldHash, realHash string) {
 		a.cachedApps[realHash] = migrated
 		if a.stateDir != "" {
 			if raw, err := json.Marshal(migrated); err == nil {
-				if os.WriteFile(filepath.Join(newDir, "apps.json.tmp"), raw, 0o600) == nil {
-					_ = os.Rename(filepath.Join(newDir, "apps.json.tmp"), filepath.Join(newDir, "apps.json"))
-				}
+				_ = atomicfile.WriteFile(filepath.Join(newDir, "apps.json"), raw)
 			}
 		}
 	}

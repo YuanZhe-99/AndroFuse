@@ -20,6 +20,7 @@ import (
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
+	"github.com/YuanZhe-99/AndroFuse/internal/atomicfile"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
@@ -266,10 +267,7 @@ func (h *Host) saveConfigLocked() {
 	if err != nil {
 		return
 	}
-	tmp := filepath.Join(h.stateDir, "companion.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, filepath.Join(h.stateDir, "companion.json"))
-	}
+	_ = atomicfile.WriteFile(filepath.Join(h.stateDir, "companion.json"), raw)
 }
 
 func (h *Host) appendAuditLocked(line string) {

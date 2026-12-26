@@ -1,5 +1,11 @@
 # Version History
 
+## v0.5.2 (2026-12-26)
+
+- Write leases, device state and icon caches through separate temporary files. Failed screenshots and dependency downloads remove their own partial files. Development and test builds keep line numbers with fewer dependency symbols.
+- Preserve manual choices and alternate network paths when address lists reach capacity.
+- Updated MyGo-Network to `v0.3.1` and MyGo to `v1.0.0-beta.17`. Checked Go `1.27.5`, MyGo-UI `v0.2.0`, MyGo-Helper `v0.1.2`, EasyTier `v2.7.2`, Rust `1.99.1` and `scrcpy-server` `v5.0.1`, unchanged.
+
 ## v0.5.1 (2026-12-26)
 
 - **Pairing and reconnection.** The desktop verifies the phone’s certificate and token on a second connection before saving a pairing. Reconnection tries one address per network before trying aliases. Late probes cannot overwrite newer status, and Enhanced mode selects video quality from the authenticated route.

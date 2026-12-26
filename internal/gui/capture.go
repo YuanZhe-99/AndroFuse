@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"crypto/rand"
 	"fmt"
 	"image"
 	"image/color"
@@ -54,8 +55,8 @@ func SaveNV12AsPNG(path string, w, h, yStride, uvStride int, yPlane, uvPlane []b
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	tmp := filepath.Join(filepath.Dir(path), ".capture-"+rand.Text()+".tmp")
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
 	if err != nil {
 		return err
 	}
@@ -69,7 +70,11 @@ func SaveNV12AsPNG(path string, w, h, yStride, uvStride int, yPlane, uvPlane []b
 		_ = os.Remove(tmp)
 		return closeErr
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func clampByte(v int) uint8 {

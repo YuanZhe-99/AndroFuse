@@ -31,6 +31,7 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 | `internal/bundlesig` | Ed25519 辅助程序包清单（`bundle.json` + `bundle.sig`）签名与校验器。 |
 | `internal/adb` | 参数数组式 ADB 客户端：`%LOCALAPPDATA%\AndroFuse\platform-tools-staged` 内容哈希副本运行（防止应用更新时锁死安装目录）、按需 HTTPS 下载 `platform-tools`、分设备 `ForwardReuse` 转发复用、USB + TLS Wi-Fi 硬件序列号去重合并（`MergeDevices`）、mDNS TLS 发现与配对、`ProbeADB` 握手识别以及序列号/IP 脱敏。 |
 | `internal/sysproc` | Windows `CREATE_NO_WINDOW` 子进程属性辅助包（`HideConsole`），确保拉起 `adb`、`emulator` 或 `sdkmanager` 时绝不弹出控制台黑框。 |
+| `internal/atomicfile` | 每次更新在目标目录使用单独的临时文件，写入失败时保留旧文件。 |
 | `internal/lease` | 原子写入的 `leases.json` 崩溃恢复租约账本，按设备哈希追踪活跃的主屏镜像、虚拟显示与三星原生 DeX 会话。 |
 | `internal/scrcpy` | `scrcpy-server v5.0.1` 线协议帧解析、音视频会话管理、`androfuse-app-server.jar` `AFAPP2` 显示回执校验、按窗口隔离的键鼠/触控/缩放注入、分片 `MP4Recorder` 录屏、脱敏离线回放样本以及实测帧率与解码耗时统计。 |
 | `internal/dex` | Samsung Native DeX 调度器（`server/dexhelper` 脱离会话回环启动、30 秒宽限期 `Reattach` 续接及向增强协同移交的 `HandoffSpec`）、本地化应用信息与 `96x96` PNG 图标缓存（`ListAppsWithIcons`）、`AppGuard` 有限返回监督、`SelectRoute` 路由选择与 `EvaluateTruth` 真伪校验。 |

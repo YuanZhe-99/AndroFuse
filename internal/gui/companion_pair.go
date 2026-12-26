@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
+	"github.com/YuanZhe-99/AndroFuse/internal/atomicfile"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/dex"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
@@ -1838,12 +1839,7 @@ func (a *App) fetchCompanionApps(hash string, b CompanionBinding, allIcons bool)
 			p := filepath.Join(iconDir, sanitizeIconPkg(pkg)+".png")
 			if ap.IconB64 != "" {
 				if rawPNG, dErr := base64.StdEncoding.DecodeString(ap.IconB64); dErr == nil && len(rawPNG) > 0 {
-					tmp := p + ".tmp"
-					if wErr := os.WriteFile(tmp, rawPNG, 0o600); wErr == nil {
-						if rErr := os.Rename(tmp, p); rErr != nil {
-							_ = os.Remove(tmp)
-						}
-					}
+					_ = atomicfile.WriteFile(p, rawPNG)
 				}
 			}
 			if info, sErr := os.Stat(p); sErr == nil && info.Size() > 0 {
