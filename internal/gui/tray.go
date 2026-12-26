@@ -97,6 +97,7 @@ func (tr *Tray) showPanel() {
 	r := panelBounds(icon, work)
 	w := mygo.NewWindow(mygo.WindowOptions{Title: L.QuickPanel(), Hidden: true, Width: r.Width, Height: r.Height, Frameless: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(tr.panelView)})
 	tr.panel = w
+	tr.app.observeDesktopWindow(w)
 	w.SetSkipTaskbar(true)
 	w.SetPosition(r.X, r.Y)
 	w.OnBlur(func() {
@@ -282,6 +283,8 @@ func (a *App) trayItems() []*mygo.MenuItem {
 		a.mu.Unlock()
 		state := L.NetNotJoined()
 		switch {
+		case n.Join && v.Delegated:
+			state = L.NetDelegatedBadge()
 		case n.Join && v.Status.Running:
 			state = L.StateConnected()
 		case n.Join && (v.Err != "" || v.Status.LastError != ""):
@@ -321,7 +324,7 @@ func (a *App) trayItems() []*mygo.MenuItem {
 	items = append(items,
 		&mygo.MenuItem{Label: L.TrayShow(), Click: func(*mygo.MenuItem, *mygo.Window) { a.Focus() }},
 		&mygo.MenuItem{Label: L.NavSettings(), Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings("") }},
-		&mygo.MenuItem{Label: L.TrayQuit(), Click: func(*mygo.MenuItem, *mygo.Window) { a.Quit() }},
+		&mygo.MenuItem{Label: L.TrayQuit(), Click: func(*mygo.MenuItem, *mygo.Window) { go a.Quit() }},
 	)
 	return items
 }

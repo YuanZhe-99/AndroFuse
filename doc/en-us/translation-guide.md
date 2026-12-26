@@ -63,7 +63,9 @@ Write clear, natural, idiomatic Chinese aimed at users and external developers r
 | Fragmented MP4 Recording | 分片 MP4 直存录屏 | Zero-reencode H.264 Annex-B muxing into fragmented `.mp4` |
 | Background Standby | 后台待机 | Minimum-importance `connectedDevice` foreground service keeping Companion reachable |
 | Unrestricted (battery usage) | 不受限制 | Android battery setting allowing background operation while screen is off |
-| Activity Lease | 活动租约 | Wake lock + Wi-Fi lock held only during active transfers and released 30 s after idle |
+| Activity Lease | 活动租约 | Reference-counted Assistant activity or a time-limited request for Android wake and Wi-Fi locks |
+| Endpoint snapshot | 端点快照 | A replacement list of connection addresses. An explicit empty list withdraws the previous addresses. |
+| Idle grace period | 空闲宽限期 | Delay before suspending background networking after activity ends |
 | Delay-Load | 延迟加载 | DLL import resolved only on first symbol call (such as `packet.dll`) |
 | Remembered phones | 记住的手机 | Persisted paired/known phone records in `devices.json` |
 | Reload apps | 重新获取应用 | App library action that re-fetches localized app titles and icons |

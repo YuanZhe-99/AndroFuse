@@ -93,6 +93,7 @@ type guiRuntime struct {
 	androidHost            *androidhost.Host
 	mcpServer              *mcp.Server
 	meshMgr                *mesh.Manager
+	meshChanges            map[string]chan struct{}         // serialized instance changes, guarded by coreMu
 	meshCfgs               map[string]mesh.Config           // the running networks by instance, with secrets and forwards, for handing one to a paired phone
 	assistantClient        *bridge.Client                   // optional custom/test bridge client
 	assistantArb           *arbitrator.Arbitrator           // duplicate-network arbitrator (3s disconnect debounce)
@@ -455,15 +456,24 @@ func (a *App) recoverStaleLeases(ctx context.Context, client *adb.Client, store 
 			byHash[d.DeviceHash] = d
 		}
 	}
+	// Once cleanup begins, hiding the launcher must not drop an unprocessed lease.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+	defer cancel()
 	for _, l := range stale {
+		if cleanup.Err() != nil {
+			return
+		}
 		dev, ok := byHash[l.DeviceHash]
 		if ok {
 			if l.ForwardPort > 0 {
-				_ = client.RemoveForward(ctx, dev.Serial, l.ForwardPort)
+				_ = client.RemoveForward(cleanup, dev.Serial, l.ForwardPort)
 			}
 			if l.Kind == lease.KindNativeDeX {
-				_ = dex.Recover(ctx, client, dev.Serial)
+				_ = dex.Recover(cleanup, client, dev.Serial)
 			}
+		}
+		if cleanup.Err() != nil {
+			return
 		}
 		_ = store.Release(l.SessionID)
 	}
@@ -611,27 +621,40 @@ func (a *App) connectWirelessFor(ctx context.Context, client *adb.Client, hardwa
 // on-demand Channel 3 LAN mDNS (_mygo._tcp.local.) services, deduplicating multi-transport
 // entries for the same physical device (`INV-02`).
 func (a *App) RefreshDevices() {
-	if a.isInstallingUpdate() {
-		return
-	}
-	a.refreshPeerDiscovery()
-	a.RefreshVMStatus()
+	a.scanDevices(context.Background(), true)
+}
+
+// scanDevices keeps automatic scans inside their observation lifetime.
+func (a *App) scanDevices(parent context.Context, async bool) {
 	a.mu.Lock()
-	if a.scanningDevices {
+	if a.scanningDevices || a.desktop.sleeping || a.quitting || a.update_.Installing || parent.Err() != nil {
 		a.mu.Unlock()
 		return
 	}
 	a.scanningDevices = true
+	parent, cancelScan := context.WithCancel(parent)
+	done := make(chan struct{})
+	a.desktop.scanCancel, a.desktop.scanDone = cancelScan, done
 	a.mu.Unlock()
+	a.refreshPeerDiscovery()
+	a.RefreshVMStatus()
 	a.update(func() {})
 
-	go func() {
+	scan := func() {
+		defer close(done)
+		defer cancelScan()
+		defer a.update(func() {
+			a.scanningDevices = false
+			a.desktop.scanCancel, a.desktop.scanDone = nil, nil
+		})
 		client, store, err := a.ensureADBAndLeases()
+		if parent.Err() != nil {
+			return
+		}
 		if err != nil {
 			if errors.Is(err, adb.ErrNotFound) {
 				shouldInstall := false
 				a.update(func() {
-					a.scanningDevices = false
 					a.adbMissing = true
 					a.deviceNotice = ""
 					if !a.adbInstalling && a.adbInstallErr == "" {
@@ -644,7 +667,6 @@ func (a *App) RefreshDevices() {
 				return
 			}
 			a.update(func() {
-				a.scanningDevices = false
 				a.deviceNotice = a.failed(L.FailDevices(), err)
 			})
 			return
@@ -653,7 +675,7 @@ func (a *App) RefreshDevices() {
 			a.adbMissing = false
 			a.adbInstallErr = ""
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 		defer cancel()
 
 		devs, dErr := client.Devices(ctx)
@@ -666,10 +688,13 @@ func (a *App) RefreshDevices() {
 				devs, dErr = client.Devices(ctx)
 			}
 		}
+		if parent.Err() != nil {
+			return
+		}
 		devs = dropDeadWireless(ctx, client, devs)
 
 		a.rt.coreMu.Lock()
-		if !a.rt.recoverRan && dErr == nil {
+		if !a.rt.recoverRan && dErr == nil && ctx.Err() == nil {
 			a.rt.recoverRan = true
 			a.recoverStaleLeases(ctx, client, store, devs)
 		}
@@ -679,6 +704,9 @@ func (a *App) RefreshDevices() {
 		probeErrs := make(map[string]string, len(devs))
 		dead := map[string]bool{}
 		for _, d := range devs {
+			if parent.Err() != nil {
+				return
+			}
 			if d.State != "device" {
 				continue
 			}
@@ -705,6 +733,9 @@ func (a *App) RefreshDevices() {
 		inspected := make([]DiscoveredDevice, 0, len(unified))
 		decodedIcons := make(map[string]*ui.Bitmap)
 		for _, u := range unified {
+			if parent.Err() != nil {
+				return
+			}
 			d := u.Primary
 			item := DiscoveredDevice{
 				HardwareHash: u.HardwareHash,
@@ -747,13 +778,15 @@ func (a *App) RefreshDevices() {
 			inspected = append(inspected, item)
 		}
 
+		if parent.Err() != nil {
+			return
+		}
 		a.rememberDevices(inspected, time.Now())
 		notice := ""
 		if dErr != nil {
 			notice = dErr.Error()
 		}
 		a.update(func() {
-			a.scanningDevices = false
 			a.devices = inspected
 			// A phone that is online again drops the last failure its card showed.
 			for _, d := range inspected {
@@ -774,7 +807,12 @@ func (a *App) RefreshDevices() {
 		a.followShortcut()
 		a.syncCompanions(inspected)
 		a.refreshTray()
-	}()
+	}
+	if async {
+		go scan()
+	} else {
+		scan()
+	}
 }
 
 // DisconnectWireless detaches an active wireless ADB target.
@@ -1204,6 +1242,7 @@ func (a *App) LaunchMiracastDeX() {
 func (a *App) addSession(sw *SessionWindow) {
 	a.mu.Lock()
 	a.sessions[sw.spec.ID] = sw
+	a.desktopChangedLocked()
 	if sw.spec.Mode == SessionModeApp && sw.spec.DeviceKey != "" && sw.spec.AppPackage != "" {
 		a.rememberLaunchLocked(sw.spec.DeviceKey, sw.spec.AppPackage)
 	}
@@ -1215,6 +1254,7 @@ func (a *App) addSession(sw *SessionWindow) {
 func (a *App) removeSession(id string) {
 	a.mu.Lock()
 	delete(a.sessions, id)
+	a.desktopChangedLocked()
 	a.undockLocked(id)
 	a.mu.Unlock()
 	go a.syncAssistantLease()
@@ -1230,15 +1270,33 @@ func (a *App) runOnMain(fn func()) {
 	}
 }
 
-// CloseAllSessions shuts everything down for quitting or an update: every session (releasing its
-// leases, INV-03), the core with its networks, the Companion link, the assistant and the VM.
-func (a *App) CloseAllSessions() {
-	a.CloseSessions()
-	a.rt.coreMu.Lock()
-	if a.rt.coreLib != nil {
-		a.rt.coreLib.Stop()
-		a.rt.coreLib = nil
+// CloseAllSessions releases session windows and their activity leases while preserving network ownership.
+func (a *App) CloseAllSessions() { a.CloseSessions() }
+
+// shutdownRuntime retires process-wide resources during quit or a binary update.
+func (a *App) shutdownRuntime() {
+	a.mu.Lock()
+	done := a.desktop.scanDone
+	if a.desktop.scanCancel != nil {
+		a.desktop.scanCancel()
 	}
+	for i := range a.remembered {
+		a.remembered[i].cancelHealthLocked()
+	}
+	a.mu.Unlock()
+	a.stopNetworkWorkers()
+	if done != nil {
+		<-done
+	}
+	a.CloseSessions()
+	a.stopTunnels()
+	a.stopAssistant()
+	a.rt.coreMu.Lock()
+	lib := a.rt.coreLib
+	a.rt.coreLib = nil
+	a.rt.meshMgr = nil
+	clear(a.rt.meshCfgs)
+	clear(a.rt.lastDelegated)
 	vmMgr := a.rt.vmMgr
 	aHost := a.rt.androidHost
 	mcpSrv := a.rt.mcpServer
@@ -1249,7 +1307,9 @@ func (a *App) CloseAllSessions() {
 		a.rt.micUplink = nil
 	}
 	a.rt.coreMu.Unlock()
-	a.stopAssistant()
+	if lib != nil {
+		lib.Stop()
+	}
 	if micCancel != nil {
 		micCancel()
 	}
@@ -1337,6 +1397,7 @@ func (a *App) EnableMCP() {
 		a.mcpNotice = ""
 		a.mcpStatus = st
 	}
+	a.desktopChangedLocked()
 	a.mu.Unlock()
 	a.runOnMain(func() {})
 }
@@ -1358,6 +1419,7 @@ func (a *App) EmergencyStopMCP() {
 		a.mcpNotice = ""
 	}
 	a.mcpStatus = srv.Status()
+	a.desktopChangedLocked()
 	a.mu.Unlock()
 	a.runOnMain(func() {})
 }
@@ -1847,36 +1909,43 @@ func (a *App) handoffOn() bool {
 	return !a.prefs.NoUSBHandoff
 }
 
-// watchDevices notices phones plugged in, unplugged or reconnected: every 2 s it lists adb's
-// targets (cheap), asks each wireless one to answer and closes it within ~3 s after two fast
-// misses (adb itself notices a phone that left Wi-Fi only minutes later), and scans fully when
-// that list changed; every 30 s it scans when a remembered phone with automatic reconnect is
-// offline, which tries to reconnect it.
+// watchDevices checks for transport changes and two consecutive wireless misses.
+// List failures back off from two to thirty seconds. Cancellation never counts as a miss.
 func (a *App) watchDevices(ctx context.Context) {
-	last := ""
-	tick := time.NewTicker(2 * time.Second)
+	a.scanDevices(ctx, false)
+	a.mu.Lock()
+	var known []adb.Device
+	for _, d := range a.devices {
+		known = append(known, d.Transports...)
+	}
+	a.mu.Unlock()
+	last := deviceListSignature(known)
+	tick := time.NewTimer(2 * time.Second)
 	defer tick.Stop()
-	n := 0
+	backoff := 2 * time.Second
+	nextReconnect := time.Now().Add(30 * time.Second)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		n++
-		if a.isInstallingUpdate() {
-			continue
+		if ctx.Err() != nil || a.isInstallingUpdate() {
+			return
 		}
 		client, _, err := a.ensureADBAndLeases()
+		var devs []adb.Device
+		if err == nil {
+			lctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			devs, err = client.Devices(lctx)
+			cancel()
+		}
 		if err != nil {
+			backoff = min(backoff*2, 30*time.Second)
+			tick.Reset(backoff)
 			continue
 		}
-		lctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		devs, err := client.Devices(lctx)
-		cancel()
-		if err != nil {
-			continue
-		}
+		backoff = 2 * time.Second
 		// adb keeps listing a wireless connection as "device" for minutes after the phone left
 		// Wi-Fi (for mobile data): probe each wireless one and close immediately on two quick misses.
 		dropped := false
@@ -1894,25 +1963,35 @@ func (a *App) watchDevices(ctx context.Context) {
 					break
 				}
 			}
-			if !ok {
+			if !ok && ctx.Err() == nil {
 				dctx, dcancel := context.WithTimeout(ctx, 2*time.Second)
 				_ = client.Disconnect(dctx, d.Serial)
 				dcancel()
 				dropped = true
 			}
 		}
-		var parts []string
-		for _, d := range devs {
-			parts = append(parts, d.Serial+"="+d.State)
-		}
-		slices.Sort(parts)
-		now := strings.Join(parts, ",")
+		now := deviceListSignature(devs)
 		changed := now != last
 		last = now
-		if changed || dropped || (n%15 == 0 && a.wantsReconnect(devs)) {
-			a.RefreshDevices()
+		reconnect := time.Now().After(nextReconnect)
+		if reconnect {
+			nextReconnect = time.Now().Add(30 * time.Second)
 		}
+		if changed || dropped || (reconnect && a.wantsReconnect(devs)) {
+			a.scanDevices(ctx, false)
+		}
+		tick.Reset(backoff)
 	}
+}
+
+// deviceListSignature ignores the order in which ADB reports transports.
+func deviceListSignature(devs []adb.Device) string {
+	parts := make([]string, 0, len(devs))
+	for _, d := range devs {
+		parts = append(parts, d.Serial+"="+d.State)
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, ",")
 }
 
 // fallbackToCompanion drops a dead wireless ADB target and immediately hands off to the paired

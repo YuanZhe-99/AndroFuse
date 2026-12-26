@@ -70,6 +70,43 @@ func (st *sharingState) stopNotifications() {
 // applySharingPermissions removes stale content as soon as a phone reports a revoked capability.
 func (a *App) applySharingPermissions(hash string, perms companion.Permissions) {
 	a.mu.Lock()
+	changed := a.applySharingPermissionsLocked(hash, perms)
+	a.mu.Unlock()
+	if changed {
+		a.refreshViews()
+	}
+}
+
+// applyHealthPermissions checks probe ownership and the pre-dial sharing snapshot at publication.
+// A newer share can supersede permissions without invalidating the phone's health observation.
+func (a *App) applyHealthPermissions(r RememberedDevice, h *companionHealthCheck, before sharingState, perms companion.Permissions) bool {
+	a.mu.Lock()
+	current := a.healthCurrentLocked(r, h)
+	st := a.sharing[r.HardwareHash]
+	changed := current && st.Generation == before.Generation && st.Revision == before.Revision && a.applySharingPermissionsLocked(r.HardwareHash, perms)
+	a.mu.Unlock()
+	if changed {
+		a.refreshViews()
+	}
+	return current
+}
+
+// applyRequestPermissions rejects a delayed handshake before it can cancel a replacement request.
+func (a *App) applyRequestPermissions(ctx context.Context, r RememberedDevice, generation uint64, perms companion.Permissions) bool {
+	a.mu.Lock()
+	hash := r.HardwareHash
+	live := ctx.Err() == nil && a.sharing[hash].Generation == generation && a.samePairingLocked(hash, *r.Companion)
+	changed := live && a.applySharingPermissionsLocked(hash, perms)
+	live = live && a.sharing[hash].Generation == generation && ctx.Err() == nil
+	a.mu.Unlock()
+	if changed {
+		a.refreshViews()
+	}
+	return live
+}
+
+// applySharingPermissionsLocked mutates sharing state under the caller's ownership check.
+func (a *App) applySharingPermissionsLocked(hash string, perms companion.Permissions) bool {
 	st, ok := a.sharing[hash]
 	changed := false
 	if ok {
@@ -100,10 +137,7 @@ func (a *App) applySharingPermissions(hash string, perms companion.Permissions) 
 			a.sharing[hash] = st
 		}
 	}
-	a.mu.Unlock()
-	if changed {
-		a.refreshViews()
-	}
+	return changed
 }
 
 // changeShare publishes an immutable copy to the target phone's views.
@@ -183,12 +217,10 @@ func (a *App) shareCall(hash, operation string, run func(context.Context, *compa
 					defer c.Close()
 					stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 					defer stop()
-					a.applySharingPermissions(hash, c.PeerInfo().Permissions)
-					a.mu.Lock()
-					live := a.sharing[hash].Generation == generation && ctx.Err() == nil
-					a.mu.Unlock()
-					if live {
+					if a.applyRequestPermissions(ctx, r, generation, c.PeerInfo().Permissions) {
 						apply, err = run(ctx, c)
+					} else {
+						err = context.Canceled
 					}
 				}
 			}

@@ -61,6 +61,9 @@ type Envelope struct {
 	Error   string          `json:"error,omitempty"`
 }
 
+// EndpointSnapshotVersion identifies full replacement lists. Missing lists carry no update.
+const EndpointSnapshotVersion = 1
+
 // AuthRequest authenticates a desktop client against the Companion server using the pairing token.
 type AuthRequest struct {
 	Token      string `json:"token"`
@@ -69,7 +72,8 @@ type AuthRequest struct {
 	// by which the phone keeps one pairing per computer.
 	ComputerID          string   `json:"computer_id,omitempty"`
 	NodeID              string   `json:"node_id,omitempty"`
-	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitzero"`
+	EndpointVersion     int      `json:"endpoint_version,omitempty"`
 	ProtocolVersion     int      `json:"protocol_version"`
 }
 
@@ -92,7 +96,8 @@ type AuthResponse struct {
 	MeshHost string `json:"mesh_host,omitempty"`
 	// AdvertisedEndpoints lists proxy-clean connectable host:port endpoints (LAN, .local,
 	// *.ts.net, *.et.net, *.mygo.internal) shared strictly after cryptographic authentication.
-	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitzero"`
+	EndpointVersion     int      `json:"endpoint_version,omitempty"`
 	Error               string   `json:"error,omitempty"`
 }
 
@@ -133,7 +138,8 @@ type DeviceStatus struct {
 	CompanionPort       int      `json:"companion_port,omitempty"`
 	StandbyRunning      bool     `json:"standby_running,omitempty"`
 	NodeID              string   `json:"node_id,omitempty"`
-	AdvertisedEndpoints []string `json:"advertised_endpoints,omitempty"`
+	AdvertisedEndpoints []string `json:"advertised_endpoints,omitzero"`
+	EndpointVersion     int      `json:"endpoint_version,omitempty"`
 	Timestamp           int64    `json:"timestamp"`
 }
 
@@ -351,7 +357,8 @@ type PairResponse struct {
 	SDKInt              int           `json:"sdk_int,omitempty"`
 	NodeID              string        `json:"node_id,omitempty"`
 	MeshHost            string        `json:"mesh_host,omitempty"`
-	AdvertisedEndpoints []string      `json:"advertised_endpoints,omitempty"`
+	AdvertisedEndpoints []string      `json:"advertised_endpoints,omitzero"`
+	EndpointVersion     int           `json:"endpoint_version,omitempty"`
 	Status              *DeviceStatus `json:"status,omitempty"`
 }
 

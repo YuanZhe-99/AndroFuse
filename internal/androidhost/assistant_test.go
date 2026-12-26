@@ -205,13 +205,15 @@ func TestUnifiedNodeIDHotUpdateAndLegacyPCUpgrade(t *testing.T) {
 	}
 
 	// Synced PC endpoints must strip sentinels/Fake-IPs/bare zones and survive reload cleanly.
-	h.noteComputerEndpoints(pcNode.Hex(), []string{
+	if !h.checkToken(companion.AuthRequest{Token: tok, NodeID: pcNode.Hex(), AdvertisedEndpoints: []string{
 		"192.168.1.44:35000",
 		"pc.tail1234.ts.net:35000",
 		"100.100.100.2:35000",
 		"198.18.0.1:35000",
 		"tail1234.ts.net:35000",
-	})
+	}}) {
+		t.Fatal("endpoint sync failed")
+	}
 	comps = h.Computers()
 	wantEps := []string{"192.168.1.44:35000", "pc.tail1234.ts.net:35000"}
 	if !slices.Equal(comps[0].AdvertisedEndpoints, wantEps) {
@@ -253,6 +255,7 @@ func TestAndroidHostAssistantArbitrationAndModeBInbound(t *testing.T) {
 
 	pubID := mesh.PublicNetID("family-net", "")
 	mockHub := newMockPhoneBridge(bridge.Status{
+		Capabilities: []string{bridge.CapabilityListenTCP},
 		Dataplane:    bridge.DataplaneAndroidUserspace,
 		CallerRouted: false,
 		Networks: []bridge.NetworkStatus{
@@ -401,6 +404,7 @@ func TestAndroidHostInboundForwardOnVPNExclusion(t *testing.T) {
 
 	mockHub := newMockPhoneBridge(bridge.Status{
 		Dataplane:    bridge.DataplaneAndroidVPN,
+		Capabilities: []string{bridge.CapabilityListenTCP},
 		CallerRouted: false,
 		Networks: []bridge.NetworkStatus{
 			{ID: "hub-ts", Name: "Tailnet", Kind: "tailscale", Connected: true, SelfIPv4: "100.88.2.9", PeerCount: 2},
@@ -451,6 +455,7 @@ func TestAndroidHostBackgroundPassiveInboundAndSuspend(t *testing.T) {
 	h.mu.Unlock()
 
 	mockHub := newMockPhoneBridge(bridge.Status{
+		Capabilities: []string{bridge.CapabilityListenTCP},
 		Dataplane:    bridge.DataplaneAndroidUserspace,
 		CallerRouted: false,
 		Networks: []bridge.NetworkStatus{

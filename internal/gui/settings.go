@@ -1056,19 +1056,7 @@ func (a *App) networkSettings(k tokens, rev *ui.Signal[uint64]) {
 
 		// 3. Summary & proxy-clean direct LAN addresses
 		dot, words := a.networkSummary(k)
-		up := 0
-		for _, n := range nets {
-			if views[n.ID].Status.Running || views[n.ID].Delegated {
-				up++
-			}
-		}
-		if ast.Enabled && ast.Available {
-			up += len(ast.SharedNetworks)
-		}
-		total := len(nets)
-		if ast.Enabled && ast.Available {
-			total += len(ast.SharedNetworks)
-		}
+		total, up := networkCounts(nets, views, ast)
 		section(k, "net-lan", L.NetDirectLANTitle(), nil, func() {
 			srow(k, "net-sum-row", true, iconMesh, words, L.NetSummaryCount(total, up), func() { statusDot(dot) })
 			srow(k, "net-lan-row", false, iconWifi, L.NetDirectLANTitle(), L.NetDirectLANSub(), func() {

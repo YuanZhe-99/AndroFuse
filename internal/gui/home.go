@@ -318,7 +318,33 @@ func (a *App) vmAction(key string, st vm.Status) {
 // background refreshes.
 func (a *App) connectAdvancedBody(k tokens, rev *ui.Signal[uint64]) {
 	ui.Column().Key("home-connect").Style(style.Width(style.Fill), style.Gap(gap)).Children(func() {
-		address := a.draft(&a.connect.Input)
+		a.mu.Lock()
+		address := ui.NewSignal(a.connect.Input)
+		a.mu.Unlock()
+		first := true
+		ui.Watch(address.Get, func(value, previous string) {
+			if first {
+				first = false
+				return
+			}
+			a.mu.Lock()
+			changed := a.connect.Phase != connectIdle || a.connect.Notice != ""
+			a.connect.Input = value
+			if changed {
+				a.resetConnectLocked()
+			}
+			a.mu.Unlock()
+			if changed {
+				a.refreshViews()
+			}
+		})
+		ui.OnCleanup(func() {
+			a.mu.Lock()
+			if a.connect.card == "" {
+				a.resetConnectLocked()
+			}
+			a.mu.Unlock()
+		})
 		ui.Row().Key("conn-row").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 			in := ui.TextInput(address)
 			in.Placeholder(L.ConnectPlaceholder()).Key("conn-input").Style(style.Grow(1), style.MinWidth(0))
@@ -1286,15 +1312,16 @@ func lastSeenWords(t time.Time) string {
 // networkPhone is an unpaired phone discovered via EasyTier MyGo (EasyTier / Tailscale),
 // a joined built-in EasyTier network, or direct LAN mDNS discovery (`peerdisc.Engine`).
 type networkPhone struct {
-	ViaAssistant bool   // true when discovered through EasyTier MyGo App Network Assistant
-	DirectLAN    bool   // true when discovered directly on local LAN (mDNS)
-	NodeID       string // canonical 16-hex NodeID (or legacy 8-hex id for built-in peers)
-	Port         uint16 // dynamic Companion TCP port (from Channel 1 Service.Port, Channel 2 hostname, or LAN SRV)
-	NetworkID    string // local network ID (`MeshNetwork.ID`) or hub network ID
-	Network      string // the network's shown name
-	NetworkKind  string // "easytier" | "tailscale" | "lan"
-	Peer         string // EasyTier hostname, the name it joined under (mesh.PhoneMeshHostname / mesh.Hostname)
-	Name         string // the name the phone gives itself
+	pairRoutes   []companionRoute // all discovery channels for this pairing target, before dialing
+	ViaAssistant bool             // true when discovered through EasyTier MyGo App Network Assistant
+	DirectLAN    bool             // true when discovered directly on local LAN (mDNS)
+	NodeID       string           // canonical 16-hex NodeID (or legacy 8-hex id for built-in peers)
+	Port         uint16           // dynamic Companion TCP port (from Channel 1 Service.Port, Channel 2 hostname, or LAN SRV)
+	NetworkID    string           // local network ID (`MeshNetwork.ID`) or hub network ID
+	Network      string           // the network's shown name
+	NetworkKind  string           // "easytier" | "tailscale" | "lan"
+	Peer         string           // EasyTier hostname, the name it joined under (mesh.PhoneMeshHostname / mesh.Hostname)
+	Name         string           // the name the phone gives itself
 	IPv4         string
 	ScopedDomain string   // optional overlay FQDN (e.g. phone.home.mygo.internal or *.ts.net)
 	Targets      []string // candidate host:port targets
@@ -1369,10 +1396,12 @@ func networkPhoneFromDiscovered(dp peerdisc.DiscoveredPeer, scopeNetID, scopeNet
 			latency = float64(primaryEp.RTTMs)
 		}
 	}
+	var pairRoutes []companionRoute
 	for _, ep := range dp.Endpoints {
 		if scopeNetID != "" && ep.NetworkID != scopeNetID {
 			continue
 		}
+		pairRoutes = appendPairEndpoint(pairRoutes, ep.Channel, ep.NetworkID, ep.Host, ep.Addr, int(ep.Port), devID)
 		if primaryChannel != "" && ep.Channel != primaryChannel {
 			continue
 		}
@@ -1415,6 +1444,7 @@ func networkPhoneFromDiscovered(dp peerdisc.DiscoveredPeer, scopeNetID, scopeNet
 		}
 	}
 	return networkPhone{
+		pairRoutes:   pairRoutes,
 		ViaAssistant: viaAssistant,
 		DirectLAN:    directLAN,
 		NodeID:       devID,

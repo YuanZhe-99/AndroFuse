@@ -21,7 +21,7 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 | `internal/core` | `androfuse_core` C ABI v6 的 `LoadLibraryEx` / `purego` 加载器、堆池化 FFI 输出槽位、零分配 `NV12Ring` 帧缓冲、`AudioPlayer` 与 `MicCapturer`。 |
 | `internal/localapi` | 同用户 `AF_UNIX` NDJSON 本地进程通信服务（`SIO_AF_UNIX_GETPEERPID` + Windows SID 对端身份校验），提供统一设备清单、租约回收与 `vm.*` 控制。 |
 | `internal/vm` | 按需下载的无头 Android 16 虚拟机配置与生命周期管理器（`%LOCALAPPDATA%\AndroFuse\vm`，ARM64 主机采用原生 `arm64-v8a`，x64 主机采用 `x86_64`）。 |
-| `internal/companion` | 桌面端与 Android 共用的 TLS 1.3 NDJSON 认证协议：会话绑定的 6 位 SAS 配对码（`ExportKeyingMaterial` + 乱序三选一确认，支持本地套接字、经核验的组网助手/覆盖网含 Android 非 VPN `ServeBridgeListener` 及私有局域网）、160 位令牌、认证后 `AdvertisedEndpoints` 地址自动交换、`mesh.join`、经校验的无线调试隧道、`daemon.open` / `daemon.ctrl` / `daemon.file` 增强协同串流、支持断点续传的 256 KiB 分片收件箱传输（`file.slice`）、SAF 只读共享文件夹浏览、会话级通知与内联回复及显式剪贴板同步。 |
+| `internal/companion` | 桌面端与 Android 共用的 TLS 1.3 NDJSON 认证协议：会话绑定的 6 位 SAS 配对码（`ExportKeyingMaterial` + 乱序三选一确认，支持本地套接字、经核验的组网助手/覆盖网含 Android 非 VPN `ServeBridgeConn` 及私有局域网）、160 位令牌、认证后 `AdvertisedEndpoints` 端点快照、`mesh.join`、经校验的无线调试隧道、`daemon.open` / `daemon.ctrl` / `daemon.file` 增强协同串流、支持断点续传的 256 KiB 分片收件箱传输（`file.slice`）、SAF 只读共享文件夹浏览、会话级通知与内联回复及显式剪贴板同步。 |
 | `internal/androidhost` | Android 伴侣宿主服务、`companion.json` 持久化配置、Keystore 密封身份与组网凭据、操作系统动态端口绑定（`endpoints.ListenDynamicTCP`）、统一 4×4 `NodeID` 运行期热更新（`OnNodeIDConverged`）、事件驱动 `bridge.Manager` 集成（`BackgroundPassiveInbound` / `BackgroundSuspend`、仅活跃传输期持有的 `"androfuse-stream"` 租约、模式 B `ListenInbound` 入站转发与 `arbitrator` 重复组网去重）、严格前台启用的通道三局域网 mDNS 广播（`_mygo._tcp.local.`）、sysfs 电池与温度探针、分级权限开关、`AndroFuseStandbyService` 待机协调、NSD `_adb-tls-*` 端口发现、本地 Binder 息屏窗口授权交接与三标签移动界面（主页、权限、安全）。 |
 | `internal/androidbridge` | 跨平台安全的 Go ↔ Kotlin 桥接层（`Power.kt`、`Daemon.kt`、`Sharing.kt`、`FolderPicker.kt`、`CompanionServices.kt`、`MyGoCertAllowlist.kt`、`MyGoIdentityProvider.kt`、`MyGoBridgeClient.kt`、`MyGoNetworkSnapshot.kt`）：统一 `NodeID` 共识提供者（`${applicationId}.mygo.netid`，含 10 分钟冷却缓存）、连接 EasyTier MyGo 的 Binder `Os.socketpair` 桥接（含 `attachLifecycle` 前后台回调、`wake()` 与空闲 `close()`）、`ConnectivityManager` 链路快照、后台待机前台服务、电池优化状态检测、传输期活动租约、NsdManager 服务发现、`AndroFuseDaemonProvider` UID 2000/0 Binder 接收与 `Os.socketpair` `ParcelFileDescriptor` 零拷贝接管（`net.FileConn`）、`NotificationListenerService` + `RemoteInput`、`ClipboardManager` 及 SAF 目录选择器。 |
 | `internal/androidcore` | 打包并加载 `libandrofuse_core.so`（由 `scripts/build-android-core.sh` 构建）、声明 EasyTier MyGo 发现所需的 Android `<queries>` 清单及提供 Android Keystore AES-GCM 密封（`Vault`）的 MyGo Kotlin 原生模块。 |
@@ -58,7 +58,17 @@ AndroFuse 由原生 GPU 渲染的 Windows 桌面应用、同用户无头引擎�
 
 ## 传输路由与故障恢复
 
-`UnifiedDevice` 通过 `ro.serialno` 硬件哈希并配合确定性统一 4×4 `NodeID` 将同一台物理设备的 USB ADB、加密 TLS Wi-Fi ADB（`_adb-tls-connect._tcp`）与伴侣通道合并为单一设备身份（首次跨网络配对的 `mesh:<devID>` 临时记录、旧版 8 位配对记录与已缓存图标均可在原地无损迁移升级，无需重新配对）。在无线组网层面，AndroFuse 采用基于操作系统动态空闲端口（`endpoints.ListenDynamicTCP`，优先复用已保存端口并在冲突时自动回退 `:0`）与统一设备发现（`peerdisc.Engine` + `landisc`）的三通道架构：（1）**EasyTier MyGo 应用组网助手**（PC 与 Android 端均默认经零轮询 `bridge.Manager` `OpWatch` 接入，按 4×4 `NodeID` 跨 EasyTier 与 Tailscale 网络解析手机，兼容内核 TUN 与用户态/Android 非 VPN `BridgeForwarder` / `ListenInbound` 共存模式，通过 `arbitrator` 带 3 秒断线防抖自动暂停重复的内置 EasyTier 实例，并在 Android 端按待机状态执行 `BackgroundPassiveInbound` / `BackgroundSuspend` 省电策略）；（2）**内置用户态 EasyTier**（`no_tun`，默认关闭，通过 `af-<16hex>-<4hexport>` 节点名通告动态端口）；（3）**直连 IP / 主机名 / URL**、严格前台启用的**通道三局域网 mDNS**（`_mygo._tcp.local.`）及认证后自动交换代理纯净的 `AdvertisedEndpoints`（涵盖 `LAN`、`.local`、`*.ts.net`、`*.et.net` 及已验证覆盖网 IP——即便本地启用了 EasyTier MyGo 仍照常广播，确保未安装 EasyTier MyGo 的独立 Tailscale/EasyTier 对端也能无缝直连）。路由优先级为 **USB** → 局域网 **TLS Wi-Fi ADB** → 已认证**伴侣通道**（当通道一/二/三实时通告的动态端口发生变化时，优先于旧缓存端口尝试实时动态端口，且在候选路由尚未试尽前绝不因旧端口证书指纹不匹配而提前中止）。
+精确的对端地址或覆盖网专用域名可用于识别助手路径。仅与虚拟接口处在同一网段不足以证明归属。重连时先在每张网络上各试一个候选，再尝试其他别名。手填地址匹配时保留其原有网络范围和优先级。码流参数由实际通过认证的路径决定。路由或权限回执仅在对应的加入或共享请求仍有效时更新桌面状态。
+
+手机可以区分连续切换的两张 Wi-Fi 网络，按顺序过滤重复及迟到的默认网络回调。停止或挂起请求优先于排队中的重新绑定操作。
+
+`UnifiedDevice` 按硬件身份合并 USB、加密 Wi-Fi ADB 和伴侣路径。跨网络配对可先创建临时记录，合并前须核对各身份别名与固定证书。设备选择依次优先使用 USB、加密 Wi-Fi ADB、伴侣。
+
+桌面 GUI 负责设备发现、订阅组网助手状态、管理内置 EasyTier 实例和检查伴侣健康状态。桌面主动连接伴侣，`desktopServiceReg` 返回 nil，并发送空端点快照。本地转发和组网传输端口另有用途。单独启动的守护进程不接管这些 GUI 任务。主窗口关闭到托盘后，GUI 仍在运行。桌面助手以前台模式启动，仅隐藏窗口不会暂停订阅。
+
+- **发现与健康检查**。组网助手、内置网络和局域网 mDNS 提供候选路径。开启自动重连后，已记住的手机即使只剩发现路径或过滤后的缓存端点，也可接受探测。同一配对的重复检查会合并。路径变化可替换旧探测，仅 RTT 变化不会触发新的拓扑检查。迟到的失败不会覆盖更新的健康状态。即使设备数量不变，服务、角色或地址变化也可刷新界面。
+- **桌面生命周期**。会话窗口共享组网助手活动租约。通过托盘关闭全部会话后，设备发现和已加入的网络继续运行。用户每次加入或退出都会更新对应网络的代次，防止迟到的仲裁结果恢复已取消的加入操作。退出应用或替换程序文件时，先取消并等待网络任务结束，再关闭会话与隧道、停止助手并释放核心资源。设置和托盘均显示网络接管状态。汇总时每个已连接的共享网络只计一次，跳过已加入且由该网络接管的配置。
+- **手机生命周期**。服务注册、内置组网手机主机名和前台局域网通告都取用运行中的 TLS 监听端口。保存的端口仅供下次优先尝试绑定。助手接管要求网络身份匹配、服务已注册，且具备系统入站路由或受支持且正常的虚拟监听。仅尝试旧版入站接口不足以证明可接管。切网时手机重新评估当前状态，并忽略已停止监听的回调。
 
 配对过程本身绝不改动用户的无线调试开关状态。仅当用户在桌面端主动开启默认关闭的**增强 Wi-Fi 安全性**设置时，桌面端才会在确认存在独立于 ADB 转发的已认证局域网或跨网络伴侣路由、已连接协议 5 守护进程且当前无活跃无线会话/配对/传输的前提下，请求手机关闭无线调试；关闭该设置绝不会反向开启手机调试功能。
 

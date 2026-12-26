@@ -5,7 +5,6 @@ package androidbridge
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"slices"
 	"sync"
@@ -21,8 +20,34 @@ var (
 	netInitMu   sync.Mutex
 	netInitDone bool
 	netStopFn   func()
+	netOwner    *bridgeRegistration
 	nodeCBs     []func(nodeid.NodeID)
 )
+
+// bridgeRegistration owns dial admission for one installation of the platform hooks.
+type bridgeRegistration struct {
+	awake chan struct{}
+}
+
+// dial passes the remaining budget to Kotlin and drains the reply even if Go stops waiting.
+func (owner *bridgeRegistration) dial(ctx context.Context) (net.Conn, error) {
+	netInitMu.Lock()
+	if netOwner != owner {
+		netInitMu.Unlock()
+		return nil, bridge.ErrUnavailable
+	}
+	awake := owner.awake
+	netInitMu.Unlock()
+	return dialBridgeFD(ctx, awake, func(ms int64) (net.Conn, error) {
+		fd := -1
+		// NativePlugin.Call discards the reply on context cancellation. Only the
+		// bounded drain worker may wait here since a successful reply owns an FD.
+		if err := power.Call(context.Background(), "openBridgeFd", map[string]int64{"timeoutMs": ms}, &fd); err != nil {
+			return nil, err
+		}
+		return netandroidbridge.ConnFromFD(fd, "androfuse-mygo-bridge")
+	}, func() { _ = callPower("closeBridge", nil) })
+}
 
 func resolveAndroidNodeID() (nodeid.NodeID, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -50,18 +75,9 @@ func initMyGoNetworkPlatform(onNodeIDChanged func(nodeid.NodeID)) func() {
 
 	nodeid.RegisterAndroidProvider(resolveAndroidNodeID)
 
-	bridge.RegisterPlatformDialer(func(ctx context.Context) (net.Conn, error) {
-		dctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		defer cancel()
-		var fd int
-		if err := power.Call(dctx, "openBridgeFd", map[string]int64{"timeoutMs": 3000}, &fd); err != nil {
-			return nil, err
-		}
-		if fd < 0 {
-			return nil, errors.New("androidbridge: invalid bridge socketpair FD")
-		}
-		return netandroidbridge.ConnFromFD(fd, "androfuse-mygo-bridge")
-	})
+	owner := &bridgeRegistration{awake: make(chan struct{})}
+	netOwner = owner
+	bridge.RegisterPlatformDialer(owner.dial)
 
 	netaddr.RegisterInterfaceProvider(func() ([]netaddr.InterfaceSnapshot, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -96,15 +112,32 @@ func initMyGoNetworkPlatform(onNodeIDChanged func(nodeid.NodeID)) func() {
 		}
 	})
 
-	_ = callPower("initMyGoNetwork", nil)
 	netStopFn = func() {
+		netInitMu.Lock()
+		if netOwner != owner {
+			netInitMu.Unlock()
+			return
+		}
+		active := owner.awake != nil
+		if active {
+			bridgeClosing.Add(1)
+			defer bridgeClosing.Add(-1)
+			close(owner.awake)
+		}
+		netOwner, netStopFn, nodeCBs = nil, nil, nil
+		netInitDone = false
+		bridge.RegisterPlatformDialer(nil)
+		netInitMu.Unlock()
 		if off != nil {
 			off()
 		}
-		_ = callPower("closeBridge", nil)
+		if active {
+			_ = callPower("closeBridge", nil)
+		}
 	}
 	stop := netStopFn
 	netInitMu.Unlock()
+	_ = callPower("initMyGoNetwork", nil)
 	return stop
 }
 
@@ -142,9 +175,26 @@ func watchForegroundPlatform(fn func(bool)) func() {
 }
 
 func closeBridgePlatform() {
+	netInitMu.Lock()
+	if netOwner == nil || netOwner.awake == nil {
+		netInitMu.Unlock()
+		return
+	}
+	bridgeClosing.Add(1)
+	defer bridgeClosing.Add(-1)
+	close(netOwner.awake)
+	netOwner.awake = nil
+	netInitMu.Unlock()
 	_ = callPower("closeBridge", nil)
 }
 
 func wakeBridgePlatform() {
+	netInitMu.Lock()
+	if netOwner == nil || netOwner.awake != nil {
+		netInitMu.Unlock()
+		return
+	}
+	netOwner.awake = make(chan struct{})
+	netInitMu.Unlock()
 	_ = callPower("wakeBridge", nil)
 }

@@ -113,6 +113,13 @@ type App struct {
 	themeIndex     int
 	langIndex      int
 	quitting       bool
+	networkCancel  context.CancelFunc
+	networkWorkers sync.WaitGroup
+	networkLife    sync.Mutex
+	desktop        desktopLifetime
+	routeChanges   sync.Mutex
+	discoverySeq   uint64
+	meshEpoch      map[string]uint64
 	toastMsg       string
 	cardWork       map[string]cardWork // per phone card: what runs, or why it failed (setCardWork)
 	// compInstalled is what the last check found of each phone's Companion (syncCompanion).
@@ -320,16 +327,9 @@ func (a *App) startForOS(goos string) {
 	companion.SetClient(a.deviceID(), host)
 	companion.SetLocalEndpointsProvider(a.advertisedLocalEndpoints)
 	a.RefreshDiagnostics()
-	a.RefreshDevices()
 	a.RefreshVMStatus()
-	go func() {
-		a.startAssistantManager()
-		a.resumeNetworks()
-	}()
-	go a.pollNetworks(context.Background())
-	go a.pollCompanionHealth(context.Background())
-	go a.updateLoop(context.Background())
-	go a.watchDevices(context.Background())
+	a.observeDesktopPower()
+	a.startNetworkWorkers()
 }
 
 // Focus creates (when closed to tray) or raises the main application window.
@@ -345,6 +345,9 @@ func (a *App) Focus() {
 		a.refreshViews()
 	}
 	w.Show()
+	if w.IsMinimized() {
+		w.Restore()
+	}
 	w.Focus()
 }
 
@@ -362,6 +365,10 @@ func (a *App) RefreshChrome() {
 // Quit tears down active streaming sessions and tunnels and exits cleanly (INV-03).
 func (a *App) Quit() {
 	a.mu.Lock()
+	if a.quitting {
+		a.mu.Unlock()
+		return
+	}
 	a.quitting = true
 	for _, st := range a.sharing {
 		st.stopRequest()
@@ -374,9 +381,7 @@ func (a *App) Quit() {
 		a.shortcutExpiry.Stop()
 	}
 	a.mu.Unlock()
-	a.CloseAllSessions()
-	a.stopTunnels()
-	a.stopAssistant()
+	a.shutdownRuntime()
 	mygo.App.Quit()
 }
 
@@ -428,6 +433,9 @@ func (a *App) openMainWindow(hidden bool) *mygo.Window {
 		opts.Vibrancy = mygo.VibrancyMica
 	}
 	w := mygo.NewWindow(opts)
+	if runtime.GOOS != "android" {
+		a.observeDesktopWindow(w)
+	}
 	if runtime.GOOS == "windows" {
 		w.OnFileDrop(func(e *mygo.FileDropEvent) { a.stageFiles(e.Paths) })
 	}
@@ -467,6 +475,7 @@ func (a *App) openMainWindow(hidden bool) *mygo.Window {
 func (a *App) update(fn func()) {
 	a.mu.Lock()
 	fn()
+	a.desktopChangedLocked()
 	a.mu.Unlock()
 	a.refreshViews()
 }

@@ -7,7 +7,7 @@
 | 项目 | 版本 / 标签 | 许可证 | 语言 | 核心复用 / 技术参考价值 | 已知边界与架构说明 |
 |---|---|---|---|---|---|
 | `egoist/mygo` | `v1.0.0-beta.15` | MIT | Go | 原生 Direct3D 11 保留式界面（`package ui`）、`ui.Bitmap.UpdateYUV` NV12 GPU 着色器、`mygo_nowebview`、`//mygo:native` Kotlin Android 集成 | 桌面与移动视图采用窗口级响应式信号及零 cgo Windows 构建 |
-| `YuanZhe-99/MyGo-UI` 与 `MyGo-Helper` | `v0.1.1` / `v0.1.0` | MIT | Go | 桌面外壳框架、托盘快捷面板辅助组件、响应式绑定、`os.Root` 作用域原子写入与有界文件读取 | 在同系列 MyGo 桌面与移动应用间共享通用模块 |
+| `YuanZhe-99/MyGo-UI` 与 `MyGo-Helper` | `v0.2.0` / `v0.1.2` | MIT | Go | 桌面外壳框架、托盘快捷面板辅助组件、响应式绑定、`os.Root` 作用域原子写入与有界文件读取 | 在同系列 MyGo 桌面与移动应用间共享通用模块 |
 | `YuanZhe-99/Kyokai` | `v0.8.1`（`01321d7`） | AGPL-3.0-only | Go + Rust + Kotlin | 桌面与 Android 同仓工程结构、`LoadLibraryEx`/`purego` C-ABI 加载模式、`tools/checkdocs`、`tools/icon`、Ed25519 辅助包签名 | 同一作者项目；AndroFuse 采用 `GPL-3.0-only`，未复制任何 AGPL 第三方代码 |
 | `Genymobile/scrcpy` | `v5.0.1` | Apache-2.0 | C / Java | `scrcpy-server-v5.0.1` 线协议帧、`--new-display`、`--flex-display`、`--start-app`、`/dev/uhid` HID 键鼠、原始 PCM 音频，以及 `server/appdisplay` 的基础 Java 源码 | 原版 `--new-display` 在 One UI 上不含完整 Samsung DeX 任务栏/最近任务，且在 Android 17 上未绑定 `VirtualDeviceManager` 设备时会落入共享的 `DisplayGroup 0` |
 | `EasyTier/EasyTier` | `v2.7.2`（`2d5d1c9`） | LGPL-3.0 | Rust | 经 `easytier-ffi` 内嵌的用户态（`no_tun`）组网引擎（`run_network_instance`、`delete_network_instance`、`collect_network_infos`、`parse_config`）；支持 `[network_identity]`、`[[peer]]`、`[[port_forward]]` 及 `[flags] no_tun` + `enable_kcp_proxy` | 全程不安装 TUN 驱动、不占用 Android `VpnService`，仅使用本机回环端口转发 |

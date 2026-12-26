@@ -370,6 +370,7 @@ func TestOnNetworkChangedDebounce(t *testing.T) {
 	h := New(t.TempDir(), nil)
 	var rebinds atomic.Int32
 	h.mu.Lock()
+	h.running = true
 	h.cfg.Mesh = &MeshSettings{NetworkName: "test-mesh"}
 	h.meshRebindDelay = 40 * time.Millisecond
 	h.onMeshRebind = func() { rebinds.Add(1) }

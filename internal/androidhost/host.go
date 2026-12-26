@@ -28,6 +28,7 @@ import (
 	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
 	"github.com/YuanZhe-99/MyGo-Network/landisc"
+	"github.com/YuanZhe-99/MyGo-Network/orchestrator"
 	"github.com/YuanZhe-99/MyGo-UI/tray"
 	"github.com/egoist/mygo/ui"
 )
@@ -83,6 +84,7 @@ type Config struct {
 	Token           string                `json:"token"`
 	Permissions     companion.Permissions `json:"permissions"`
 	WirelessADBPort int                   `json:"wireless_adb_port,omitempty"`
+	ManualADBPort   bool                  `json:"manual_adb_port,omitempty"`
 	// Standby keeps the Companion reachable in the background through a minimum-importance
 	// foreground service; on by default (StandbyDefault), because Samsung and other OEMs freeze a
 	// backgrounded Companion, which then stops answering and leaves its streams open.
@@ -116,7 +118,15 @@ type Host struct {
 	onChange func()
 	views    hostViews
 
-	srvOpMu              sync.Mutex
+	srvOpMu                             sync.Mutex
+	lanMu, powerMu, widgetMu            sync.Mutex
+	endpointSeq, probeSeq, assistantSeq uint64
+	manualProbe                         bool
+	bridgePolicyMu                      sync.Mutex
+	streamCtx                           context.Context
+	stopRenewal                         context.CancelFunc
+	serveDone                           chan struct{}
+
 	mu                   sync.Mutex
 	cfg                  Config
 	srv                  *companion.Server
@@ -151,10 +161,11 @@ type Host struct {
 	renaming, renameText string
 	// langIndex is the language control's choice (-1 until first drawn), and getLang/setLang reach
 	// the app's saved language (SetLanguageHooks).
-	langIndex int
-	getLang   func() string
-	setLang   func(string)
-	mesh      meshRuntime
+	langIndex     int
+	getLang       func() string
+	setLang       func(string)
+	mesh          meshRuntime
+	meshWatchDone chan struct{}
 	// Debounce timer for rebinding EasyTier mesh when the active Android network switches (e.g. 5G <-> Wi-Fi).
 	meshRebindTimer *time.Timer
 	meshRebindDelay time.Duration
@@ -240,6 +251,7 @@ func (h *Host) loadConfig() {
 	if err := json.Unmarshal(raw, &c); err == nil {
 		for i := range c.Computers {
 			c.Computers[i].AdvertisedEndpoints = mesh.SanitizeCachedEndpoints(c.Computers[i].AdvertisedEndpoints)
+			c.Computers[i].expireEndpoints(time.Now())
 		}
 		h.cfg = c
 	}
@@ -281,9 +293,18 @@ func (h *Host) notify() {
 // that `adb forward` reaches.
 // Side effects: persists a newly allocated ListenPort and registers it via bridge.Manager.
 func (h *Host) StartServer() error {
+	return h.startServer(false)
+}
+
+// startServer rechecks automatic startup intent after any queued stop has completed.
+func (h *Host) startServer(automatic bool) error {
 	h.srvOpMu.Lock()
 	defer h.srvOpMu.Unlock()
 	h.mu.Lock()
+	if automatic && (h.cfg.Stopped || len(h.cfg.Computers) == 0 && h.cfg.Mesh == nil) {
+		h.mu.Unlock()
+		return nil
+	}
 	if h.running && h.srv != nil {
 		h.mu.Unlock()
 		return nil
@@ -292,6 +313,7 @@ func (h *Host) StartServer() error {
 	tok := h.cfg.Token
 	h.mu.Unlock()
 
+	ctx, cancel := context.WithCancel(context.Background())
 	_, model, rel, sdk := deviceIdentity()
 	srv, err := companion.NewServer(tok, model, rel, sdk, companion.Handler{
 		Identity:            h.identity(),
@@ -299,7 +321,6 @@ func (h *Host) StartServer() error {
 		MeshHost:            h.meshHost,
 		IsTrustedPairPeer:   h.isAssistantPeerAddr,
 		AdvertisedEndpoints: h.AdvertisedEndpoints,
-		OnPeerEndpoints:     h.noteComputerEndpoints,
 		GetIdentity: func() (string, string, string) {
 			name, maker, brand, _, _, _ := deviceDetails()
 			return name, maker, brand
@@ -326,8 +347,7 @@ func (h *Host) StartServer() error {
 			return apps, nil
 		},
 		OnDaemonStream: func(req companion.DaemonStreamRequest) (companion.DaemonStream, error) {
-			androidbridge.TouchActive()
-			releaseActivity := h.acquireStreamActivity()
+			releaseActivity := h.streamActivity(ctx)
 			h.mu.Lock()
 			proto := h.daemonProto
 			h.mu.Unlock()
@@ -366,20 +386,7 @@ func (h *Host) StartServer() error {
 				releaseActivity()
 				return companion.DaemonStream{}, err
 			}
-			stopTouch := make(chan struct{})
 			var closeOnce sync.Once
-			go func() {
-				tick := time.NewTicker(20 * time.Second)
-				defer tick.Stop()
-				for {
-					select {
-					case <-stopTouch:
-						return
-					case <-tick.C:
-						androidbridge.TouchActive()
-					}
-				}
-			}()
 			h.mu.Lock()
 			h.appendAuditLocked("uid=2000 daemon opened session " + ds.SessionID)
 			h.mu.Unlock()
@@ -395,10 +402,9 @@ func (h *Host) StartServer() error {
 				DexToken:   ds.DexToken,
 				Close: func() {
 					closeOnce.Do(func() {
-						close(stopTouch)
 						releaseActivity()
+						androidbridge.CloseDaemonSession(ds.SessionID)
 					})
-					androidbridge.CloseDaemonSession(ds.SessionID)
 				},
 			}, nil
 		},
@@ -425,7 +431,7 @@ func (h *Host) StartServer() error {
 			return off
 		},
 		OnDaemonFile: func(req companion.DaemonFileRequest, r io.Reader) error {
-			releaseActivity := h.acquireStreamActivity()
+			releaseActivity := h.streamActivity(ctx)
 			defer releaseActivity()
 			return h.sendDaemonFile(req, r)
 		},
@@ -437,7 +443,7 @@ func (h *Host) StartServer() error {
 			if port > 0 && pairAllowed > 0 && port == pairAllowed {
 				// `_adb-tls-pairing._tcp` uses direct TLS+SPAKE2+ without ADB CNXN, so check that
 				// this port matches the live non-expired NsdManager advertisement and responds on loopback (`INV-07`).
-				releaseActivity := h.acquireStreamActivity()
+				releaseActivity := h.streamActivity(ctx)
 				c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 3*time.Second)
 				if err != nil {
 					releaseActivity()
@@ -462,7 +468,7 @@ func (h *Host) StartServer() error {
 			if ans, err := probeLocalADB(port); ans != adb.AnswerTLS {
 				return nil, fmt.Errorf("Wireless debugging does not answer on port %d: %v", port, err)
 			}
-			releaseActivity := h.acquireStreamActivity()
+			releaseActivity := h.streamActivity(ctx)
 			c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 3*time.Second)
 			if err != nil {
 				releaseActivity()
@@ -500,7 +506,7 @@ func (h *Host) StartServer() error {
 			if err := androidbridge.SharedContent("writeClipboard", msg, nil); err != nil {
 				return err
 			}
-			androidbridge.TouchActive()
+			h.touchActive(ctx)
 			h.mu.Lock()
 			h.appendAuditLocked(fmt.Sprintf("clipboard synced (%d chars)", len(msg.Text)))
 			h.mu.Unlock()
@@ -530,8 +536,7 @@ func (h *Host) StartServer() error {
 			return companion.AppContinuityResponse{OK: true, Package: pkg, Message: "ok"}, nil
 		},
 		OnFilePush: func(name string, data []byte, shaHex string) (companion.FilePushResponse, error) {
-			androidbridge.TouchActive()
-			releaseActivity := h.acquireStreamActivity()
+			releaseActivity := h.streamActivity(ctx)
 			defer releaseActivity()
 			inbox := filepath.Join(h.stateDir, "inbox")
 			if err := os.MkdirAll(inbox, 0o700); err != nil {
@@ -573,7 +578,7 @@ func (h *Host) StartServer() error {
 		CheckToken:    h.checkToken,
 		OnMeshJoin:    h.JoinMesh,
 		OnMediaFrame: func(req companion.MediaFrameRequest) (companion.MediaFrameResponse, error) {
-			androidbridge.TouchActive()
+			h.touchActive(ctx)
 			rawLen := len(req.DataBase64) * 3 / 4
 			h.mu.Lock()
 			h.receiveBytes += int64(rawLen)
@@ -584,6 +589,7 @@ func (h *Host) StartServer() error {
 		},
 	})
 	if err != nil {
+		cancel()
 		h.mu.Lock()
 		h.lastErr = err.Error()
 		h.mu.Unlock()
@@ -599,6 +605,7 @@ func (h *Host) StartServer() error {
 		err = srv.Listen(localSocketAddr)
 	}
 	if err != nil {
+		cancel()
 		_ = srv.Close()
 		h.mu.Lock()
 		h.lastErr = err.Error()
@@ -607,12 +614,21 @@ func (h *Host) StartServer() error {
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
 	h.mu.Lock()
 	h.srv = srv
 	h.srvCtx = ctx
 	h.cancelSrv = cancel
+	serveDone := make(chan struct{})
+	h.serveDone = serveDone
 	h.running = true
+	h.network = ""
+	h.mesh.eval = arbitrator.Evaluation{}
+	if h.mesh.owner == nil {
+		h.mesh.owner = orchestrator.New(h.runMesh)
+	}
+	h.mesh.changed = make(chan struct{})
+	h.meshWatchDone = make(chan struct{})
+	go h.watchMesh(ctx, h.mesh.owner, h.meshWatchDone)
 	h.lastErr = ""
 	if h.cfg.Stopped {
 		h.cfg.Stopped = false
@@ -622,32 +638,27 @@ func (h *Host) StartServer() error {
 		h.cfg.ListenPort = port
 		h.saveConfigLocked()
 	}
-	wPort := h.cfg.WirelessADBPort
 	standby := h.cfg.Standby
-	h.appendAuditLocked("TLS 1.3 companion listening on " + srv.Addr())
+	h.appendAuditLocked("TLS 1.3 companion listening")
 	h.mu.Unlock()
 	h.applyStandby(standby)
-	stopNet := androidbridge.WatchNetwork(h.onNetworkChanged)
-	// The Wireless debugging port is found automatically (NsdManager); the phone's user no longer
-	// types it. A port is kept only once it answers as Wireless debugging (SaveWirelessADBPort).
+	stopNet := androidbridge.WatchNetwork(func(kind string) { h.networkChanged(ctx, kind) })
+	// Discovery cannot override an explicit choice and requires a local TLS response.
 	stopADB := androidbridge.WatchWirelessDebugging(func(port int) {
-		if port > 0 {
-			h.SaveWirelessADBPort(port)
-			return
-		}
-		h.SetWirelessADBPort(0)
-		h.notify()
+		h.observeWirelessPort(ctx, port)
 	})
 	stopADBPair := androidbridge.WatchWirelessPairing(func(port int) {
-		h.SetWirelessADBPairPort(port)
+		h.setPairPort(ctx, port)
 	})
 	stopDaemon := androidbridge.WatchDaemon(func(st androidbridge.DaemonStatus) {
-		h.updateDaemonStatus(st)
+		h.observeDaemon(ctx, st)
 	})
 	go func() {
 		if sum := androidbridge.APKHash(); sum != "" {
 			h.mu.Lock()
-			h.apkHash = sum
+			if h.srvCtx == ctx {
+				h.apkHash = sum
+			}
 			h.mu.Unlock()
 		}
 	}()
@@ -657,34 +668,48 @@ func (h *Host) StartServer() error {
 	h.mu.Unlock()
 	h.startAssistantManager()
 	h.syncLANAdvertising()
-	go h.resumeMesh()
-	androidbridge.SyncCompanionWidget(true, wPort, readDeviceTelemetry().BatteryPct)
+	go h.prepareMesh(ctx)
+	h.syncWidget()
 	h.notify()
 
 	go func() {
-		_ = srv.Serve(ctx)
-		h.mu.Lock()
-		if h.srv == srv {
-			h.running = false
-			h.srv = nil
-			h.srvCtx = nil
-			h.windowConsent = ""
-		}
-		h.mu.Unlock()
-		androidbridge.SyncCompanionWidget(false, 0, readDeviceTelemetry().BatteryPct)
-		h.notify()
+		err := srv.Serve(ctx)
+		close(serveDone)
+		h.finishServer(srv, err)
 	}()
 	return nil
 }
 
 // StopServer shuts down the active TLS 1.3 Companion listener cleanly.
 func (h *Host) StopServer() error {
+	return h.finishServer(nil, nil)
+}
+
+// finishServer retires only the owning listener and serializes cleanup with the next start.
+func (h *Host) finishServer(expected *companion.Server, cause error) error {
 	h.srvOpMu.Lock()
 	defer h.srvOpMu.Unlock()
+	return h.retireServer(expected, cause)
+}
+
+// retireServer runs with srvOpMu held so user intent and physical shutdown stay ordered.
+func (h *Host) retireServer(expected *companion.Server, cause error) error {
 	h.mu.Lock()
 	srv := h.srv
+	if expected != nil && srv != expected || !h.running && srv == nil {
+		h.mu.Unlock()
+		return nil
+	}
+	if cause != nil {
+		h.lastErr = cause.Error()
+	}
 	cancel := h.cancelSrv
+	if cancel != nil {
+		cancel()
+	}
 	h.srv = nil
+	serveDone := h.serveDone
+	h.serveDone = nil
 	h.srvCtx = nil
 	h.cancelSrv = nil
 	h.running = false
@@ -693,7 +718,6 @@ func (h *Host) StopServer() error {
 		h.pair.answer <- false
 		h.pair = nil
 	}
-	wPort := h.cfg.WirelessADBPort
 	if srv != nil {
 		h.appendAuditLocked("companion server stopped")
 	}
@@ -709,28 +733,94 @@ func (h *Host) StopServer() error {
 		h.standaloneSuspend.Stop()
 		h.standaloneSuspend = nil
 	}
-	meshMgr := h.mesh.mgr
+	h.probeSeq++
+	h.manualProbe = false
+	h.mesh.path++
+	h.mesh.active = 0
+	h.endRenewalLocked()
+	h.mesh.pending = false
+	h.mesh.eval = arbitrator.Evaluation{}
+	h.applyMeshLocked()
+	owner, done := h.mesh.owner, h.meshWatchDone
+	h.meshWatchDone = nil
+	if h.mesh.changed != nil {
+		close(h.mesh.changed)
+		h.mesh.changed = nil
+	}
 	h.mu.Unlock()
 	h.stopAssistantManager()
 	h.closeLANAdvertising()
-	if meshMgr != nil {
-		_ = meshMgr.Stop("")
-	}
 	if stopNet != nil {
 		stopNet()
 	}
+	h.powerMu.Lock()
 	androidbridge.ReleaseActive()
+	h.powerMu.Unlock()
 	h.applyStandby(false)
-	if cancel != nil {
-		cancel()
-	}
+	var err error
 	if srv != nil {
-		_ = srv.Close()
+		err = srv.Close()
 	}
-	go androidbridge.SharedContent("clearFolder", nil, nil)
-	androidbridge.SyncCompanionWidget(false, wPort, readDeviceTelemetry().BatteryPct)
+	if serveDone != nil {
+		<-serveDone
+	}
+	if done != nil {
+		<-done
+	}
+	if owner != nil {
+		err = errors.Join(err, drainMesh(owner))
+	}
+	_ = androidbridge.SharedContent("clearFolder", nil, nil)
+	h.syncWidget()
+	if err != nil {
+		h.mu.Lock()
+		h.lastErr = errors.Join(cause, err).Error()
+		h.mu.Unlock()
+	}
 	h.notify()
-	return nil
+	return err
+}
+
+// touchActive serializes renewal with final release, outside the host state lock.
+func (h *Host) touchActive(ctx context.Context) {
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
+	if ctx.Err() == nil {
+		androidbridge.TouchActive()
+	}
+}
+
+// renewStreams shares one renewal clock across overlapping media, file and tunnel sessions.
+func (h *Host) renewStreams(ctx context.Context) {
+	tick := time.NewTicker(20 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			h.touchActive(ctx)
+		}
+	}
+}
+
+// endRenewalLocked cancels queued ticks before the final platform release.
+func (h *Host) endRenewalLocked() {
+	if h.stopRenewal != nil {
+		h.stopRenewal()
+		h.stopRenewal = nil
+		h.streamCtx = nil
+	}
+}
+
+// syncWidget serializes platform writes and reads the current listener state at dispatch.
+func (h *Host) syncWidget() {
+	h.widgetMu.Lock()
+	defer h.widgetMu.Unlock()
+	h.mu.Lock()
+	running, port := h.running, h.cfg.WirelessADBPort
+	h.mu.Unlock()
+	androidbridge.SyncCompanionWidget(running, port, readDeviceTelemetry().BatteryPct)
 }
 
 // Running reports whether the TLS Companion listener is currently active.
@@ -768,6 +858,19 @@ func (h *Host) ListenPortLocked() int {
 		}
 	}
 	return h.cfg.ListenPort
+}
+
+// servicePortLocked excludes saved preferences and closed listeners from service advertisements.
+func (h *Host) servicePortLocked() int {
+	if !h.running || h.srv == nil || h.network == "none" {
+		return 0
+	}
+	_, raw, err := net.SplitHostPort(h.srv.Addr())
+	if err != nil {
+		return 0
+	}
+	p, _ := strconv.ParseUint(raw, 10, 16)
+	return int(p)
 }
 
 // Fingerprint returns the server's short display SHA-256 certificate fingerprint.
@@ -895,7 +998,16 @@ func (h *Host) sendDaemonFile(req companion.DaemonFileRequest, r io.Reader) erro
 
 // updateDaemonStatus verifies descriptor transport again when the local service process changes.
 func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
+	h.observeDaemon(nil, st)
+}
+
+// observeDaemon discards events queued by a retired daemon subscription.
+func (h *Host) observeDaemon(ctx context.Context, st androidbridge.DaemonStatus) {
 	h.mu.Lock()
+	if ctx != nil && ctx != h.srvCtx {
+		h.mu.Unlock()
+		return
+	}
 	wasReady := h.daemonReady
 	sameDaemon := wasReady && h.daemonPID == st.PID
 	nextProto := 0
@@ -934,6 +1046,10 @@ func (h *Host) updateDaemonStatus(st androidbridge.DaemonStatus) {
 		go func() {
 			ok, err := androidbridge.TestDaemonFD()
 			h.mu.Lock()
+			if ctx != nil && h.srvCtx != ctx {
+				h.mu.Unlock()
+				return
+			}
 			if h.daemonReady && h.daemonPID == st.PID {
 				h.daemonFDVerified = ok
 				if ok {
@@ -1004,8 +1120,15 @@ func (h *Host) SetPermission(name string, enabled bool) {
 // the Companion server is running (switching bridge.Manager between BackgroundPassiveInbound
 // and BackgroundSuspend).
 func (h *Host) SetStandby(on bool) {
+	h.srvOpMu.Lock()
+	defer h.srvOpMu.Unlock()
 	h.mu.Lock()
+	if h.cfg.Standby == on {
+		h.mu.Unlock()
+		return
+	}
 	h.cfg.Standby = on
+	h.updateGraceLocked()
 	running := h.running
 	h.appendAuditLocked(fmt.Sprintf("background standby=%v", on))
 	h.saveConfigLocked()
@@ -1057,12 +1180,19 @@ func (h *Host) SetWirelessADBPort(port int) {
 		return
 	}
 	h.mu.Lock()
-	if h.cfg.WirelessADBPort == port {
+	h.probeSeq++
+	h.manualProbe = false
+	h.commitPortLocked(port, port > 0)
+}
+
+// commitPortLocked consumes h.mu and updates the widget only for a changed preference.
+func (h *Host) commitPortLocked(port int, manual bool) {
+	if h.cfg.WirelessADBPort == port && h.cfg.ManualADBPort == manual {
 		h.mu.Unlock()
 		return
 	}
 	h.cfg.WirelessADBPort = port
-	running := h.running
+	h.cfg.ManualADBPort = manual
 	if port > 0 {
 		h.beaconInput = strconv.Itoa(port)
 		h.appendAuditLocked(fmt.Sprintf("wireless ADB beacon port updated (%d)", port))
@@ -1072,17 +1202,26 @@ func (h *Host) SetWirelessADBPort(port int) {
 	}
 	h.saveConfigLocked()
 	h.mu.Unlock()
-	androidbridge.SyncCompanionWidget(running, port, readDeviceTelemetry().BatteryPct)
+	h.syncWidget()
 	h.notify()
 }
 
 // SetWirelessADBPairPort records the active `_adb-tls-pairing._tcp` port while the phone's pairing
 // dialog is open (0 when closed) so paired desktops can tunnel 6-digit pairing without typing IP/port.
 func (h *Host) SetWirelessADBPairPort(port int) {
+	h.setPairPort(nil, port)
+}
+
+// setPairPort ignores callbacks from a previous pairing observer.
+func (h *Host) setPairPort(ctx context.Context, port int) {
 	if port < 0 || port > 65535 {
 		return
 	}
 	h.mu.Lock()
+	if ctx != nil && ctx != h.srvCtx {
+		h.mu.Unlock()
+		return
+	}
 	if h.wirelessADBPairPort == port {
 		if port > 0 {
 			h.wirelessADBPairAt = time.Now()
@@ -1161,19 +1300,16 @@ func (h *Host) identity() *tls.Certificate {
 // update, a reboot) could not be reached until someone opened the app and tapped Start.
 func (h *Host) AutoStart() {
 	_ = androidbridge.SharedContent("resetFolder", nil, nil)
-	h.mu.Lock()
-	want := !h.cfg.Stopped && (len(h.cfg.Computers) > 0 || h.cfg.Mesh != nil)
-	h.mu.Unlock()
-	if want {
-		_ = h.StartServer()
-	}
+	_ = h.startServer(true)
 }
 
 // StopByUser stops the service because the phone's user asked, and keeps it off across restarts.
 func (h *Host) StopByUser() {
+	h.srvOpMu.Lock()
+	defer h.srvOpMu.Unlock()
 	h.mu.Lock()
 	h.cfg.Stopped = true
 	h.saveConfigLocked()
 	h.mu.Unlock()
-	_ = h.StopServer()
+	_ = h.retireServer(nil, nil)
 }

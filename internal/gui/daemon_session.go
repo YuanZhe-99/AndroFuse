@@ -18,12 +18,13 @@ import (
 // daemonReach is a paired phone's Companion, reached and asked for its status, ready to open
 // Enhanced mode sessions.
 type daemonReach struct {
-	hash string
-	r    RememberedDevice
-	b    CompanionBinding
-	tok  string
-	addr string
-	st   companion.DeviceStatus
+	route companionRoute
+	hash  string
+	r     RememberedDevice
+	b     CompanionBinding
+	tok   string
+	addr  string
+	st    companion.DeviceStatus
 	// c is the connection the status came over; the first session reuses it, saving a TLS
 	// handshake and authentication on every launch.
 	c *companion.Client
@@ -49,11 +50,11 @@ func (a *App) reachDaemon(ctx context.Context, hash string) (*daemonReach, error
 	if err != nil {
 		return nil, err
 	}
-	c, addr, err := a.findCompanion(ctx, hash, b, string(tok))
+	c, addr, route, err := a.findCompanionRoute(ctx, hash, b, string(tok))
 	if err != nil {
 		return nil, err
 	}
-	st, err := c.GetStatus(ctx)
+	st, err := a.authenticatedStatus(ctx, r, c)
 	if err != nil {
 		_ = c.Close()
 		return nil, err
@@ -64,7 +65,7 @@ func (a *App) reachDaemon(ctx context.Context, hash string) (*daemonReach, error
 		}
 		a.peerStatus[hash] = st
 	})
-	return &daemonReach{hash: hash, r: r, b: b, tok: string(tok), addr: addr, st: st, c: c}, nil
+	return &daemonReach{hash: hash, r: r, b: b, tok: string(tok), addr: addr, st: st, c: c, route: route}, nil
 }
 
 // openDaemon opens one Enhanced mode session on d. When the daemon fails because its
@@ -167,7 +168,7 @@ func (a *App) repairDaemon(ctx context.Context, d *daemonReach) error {
 	// The new daemon hands its Binder to the Companion within a few seconds.
 	for range 20 {
 		if c, dErr := companion.Dial(ctx, d.addr, d.tok, d.b.Fingerprint); dErr == nil {
-			st, sErr := c.GetStatus(ctx)
+			st, sErr := a.authenticatedStatus(ctx, d.r, c)
 			_ = c.Close()
 			if sErr == nil && st.DaemonReady {
 				d.st = st
@@ -256,7 +257,7 @@ func (a *App) startDaemonScrcpy(lib *core.Lib, sw *SessionWindow, ds companion.D
 // daemonMirrorOpen opens the phone's own screen with touch, keys and (daemonAudio) sound on d.
 // Returns: the streams, the session's config and the FPS cap it asked for.
 func (a *App) daemonMirrorOpen(ctx context.Context, d *daemonReach) (companion.DaemonStreams, scrcpy.LaunchConfig, int, error) {
-	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b, d.addr, false)
+	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.streamProfileForRoute(d.route, false)
 	ds, err := a.openDaemon(ctx, d, companion.DaemonStreamRequest{
 		MaxSize: maxSize,
 		BitRate: bitRate,
@@ -285,7 +286,7 @@ func (a *App) daemonDesktopOpen(ctx context.Context, d *daemonReach, wantDeX boo
 	if !d.st.DaemonTrustedDisplay {
 		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, "", 0, errors.New("daemon trusted display unavailable")
 	}
-	bitRate, maxFPS, _, codecStr, codecID, relayed := a.companionStreamProfile(d.b, d.addr, true)
+	bitRate, maxFPS, _, codecStr, codecID, relayed := a.streamProfileForRoute(d.route, true)
 	audio := a.daemonAudio(d.st, relayed)
 	dexSpec, fallbackDisp := "dex:1920x1080/160", "1920x1080/200"
 	initW, initH := uint32(1920), uint32(1080)
@@ -338,7 +339,7 @@ func (a *App) daemonAppOpen(ctx context.Context, d *daemonReach, startArg string
 	if !d.st.DaemonTrustedDisplay || d.st.DaemonProto < companion.DaemonProtoApp {
 		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, 0, 0, scrcpy.ErrIsolation
 	}
-	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.companionStreamProfile(d.b, d.addr, false)
+	bitRate, maxFPS, maxSize, codecStr, codecID, relayed := a.streamProfileForRoute(d.route, false)
 	generation := scrcpy.NewGeneration()
 	policy := "isolated"
 	if d.st.DaemonProto >= companion.DaemonProtoWindows {
@@ -387,7 +388,7 @@ func (a *App) daemonCameraOpen(ctx context.Context, d *daemonReach, facing strin
 	if d.st.DaemonProto < companion.DaemonProtoAV {
 		return companion.DaemonStreams{}, scrcpy.LaunchConfig{}, errors.New(L.EnhancedNeedsUSB(d.r.displayName()))
 	}
-	_, _, _, _, _, relayed := a.companionStreamProfile(d.b, d.addr, false)
+	_, _, _, _, _, relayed := a.streamProfileForRoute(d.route, false)
 	bitRate := 6_000_000
 	if relayed {
 		bitRate = 2_000_000

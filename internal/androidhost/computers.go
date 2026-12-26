@@ -25,8 +25,28 @@ type PairedComputer struct {
 	Alias               string    `json:"alias,omitempty"`
 	TokenHash           string    `json:"token_hash"`
 	AdvertisedEndpoints []string  `json:"advertised_endpoints,omitempty"`
+	EndpointsAt         time.Time `json:"endpoints_at,omitzero"`
+	endpointSeq         uint64
 	PairedAt            time.Time `json:"paired_at"`
 	LastSeen            time.Time `json:"last_seen,omitempty"`
+}
+
+// endpointLifetime bounds legacy hints independently of ongoing token use.
+const endpointLifetime = 24 * time.Hour
+
+// expireEndpoints migrates old caches using the last known contact as the upper bound.
+func (c *PairedComputer) expireEndpoints(now time.Time) bool {
+	if len(c.AdvertisedEndpoints) == 0 {
+		return false
+	}
+	if c.EndpointsAt.IsZero() {
+		c.EndpointsAt = c.LastSeen
+	}
+	if c.EndpointsAt.After(now) || now.Sub(c.EndpointsAt) >= endpointLifetime {
+		c.AdvertisedEndpoints = nil
+		return true
+	}
+	return false
 }
 
 // shownName is what the phone calls c: the name given here, else the computer's own.
@@ -162,13 +182,12 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 	hash := tokenHash(req.Token)
 	now := time.Now()
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for i := range h.cfg.Computers {
 		c := &h.cfg.Computers[i]
 		if subtle.ConstantTimeCompare([]byte(c.TokenHash), []byte(hash)) != 1 {
 			continue
 		}
-		save := now.Sub(c.LastSeen) > time.Minute
+		save := c.expireEndpoints(now) || now.Sub(c.LastSeen) > time.Minute
 		if name := strings.TrimSpace(req.ClientName); name != "" && name != c.Name {
 			c.Name, save = name, true
 		}
@@ -186,13 +205,10 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 			save = true
 		}
 		c.LastSeen = now
-		if save {
-			h.saveConfigLocked()
-			go h.notify()
-		}
-		return true
+		return h.finishAuthLocked(c, req.AdvertisedEndpoints, save)
 	}
 	if h.cfg.Token == "" || subtle.ConstantTimeCompare([]byte(req.Token), []byte(h.cfg.Token)) != 1 {
+		h.mu.Unlock()
 		return false
 	}
 	id := strings.TrimSpace(req.ComputerID)
@@ -209,32 +225,50 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 		id = "name:" + strings.TrimSpace(req.ClientName)
 	}
 	h.cfg.Computers = append(h.cfg.Computers, PairedComputer{ID: id, NodeID: nid, Name: strings.TrimSpace(req.ClientName), TokenHash: hash, PairedAt: now, LastSeen: now})
-	h.saveConfigLocked()
-	go h.notify()
-	return true
+	return h.finishAuthLocked(&h.cfg.Computers[len(h.cfg.Computers)-1], req.AdvertisedEndpoints, true)
 }
 
-// noteComputerEndpoints stores proxy-clean endpoints shared by an authenticated PC, filtering
-// out invalid/Fake-IP/sentinel/bare-zone entries and this phone's own addresses.
-func (h *Host) noteComputerEndpoints(computerID string, raw []string) {
-	id := strings.TrimSpace(computerID)
-	if id == "" || len(raw) == 0 {
-		return
+// finishAuthLocked consumes h.mu and binds a complete snapshot to the verified token.
+// A legacy omission leaves the cache alone. An explicit empty array withdraws it.
+func (h *Host) finishAuthLocked(c *PairedComputer, raw []string, save bool) bool {
+	if save {
+		h.saveConfigLocked()
 	}
-	clean := mesh.FilterPeerEndpoints(raw, h.DetectedLocalAddresses())
+	if raw == nil {
+		h.mu.Unlock()
+		if save {
+			h.notify()
+		}
+		return true
+	}
+	h.endpointSeq++
+	c.endpointSeq = h.endpointSeq
+	seq, hash := c.endpointSeq, c.TokenHash
+	h.mu.Unlock()
+	var clean []string
+	if len(raw) > 0 {
+		clean = mesh.FilterPeerEndpoints(raw, h.DetectedLocalAddresses())
+	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	for i := range h.cfg.Computers {
 		c := &h.cfg.Computers[i]
-		if c.ID != id && (c.NodeID == "" || !strings.EqualFold(c.NodeID, id)) {
+		if c.TokenHash != hash {
 			continue
 		}
-		if !mesh.EqualEndpointLists(c.AdvertisedEndpoints, clean) {
+		if c.endpointSeq == seq && (!mesh.EqualEndpointLists(c.AdvertisedEndpoints, clean) || len(clean) > 0 && time.Since(c.EndpointsAt) > time.Hour) {
 			c.AdvertisedEndpoints = clean
+			c.EndpointsAt = time.Now()
 			h.saveConfigLocked()
+			save = true
 		}
-		return
+		h.mu.Unlock()
+		if save {
+			h.notify()
+		}
+		return true
 	}
+	h.mu.Unlock()
+	return false
 }
 
 // Computers returns the paired computers, most recently connected first.
@@ -242,6 +276,10 @@ func (h *Host) Computers() []PairedComputer {
 	h.mu.Lock()
 	out := slices.Clone(h.cfg.Computers)
 	h.mu.Unlock()
+	for i := range out {
+		out[i].expireEndpoints(time.Now())
+		out[i].AdvertisedEndpoints = slices.Clone(out[i].AdvertisedEndpoints)
+	}
 	slices.SortFunc(out, func(a, b PairedComputer) int { return b.LastSeen.Compare(a.LastSeen) })
 	return out
 }

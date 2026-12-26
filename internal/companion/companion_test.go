@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -217,6 +218,47 @@ func TestADBPairingAndMeshJoin(t *testing.T) {
 	}
 }
 
+// TestComputerIdentityCompatibility keeps older computer names but rejects conflicting IDs.
+func TestComputerIdentityCompatibility(t *testing.T) {
+	const id = "0123456789abcdef"
+	if !compatibleComputerIDs("fixture-pc", id) || !compatibleComputerIDs(id, "") || !compatibleComputerIDs("0123 4567 89ab cdef", id) || compatibleComputerIDs(id, "0123456789abcdee") {
+		t.Fatal("computer identity compatibility mismatch")
+	}
+}
+
+// TestForwardGuardTracksTLSLifetime protects streams even after Client hands off the socket.
+func TestForwardGuardTracksTLSLifetime(t *testing.T) {
+	srv, err := NewServer("fixture-token", "fixture", "17", 37, Handler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+	c, err := Dial(ctx, srv.Addr(), "fixture-token", srv.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release := ReserveIdleForwards([]string{srv.Addr()}); release != nil {
+		release()
+		t.Fatal("active socket allowed restart")
+	}
+	_ = c.hijackConn().Close()
+	release := ReserveIdleForwards([]string{srv.Addr()})
+	if release == nil {
+		t.Fatal("closed socket still busy")
+	}
+	defer release()
+	if c, err := Dial(ctx, srv.Addr(), "fixture-token", srv.Fingerprint()); err == nil {
+		c.Close()
+		t.Fatal("dial entered during restart")
+	}
+}
+
 // TestTunnelReachesOnlyTheWirelessDebuggingPort checks that ServeTunnels pipes bytes to the port
 // the phone allows, and that another port or a phone without the permission is refused.
 func TestTunnelReachesOnlyTheWirelessDebuggingPort(t *testing.T) {
@@ -236,7 +278,8 @@ func TestTunnelReachesOnlyTheWirelessDebuggingPort(t *testing.T) {
 	}()
 	adbPort := echo.Addr().(*net.TCPAddr).Port
 	perms := Permissions{ADBBeacon: true}
-	srv, err := NewServer("TUNNEL01", "Pixel", "16", 36, Handler{
+	const token = "fixture-tunnel"
+	srv, err := NewServer(token, "Pixel", "16", 36, Handler{
 		GetPermissions: func() Permissions { return perms },
 		OnTunnel: func(port int) (net.Conn, error) {
 			if port != adbPort {
@@ -256,7 +299,15 @@ func TestTunnelReachesOnlyTheWirelessDebuggingPort(t *testing.T) {
 	go func() { _ = srv.Serve(ctx) }()
 	defer srv.Close()
 
-	local, err := ServeTunnels(ctx, srv.Addr(), "TUNNEL01", srv.Fingerprint(), adbPort)
+	if addr, err := ServeTunnels(ctx, srv.Addr(), "fixture-invalid", srv.Fingerprint(), adbPort); err == nil || addr != "" {
+		t.Fatal("published tunnel before application authentication")
+	}
+	if addr, err := ServeTunnels(ctx, srv.Addr(), token, srv.Fingerprint(), adbPort+1); err == nil || addr != "" {
+		t.Fatal("published tunnel before remote port approval")
+	}
+	tunnelCtx, stopTunnel := context.WithCancel(ctx)
+	defer stopTunnel()
+	local, err := ServeTunnels(tunnelCtx, srv.Addr(), token, srv.Fingerprint(), adbPort)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,12 +324,16 @@ func TestTunnelReachesOnlyTheWirelessDebuggingPort(t *testing.T) {
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "CNXN" {
 		t.Fatalf("tunnel echo = %q, %v", buf, err)
 	}
+	stopTunnel()
+	if _, err := c.Read(buf); err == nil || os.IsTimeout(err) {
+		t.Fatal("canceled tunnel left an idle stream open")
+	}
 
-	if _, err := DialTunnel(ctx, srv.Addr(), "TUNNEL01", srv.Fingerprint(), adbPort+1); err == nil {
+	if _, err := DialTunnel(ctx, srv.Addr(), token, srv.Fingerprint(), adbPort+1); err == nil {
 		t.Fatal("a port other than Wireless debugging must be refused")
 	}
 	perms.ADBBeacon = false
-	if _, err := DialTunnel(ctx, srv.Addr(), "TUNNEL01", srv.Fingerprint(), adbPort); err == nil {
+	if _, err := DialTunnel(ctx, srv.Addr(), token, srv.Fingerprint(), adbPort); err == nil {
 		t.Fatal("a tunnel without the port helper permission must be refused")
 	}
 }

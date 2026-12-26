@@ -59,6 +59,9 @@ jobs:
         run: go tool mygo i18n check
       - name: Documentation mirror
         run: go run ./tools/checkdocs
+      - name: Verify Android bridge templates
+        shell: pwsh
+        run: ./tools/check-androidbridge.ps1 -NetworkRoot (go list -m -f '{{.Dir}}' github.com/YuanZhe-99/MyGo-Network)
       - name: Rust formatting
         run: cargo fmt --manifest-path core/Cargo.toml --all --check
       - name: Dependency licenses and advisories

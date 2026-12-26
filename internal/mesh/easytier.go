@@ -1,5 +1,5 @@
 // Package mesh drives the optional, default-disabled EasyTier user-space mesh that is embedded in
-// the Rust core (`androfuse_call` methods `mesh.start` / `mesh.stop` / `mesh.status`, ABI v6).
+// the Rust core (`androfuse_call` methods `mesh.start`, `mesh.add_forward`, `mesh.stop`, `mesh.status`, ABI v6).
 // It never installs a TAP/TUN adapter or takes Android's VpnService; remote services are reached
 // through loopback port forwards only (`INV-07`), and secrets are never logged (`INV-08`).
 // The desktop runs one EasyTier instance per joined network; the Companion runs one.
@@ -375,6 +375,35 @@ func (m *Manager) Start(cfg Config) error {
 	m.status[cfg.Instance] = s
 	m.mu.Unlock()
 	return err
+}
+
+// forwardParams carries one peer endpoint, with no network credentials or bind controls.
+type forwardParams struct {
+	Instance   string `json:"instance"`
+	RemoteHost string `json:"remote_host"`
+	RemotePort int    `json:"remote_port"`
+}
+
+// AddForward returns a confirmed TCP loopback port on an existing instance.
+// Older cores reject this method. Never fall back to replacing the running network.
+func (m *Manager) AddForward(instance, host string, port int) (int, error) {
+	return addForward(m.lib.Call, instance, host, port)
+}
+
+// addForward validates the target and requires an exact acknowledgement before publishing a port.
+func addForward(call func(string, any, any) error, instance, host string, port int) (int, error) {
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || port < 1 || port > 65535 || instance == "" || strings.TrimSpace(instance) != instance {
+		return 0, errors.New("invalid mesh forward target")
+	}
+	var pf PortForward
+	if err := call("mesh.add_forward", forwardParams{Instance: instance, RemoteHost: host, RemotePort: port}, &pf); err != nil {
+		return 0, err
+	}
+	if pf.RemoteHost != host || pf.RemotePort != port || pf.LocalPort < 1 || pf.LocalPort > 65535 {
+		return 0, errors.New("mesh forward unconfirmed")
+	}
+	return pf.LocalPort, nil
 }
 
 // Stop shuts one network's instance down; stopping one that is not running is not an error.

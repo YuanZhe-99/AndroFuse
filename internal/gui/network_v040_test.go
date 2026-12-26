@@ -289,13 +289,14 @@ func TestAssistantTailscaleUserspaceRoutingArbitrationAndUI(t *testing.T) {
 	if err != nil || len(routes) == 0 {
 		t.Fatalf("companionRoutes over Tailscale userspace failed: routes=%+v err=%v", routes, err)
 	}
-	if !routes[0].viaAssistant || !routes[0].isMesh || !a.isMeshRoute(routes[0].addr) {
+	dialAddr, err := a.routeAddress(context.Background(), routes[0])
+	if err != nil || !routes[0].viaAssistant || !routes[0].isMesh || !a.isMeshRoute(dialAddr) {
 		t.Fatalf("expected Assistant userspace forwarder route, got %+v", routes[0])
 	}
 
 	// Stream profile must treat low-latency Tailscale Assistant peer as direct (not relayed!),
 	// even when b.MeshHost is empty.
-	br, fps, _, _, _, relayed := a.companionStreamProfile(*a.remembered[0].Companion, routes[0].addr, true)
+	br, fps, _, _, _, relayed := a.companionStreamProfile(*a.remembered[0].Companion, dialAddr, true)
 	if relayed || br != 6_000_000 || fps != 60 {
 		t.Fatalf("Tailscale direct desktop stream profile = (br=%d, fps=%d, relayed=%v), want direct 6Mbps@60", br, fps, relayed)
 	}
@@ -441,6 +442,11 @@ func TestUserspaceSOCKS5RoutesSyncedEasyTierAndTailscaleIPv6Endpoints(t *testing
 	defer a.stopAssistant()
 
 	hub := &guiMockBridge{
+		// Exact peer ownership is required even when the interface shares a prefix.
+		peers: []bridge.PeerRecord{{Paths: []bridge.PeerPath{
+			{NetworkID: "hub-et", IPv4: "10.126.126.5"},
+			{NetworkID: "hub-ts", IPv6: "fd7a:115c:a1e0::5"},
+		}}},
 		status: bridge.Status{
 			Dataplane:    bridge.DataplaneUserspaceSOCKS5,
 			CallerRouted: false,
@@ -486,7 +492,8 @@ func TestUserspaceSOCKS5RoutesSyncedEasyTierAndTailscaleIPv6Endpoints(t *testing
 			sawDirectLAN++
 		}
 		if rt.viaAssistant {
-			if !rt.isMesh || !a.isMeshRoute(rt.addr) {
+			dialAddr, err := a.routeAddress(context.Background(), rt)
+			if err != nil || !rt.isMesh || !a.isMeshRoute(dialAddr) {
 				t.Fatalf("expected userspace BridgeForwarder route, got %+v", rt)
 			}
 			sawAssistantFwd++

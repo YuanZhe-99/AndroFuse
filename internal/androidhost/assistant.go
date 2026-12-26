@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
 	"github.com/YuanZhe-99/MyGo-Network/landisc"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+	"github.com/YuanZhe-99/MyGo-Network/orchestrator"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
@@ -44,8 +46,14 @@ func (h *Host) UseAppAssistant() bool {
 // Side effects: saves companion.json, updates bridge.Manager enabled state, and triggers
 // duplicate-network arbitration immediately.
 func (h *Host) SetUseAppAssistant(on bool) {
+	h.srvOpMu.Lock()
+	defer h.srvOpMu.Unlock()
 	h.mu.Lock()
 	h.cfg.UseAppAssistant = &on
+	if !on {
+		h.arb.Reset()
+		h.reconsiderMeshLocked()
+	}
 	h.appendAuditLocked(fmt.Sprintf("app network assistant=%v", on))
 	h.saveConfigLocked()
 	mgr := h.bridgeMgr
@@ -69,36 +77,13 @@ func (h *Host) SetForeground(fg bool) {
 		return
 	}
 	h.foreground = fg
-	mgr := h.bridgeMgr
-	standby := h.cfg.Standby
-	running := h.running
-	useAst := h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant
-	idleGrace := h.idleGrace
-	if idleGrace == 0 {
-		idleGrace = bridge.DefaultIdleGrace
-	} else if idleGrace < 0 {
-		idleGrace = 0
-	}
-	if fg && h.standaloneSuspend != nil {
-		h.standaloneSuspend.Stop()
-		h.standaloneSuspend = nil
-	} else if !fg && !standby && running && (!useAst || mgr == nil) {
-		if h.standaloneSuspend != nil {
-			h.standaloneSuspend.Stop()
-		}
-		h.standaloneSuspend = time.AfterFunc(idleGrace, h.suspendStandaloneChannel2)
-	}
+	h.updateGraceLocked()
 	h.mu.Unlock()
 
-	if mgr != nil {
-		mgr.SetForeground(fg)
-	}
+	h.syncBridgeManagerPolicy()
 	h.syncLANAdvertising()
 	if fg {
 		androidbridge.RefreshNodeID()
-		if running && !useAst {
-			go h.resumeMesh()
-		}
 	}
 	h.notify()
 }
@@ -128,7 +113,7 @@ func (h *Host) AssistantSnapshot() mesh.AssistantSnapshot {
 		}
 		return last
 	}
-	return mesh.AssistantSnapshotFromManager(mgr.Snapshot(), delegated)
+	return phoneSnapshot(mgr.Snapshot(), delegated)
 }
 
 // MeshDelegated reports whether the phone's configured built-in EasyTier network is currently
@@ -195,39 +180,48 @@ func (h *Host) DetectedLocalAddresses() []string {
 // AdvertisedEndpoints returns proxy-clean connectable `host:port` endpoints for this Companion
 // (LAN IPv4, `.local`, `*.ts.net`, `*.et.net`, `*.mygo.internal`), exchanged only after TLS auth.
 func (h *Host) AdvertisedEndpoints() []string {
-	port := h.ListenPort()
+	h.mu.Lock()
+	srv, path := h.srv, h.mesh.path
+	port := h.servicePortLocked()
+	hubStatus, instance := h.advertisingPathsLocked()
+	mgr := h.mesh.mgr
+	h.mu.Unlock()
 	if port <= 0 {
-		return nil
+		return []string{}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
-	snap := h.AssistantSnapshot()
-	var hubStatus *bridge.Status
-	if snap.Enabled && snap.Available {
-		cp := snap.Status
-		hubStatus = &cp
-	}
 	var extras []string
 	_, _, wifi := androidbridge.ADBSettings()
 	if mesh.IsSafeDirectLANIP(wifi) {
 		extras = append(extras, wifi)
 	}
-	h.mu.Lock()
-	mgr := h.mesh.mgr
-	h.mu.Unlock()
-	if mgr != nil {
+	if mgr != nil && instance.Generation != 0 {
 		if info, ok := mgr.Info(""); ok && info.IPv4 != "" {
 			extras = append(extras, info.IPv4)
 		}
 	}
-	return mesh.DetectAdvertisedEndpoints(ctx, port, hubStatus, extras...)
+	eps := mesh.DetectAdvertisedEndpoints(ctx, port, hubStatus, extras...)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	current, live := h.advertisingPathsLocked()
+	if srv != h.srv || path != h.mesh.path || port != h.servicePortLocked() || instance != live || !reflect.DeepEqual(current, hubStatus) {
+		return nil
+	}
+	if eps == nil {
+		return []string{}
+	}
+	return eps
 }
 
 // SetAssistantClient replaces the bridge client used by this Host (intended for deterministic
 // unit tests exercising bridge.Manager arbitration, activity leases, BackgroundPassiveInbound,
 // BackgroundSuspend, and ListenInbound without a system hub).
 func (h *Host) SetAssistantClient(c *bridge.Client, opts arbitrator.Options) {
+	h.srvOpMu.Lock()
+	defer h.srvOpMu.Unlock()
 	h.mu.Lock()
+	h.assistantSeq++
 	oldMgr := h.bridgeMgr
 	h.bridgeMgr = nil
 	h.assistantClient = c
@@ -262,19 +256,14 @@ func (h *Host) OnNodeIDConverged(newID nodeid.NodeID) {
 	}
 	h.convergedNodeID = hexID
 	h.cfg.MeshID = hexID
-	h.appendAuditLocked("unified NodeID converged: " + newID.Format())
+	h.appendAuditLocked("unified NodeID converged")
 	h.saveConfigLocked()
-	mgr := h.bridgeMgr
-	hasMesh := h.cfg.Mesh != nil && !h.meshDelegated && h.running
+	h.mesh.pending = true
+	h.applyMeshLocked()
 	h.mu.Unlock()
 
-	if mgr != nil {
-		mgr.SetService(h.desiredServiceReg())
-	}
+	h.syncBridgeManagerPolicy()
 	h.syncLANAdvertising()
-	if hasMesh {
-		go h.resumeMesh()
-	}
 	h.notify()
 }
 
@@ -294,12 +283,12 @@ func (h *Host) desiredBackgroundPolicyLocked() bridge.BackgroundPolicy {
 	return bridge.BackgroundSuspend
 }
 
+// desiredServiceReg derives metadata only from the active TCP listener.
 func (h *Host) desiredServiceReg() *bridge.ServiceRegistration {
 	h.mu.Lock()
-	running := h.running
-	port := h.ListenPortLocked()
+	port := h.servicePortLocked()
 	h.mu.Unlock()
-	if !running || port <= 0 {
+	if port <= 0 {
 		return nil
 	}
 	nodeHex := h.nodeIDHex()
@@ -323,28 +312,22 @@ func (h *Host) desiredServiceReg() *bridge.ServiceRegistration {
 	}
 }
 
+// startAssistantManager publishes ownership before enabling the first wake callback.
 func (h *Host) startAssistantManager() {
 	reg := h.desiredServiceReg()
 
 	h.mu.Lock()
 	if h.bridgeMgr != nil {
-		mgr := h.bridgeMgr
-		policy := h.desiredBackgroundPolicyLocked()
-		enabled := h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant
-		fg := h.foreground
 		h.mu.Unlock()
-		mgr.SetBackgroundPolicy(policy)
-		mgr.SetService(reg)
-		mgr.SetForeground(fg)
-		mgr.SetEnabled(enabled)
-		mgr.TriggerArbitrate()
+		h.syncBridgeManagerPolicy()
 		return
 	}
 	client := h.assistantClient
 	if h.arb == nil {
 		h.arb = arbitrator.New(arbitrator.Options{})
 	}
-	arb := h.arb
+	h.assistantSeq++
+	seq := h.assistantSeq
 	policy := h.desiredBackgroundPolicyLocked()
 	enabled := h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant
 	fg := h.foreground
@@ -358,28 +341,42 @@ func (h *Host) startAssistantManager() {
 		Service:           reg,
 		InitialForeground: fg,
 		BackgroundPolicy:  policy,
-		Disabled:          !enabled,
+		Disabled:          true,
 		IdleGrace:         idleGrace,
-		ListenFilter:      bridge.DataplaneNeedsInboundForward,
-		OnInbound:         h.handleBridgeInbound,
-		Arbitrate:         arb.ManagerHook(h.builtInArbitratorConfigs, h.applyAssistantArbitration),
-		OnUpdate:          h.onBridgeManagerUpdate,
-		OnIdleSuspend:     h.handleBridgeIdleSuspend,
-		OnWake:            h.handleBridgeWake,
+		ListenFilter:      phoneListenFilter,
+		OnInbound:         func(c net.Conn) { h.handleBridgeInbound(seq, c) },
+		Arbitrate: func(*bridge.Status) bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if seq != h.assistantSeq || !h.running {
+				return false
+			}
+			h.reconsiderMeshLocked()
+			return h.mesh.eval.DebouncePending
+		},
+		OnUpdate:      func(ms bridge.ManagerSnapshot) { h.onBridgeManagerUpdate(seq, ms) },
+		OnIdleSuspend: func() { h.bridgePower(seq, false) },
+		OnWake:        func() { h.bridgePower(seq, true) },
 	})
 
 	h.mu.Lock()
-	if h.bridgeMgr != nil {
+	if h.bridgeMgr != nil || !h.running || h.assistantSeq != seq {
 		h.mu.Unlock()
 		_ = mgr.Close()
 		return
 	}
 	h.bridgeMgr = mgr
 	h.mu.Unlock()
+	h.syncBridgeManagerPolicy()
+	mgr.SetEnabled(enabled)
+	mgr.TriggerArbitrate()
 }
 
+// stopAssistantManager invalidates callbacks before draining the manager and unbinding Android.
 func (h *Host) stopAssistantManager() {
 	h.mu.Lock()
+	h.assistantSeq++
+	h.arb.Reset()
 	mgr := h.bridgeMgr
 	h.bridgeMgr = nil
 	h.meshDelegated = false
@@ -388,20 +385,25 @@ func (h *Host) stopAssistantManager() {
 	h.mu.Unlock()
 	if mgr != nil {
 		_ = mgr.Close()
+		androidbridge.CloseBridge()
 	}
 }
 
 // syncBridgeManagerPolicy updates bridge.Manager's BackgroundPolicy and ServiceRegistration
 // whenever Standby or server running state changes.
 func (h *Host) syncBridgeManagerPolicy() {
+	h.bridgePolicyMu.Lock()
+	defer h.bridgePolicyMu.Unlock()
 	h.mu.Lock()
 	mgr := h.bridgeMgr
+	fg := h.foreground
 	policy := h.desiredBackgroundPolicyLocked()
 	h.mu.Unlock()
 	if mgr == nil {
 		return
 	}
 	mgr.SetBackgroundPolicy(policy)
+	mgr.SetForeground(fg)
 	mgr.SetService(h.desiredServiceReg())
 }
 
@@ -410,26 +412,69 @@ func (h *Host) syncBridgeManagerPolicy() {
 // the hub AcquireLease immediately on close so Android returns to zero-timer PassiveInbound or
 // BackgroundSuspend.
 func (h *Host) acquireStreamActivity() func() {
+	return h.streamActivity(nil)
+}
+
+// streamActivity admits a stream only in its originating listener lifetime.
+func (h *Host) streamActivity(expected context.Context) func() {
 	h.mu.Lock()
-	mgr := h.bridgeMgr
-	h.mu.Unlock()
-	if mgr == nil {
+	if !h.running || expected != nil && expected != h.srvCtx {
+		h.mu.Unlock()
 		return func() {}
 	}
-	return mgr.AcquireActivity("androfuse-stream")
+	ctx := h.srvCtx
+	h.mesh.active++
+	if h.mesh.active == 1 {
+		parent := ctx
+		if parent == nil {
+			parent = context.Background()
+		}
+		h.streamCtx, h.stopRenewal = context.WithCancel(parent)
+		go h.renewStreams(h.streamCtx)
+	}
+	lease := h.streamCtx
+	h.updateGraceLocked()
+	var unpin func()
+	if o := h.mesh.owner; o != nil {
+		unpin = o.Acquire(o.Status(phoneMeshID).Instance)
+	}
+	mgr := h.bridgeMgr
+	h.mu.Unlock()
+	var release func()
+	if mgr != nil {
+		release = mgr.AcquireActivity("androfuse-stream")
+	}
+	h.touchActive(lease)
+	return sync.OnceFunc(func() {
+		if release != nil {
+			release()
+		}
+		if unpin != nil {
+			unpin()
+		}
+		h.mu.Lock()
+		if h.running && h.srvCtx == ctx && h.streamCtx == lease {
+			h.mesh.active--
+			if h.mesh.active == 0 {
+				h.endRenewalLocked()
+			}
+			h.updateGraceLocked()
+		}
+		h.mu.Unlock()
+	})
 }
 
 // handleBridgeInbound serves one virtual TCP stream accepted via bridge.Manager's ListenInbound
 // directly on the TLS 1.3 Companion Server (used in Android non-VPN userspace mode or when
 // CallerRouted is false).
-func (h *Host) handleBridgeInbound(conn net.Conn) {
+func (h *Host) handleBridgeInbound(seq uint64, conn net.Conn) {
 	if conn == nil {
 		return
 	}
 	h.mu.Lock()
 	srv := h.srv
 	ctx := h.srvCtx
-	running := h.running
+	running := h.running && h.assistantSeq == seq && (h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant)
 	h.mu.Unlock()
 	if !running || srv == nil {
 		_ = conn.Close()
@@ -441,51 +486,65 @@ func (h *Host) handleBridgeInbound(conn net.Conn) {
 	srv.ServeBridgeConn(ctx, conn)
 }
 
-func (h *Host) handleBridgeIdleSuspend() {
-	h.suspendStandaloneChannel2()
+// bridgePower accepts callbacks only from the current manager lifetime.
+func (h *Host) bridgePower(seq uint64, wake bool) {
 	h.mu.Lock()
-	fn := h.onIdleSuspend
-	h.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
-}
-
-func (h *Host) handleBridgeWake() {
-	h.mu.Lock()
-	fn := h.onWake
-	shouldResume := h.running && h.cfg.Mesh != nil && !h.meshDelegated
-	h.mu.Unlock()
-	if fn != nil {
-		fn()
-	}
-	if shouldResume {
-		go h.resumeMesh()
-	}
-}
-
-func (h *Host) suspendStandaloneChannel2() {
-	h.mu.Lock()
-	shouldStop := !h.foreground && (!h.cfg.Standby || !h.running)
-	meshMgr := h.mesh.mgr
-	h.mu.Unlock()
-	if shouldStop && meshMgr != nil && meshMgr.Status("").Running {
-		_ = meshMgr.Stop("")
-		h.mu.Lock()
-		h.appendAuditLocked("built-in EasyTier suspended for background power saving")
+	if !h.running || seq != h.assistantSeq {
 		h.mu.Unlock()
-		h.notify()
+		return
+	}
+	fn := h.onIdleSuspend
+	if wake {
+		fn = h.onWake
+	}
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
 	}
 }
 
-func (h *Host) onBridgeManagerUpdate(ms bridge.ManagerSnapshot) {
+// updateGraceLocked arms a single identity-checked deadline after the last activity.
+func (h *Host) updateGraceLocked() {
+	if h.standaloneSuspend != nil {
+		h.standaloneSuspend.Stop()
+		h.standaloneSuspend = nil
+	}
+	if h.running && !h.foreground && !h.cfg.Standby && h.mesh.active == 0 {
+		delay := h.idleGrace
+		if delay == 0 {
+			delay = bridge.DefaultIdleGrace
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(delay, func() {
+			h.mu.Lock()
+			if h.standaloneSuspend != timer {
+				h.mu.Unlock()
+				return
+			}
+			h.standaloneSuspend = nil
+			h.applyMeshLocked()
+			h.mu.Unlock()
+			h.notify()
+		})
+		h.standaloneSuspend = timer
+	}
+	h.applyMeshLocked()
+}
+
+// onBridgeManagerUpdate also rechecks registration and inbound resource changes.
+func (h *Host) onBridgeManagerUpdate(seq uint64, ms bridge.ManagerSnapshot) {
 	h.mu.Lock()
+	if seq != h.assistantSeq || !h.running {
+		h.mu.Unlock()
+		return
+	}
+	h.reconsiderMeshLocked()
 	prevSnap := h.lastAssistantSnap
 	delegated := make(map[string]arbitrator.Evaluation, len(h.lastDelegated))
 	for k, v := range h.lastDelegated {
 		delegated[k] = v
 	}
-	snap := mesh.AssistantSnapshotFromManager(ms, delegated)
+	snap := phoneSnapshot(ms, delegated)
 	h.lastAssistantSnap = snap
 	h.mu.Unlock()
 
@@ -494,47 +553,30 @@ func (h *Host) onBridgeManagerUpdate(ms bridge.ManagerSnapshot) {
 	}
 }
 
-func (h *Host) applyAssistantArbitration(evals []arbitrator.Evaluation) {
-	delegatedMap := make(map[string]arbitrator.Evaluation, len(evals))
-	for _, ev := range evals {
-		delegatedMap[ev.NetworkID] = ev
+// reconsiderMeshLocked evaluates current evidence instead of replaying a queued hub snapshot.
+func (h *Host) reconsiderMeshLocked() {
+	public := h.mesh.eval.PublicNetID
+	if public == "" || !h.running {
+		return
 	}
-	ev, hasEval := delegatedMap["companion-mesh"]
-
-	h.mu.Lock()
-	hasMesh := h.cfg.Mesh != nil
-	delegated := hasMesh && hasEval && ev.Decision == arbitrator.DelegatedToHub
-	prevDelegated := h.meshDelegated
-	h.lastDelegated = delegatedMap
-	h.meshDelegated = delegated
-	running := h.running
-	suspendedForPower := !h.foreground && (!h.cfg.Standby || !h.running)
-	meshMgr := h.mesh.mgr
-	h.mu.Unlock()
-
-	if suspendedForPower || !running {
-		if meshMgr != nil && meshMgr.Status("").Running {
-			_ = meshMgr.Stop("")
+	var hub *bridge.Status
+	if h.bridgeMgr != nil && (h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant) {
+		ms := h.bridgeMgr.Snapshot()
+		if phoneInboundReady(ms) {
+			hub = ms.Status
+		} else if ms.Connected && ms.Status != nil {
+			h.arb.Reset()
 		}
-	} else if delegated {
-		if meshMgr != nil && meshMgr.Status("").Running {
-			_ = meshMgr.Stop("")
-			h.mu.Lock()
-			h.appendAuditLocked("built-in EasyTier paused (managed by EasyTier MyGo)")
-			h.mu.Unlock()
-		}
-	} else if hasMesh && (prevDelegated || meshMgr == nil || !meshMgr.Status("").Running) {
-		go h.resumeMesh()
 	}
-
-	if prevDelegated != delegated {
-		h.notify()
-	}
+	h.mesh.eval = h.arb.Evaluate([]arbitrator.NetworkConfig{{ID: phoneMeshID, PublicNetID: public, RequireInboundTCP: true}}, hub)[0]
+	h.lastDelegated = map[string]arbitrator.Evaluation{phoneMeshID: h.mesh.eval}
+	h.applyMeshLocked()
 }
 
 // SetLANConfig overrides the landisc.Config used for Channel 3 foreground-only LAN mDNS
 // advertising (intended for deterministic unit tests using loopback or ephemeral ports).
 func (h *Host) SetLANConfig(cfg landisc.Config) {
+	h.lanMu.Lock()
 	cp := cfg
 	h.mu.Lock()
 	old := h.lanSvc
@@ -545,6 +587,7 @@ func (h *Host) SetLANConfig(cfg landisc.Config) {
 	if old != nil {
 		_ = old.Close()
 	}
+	h.lanMu.Unlock()
 	if running {
 		h.syncLANAdvertising()
 	}
@@ -565,9 +608,11 @@ func (h *Host) LANAdvertising() bool {
 // immediately sends a 1-shot TTL=0 goodbye packet and closes the UDP :5353 socket for
 // zero background Wi-Fi multicast battery drain.
 func (h *Host) syncLANAdvertising() {
+	h.lanMu.Lock()
+	defer h.lanMu.Unlock()
 	h.mu.Lock()
 	active := h.running && h.foreground
-	port := h.ListenPortLocked()
+	port := h.servicePortLocked()
 	svc := h.lanSvc
 	cfgOverride := h.lanCfg
 	h.mu.Unlock()
@@ -628,6 +673,8 @@ func (h *Host) syncLANAdvertising() {
 
 // closeLANAdvertising permanently tears down the Channel 3 LAN mDNS responder socket on StopServer.
 func (h *Host) closeLANAdvertising() {
+	h.lanMu.Lock()
+	defer h.lanMu.Unlock()
 	h.mu.Lock()
 	svc := h.lanSvc
 	h.lanSvc = nil
@@ -637,70 +684,56 @@ func (h *Host) closeLANAdvertising() {
 	}
 }
 
-// reconcileAssistantNow wakes bridge.Manager (when active) and triggers an immediate
-// duplicate-network arbitration pass.
+// reconcileAssistantNow requests fresh arbitration without waking a suspended manager.
 func (h *Host) reconcileAssistantNow() {
 	h.mu.Lock()
 	mgr := h.bridgeMgr
+	allowed := h.meshAwakeLocked()
 	h.mu.Unlock()
-	if mgr == nil {
+	if mgr == nil || !allowed {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	_, _ = mgr.EnsureAwake(ctx)
-	cancel()
 	mgr.TriggerArbitrate()
 }
 
-func (h *Host) builtInArbitratorConfigs() []arbitrator.NetworkConfig {
-	h.mu.Lock()
-	ms := h.cfg.Mesh
-	h.mu.Unlock()
-	if ms == nil || strings.TrimSpace(ms.NetworkName) == "" {
-		return nil
-	}
-	secret := ""
-	if len(ms.SealedSecret) > 0 {
-		if raw, err := unseal(ms.SealedSecret); err == nil {
-			secret = string(raw)
+// phoneSnapshot keeps service ownership scoped to the address path that announced it.
+func phoneSnapshot(ms bridge.ManagerSnapshot, delegated map[string]arbitrator.Evaluation) mesh.AssistantSnapshot {
+	ms.Peers = bridge.SplitPeerPaths(ms.Peers)
+	return mesh.AssistantSnapshotFromManager(ms, delegated)
+}
+
+// phoneListenFilter permits legacy v1 accept attempts without treating them as delegation evidence.
+func phoneListenFilter(st bridge.Status) bool {
+	return bridge.SupportsInboundTCP(st) || len(st.Capabilities) == 0 && bridge.DataplaneNeedsInboundForward(st)
+}
+
+// phoneInboundReady accepts a routed caller or an advertised, healthy virtual listener.
+// InboundConfirmed only becomes true after the first accepted stream.
+func phoneInboundReady(ms bridge.ManagerSnapshot) bool {
+	return ms.Enabled && ms.Connected && ms.ServiceRegistered && ms.Status != nil && (ms.Status.CallerRouted || bridge.SupportsInboundTCP(*ms.Status) && ms.InboundError == nil && (ms.InboundListening || ms.InboundConfirmed))
+}
+
+// advertisingPathsLocked excludes retiring runners and unregistered hub paths from new connections.
+func (h *Host) advertisingPathsLocked() (*bridge.Status, orchestrator.Instance) {
+	var hub *bridge.Status
+	var instance orchestrator.Instance
+	if h.bridgeMgr != nil && (h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant) {
+		ms := h.bridgeMgr.Snapshot()
+		if phoneInboundReady(ms) {
+			hub = ms.Status
+			hub.ConnectedApps = nil
 		}
 	}
-	return []arbitrator.NetworkConfig{{
-		ID:          "companion-mesh",
-		Name:        ms.NetworkName,
-		Secret:      secret,
-		PublicNetID: mesh.PublicNetID(ms.NetworkName, secret),
-	}}
+	if h.mesh.owner != nil {
+		st := h.mesh.owner.Status(phoneMeshID)
+		if st.Mode == orchestrator.Standalone && st.Phase == orchestrator.Running {
+			instance = st.Instance
+		}
+	}
+	return hub, instance
 }
 
-// shouldDelegateBuiltInMesh evaluates whether a built-in EasyTier network (name, secret) is
-// already covered by EasyTier MyGo's active connected networks using bridge.Manager's status.
-func (h *Host) shouldDelegateBuiltInMesh(name, secret string) bool {
-	if !h.UseAppAssistant() {
-		return false
-	}
-	h.mu.Lock()
-	mgr := h.bridgeMgr
-	arb := h.arb
-	h.mu.Unlock()
-	if mgr == nil || arb == nil {
-		return false
-	}
-	st := mgr.Status()
-	if st == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
-		st, _ = mgr.EnsureAwake(ctx)
-		cancel()
-	}
-	evals := arb.Evaluate([]arbitrator.NetworkConfig{{
-		ID:          "companion-mesh",
-		Name:        name,
-		Secret:      secret,
-		PublicNetID: mesh.PublicNetID(name, secret),
-	}}, st)
-	return len(evals) > 0 && evals[0].Decision == arbitrator.DelegatedToHub
-}
-
+// assistantSnapVisibleEqual includes equal-size route and service replacements.
 func assistantSnapVisibleEqual(a, b mesh.AssistantSnapshot) bool {
 	if a.Enabled != b.Enabled ||
 		a.Available != b.Available ||
@@ -709,7 +742,7 @@ func assistantSnapVisibleEqual(a, b mesh.AssistantSnapshot) bool {
 		a.UserspaceMode != b.UserspaceMode ||
 		a.AndroidNonVPN != b.AndroidNonVPN ||
 		len(a.SharedNetworks) != len(b.SharedNetworks) ||
-		len(a.Peers) != len(b.Peers) {
+		!reflect.DeepEqual(a.Peers, b.Peers) || !reflect.DeepEqual(a.Delegated, b.Delegated) || !reflect.DeepEqual(a.Status.Capabilities, b.Status.Capabilities) {
 		return false
 	}
 	for i := range a.SharedNetworks {

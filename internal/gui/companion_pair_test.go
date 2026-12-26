@@ -17,6 +17,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
 )
 
 // TestSecureWiFiRetiresOnlyIdleVerifiedLink uses the real TLS transport with an in-memory phone switch.
@@ -176,6 +177,208 @@ func TestFormatPairCode(t *testing.T) {
 	}
 	if got := formatPairCode(" 98765 "); got != "98765" {
 		t.Fatalf("formatPairCode(98765) = %q, want %q", got, "98765")
+	}
+}
+
+// TestPairIdentityChecksAllSources rejects conflicting application identities before persistence.
+func TestPairIdentityChecksAllSources(t *testing.T) {
+	const selected, other = "0123456789abcdef", "0123456789abcdee"
+	a := New("test", t.TempDir())
+	res := companion.PairResponse{Token: "fixture-token", CertFingerprint: "fixture-cert", NodeID: other}
+	if a.rememberMeshPhone(selected, "fixture", res) != "" || len(a.remembered) != 0 {
+		t.Fatal("accepted a different phone")
+	}
+	res.NodeID = selected
+	res.MeshHost = mesh.PhoneMeshHostname(other, 12345)
+	if a.rememberMeshPhone(selected, "fixture", res) != "" {
+		t.Fatal("accepted conflicting hostname")
+	}
+	res.MeshHost = ""
+	res.Status = &companion.DeviceStatus{NodeID: other}
+	if a.rememberMeshPhone(selected, "fixture", res) != "" {
+		t.Fatal("accepted conflicting status")
+	}
+	res.Status = nil
+	res.NodeID = ""
+	hash := a.rememberMeshPhone(mesh.FormatNodeID(selected), "fixture", res)
+	if hash != "mesh:"+selected {
+		t.Fatal("legacy receipt lost selected identity")
+	}
+	old := *a.remembered[0].Companion
+	if a.noteCompanionRoute(hash, old, companionRoute{}, other, "") {
+		t.Fatal("reconnect changed phone identity")
+	}
+	res.CertFingerprint = "fixture-replaced"
+	if a.rememberMeshPhone(selected, "changed", res) != "" || a.remembered[0].Name != "fixture" {
+		t.Fatal("replaced a pinned binding")
+	}
+}
+
+// TestPairMigrationRequiresContinuity checks legacy migration and ambiguous aliases.
+func TestPairMigrationRequiresContinuity(t *testing.T) {
+	const unified = "0123456789abcdef"
+	const legacy = "01234567"
+	a := New("test", t.TempDir())
+	res := companion.PairResponse{Token: "fixture-token", CertFingerprint: "fixture-pin", NodeID: unified}
+	if a.rememberMeshPhone(legacy, "fixture", res) != "" {
+		t.Fatal("unverified legacy migration")
+	}
+	res.NodeID = ""
+	hash := a.rememberMeshPhone(legacy, "fixture", res)
+	res.NodeID = unified
+	if hash == "" || a.rememberMeshPhone(legacy, "fixture", res) != hash || a.remembered[0].NodeID != unified {
+		t.Fatal("lost pinned legacy mapping")
+	}
+	a.remembered = append(a.remembered, RememberedDevice{HardwareHash: "fixture-hardware", NodeID: unified})
+	if a.rememberMeshPhone(unified, "replacement", res) != "" || a.remembered[0].Name != "fixture" {
+		t.Fatal("ambiguous binding overwritten")
+	}
+	if a.mergeMeshRememberedLocked("fixture-hardware", "fixture-other", unified, "") {
+		t.Fatal("merged a different certificate")
+	}
+}
+
+// TestPairRouteFallback stops after one TLS-bound request even when confirmation is denied.
+func TestPairRouteFallback(t *testing.T) {
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dead.Close()
+	go func() {
+		if c, e := dead.Accept(); e == nil {
+			_ = c.Close()
+		}
+	}()
+	var prompts atomic.Int32
+	srv, err := companion.NewServer("", "fixture", "17", 37, companion.Handler{OnPairRequest: func(companion.PairRequest) bool { prompts.Add(1); return false }, IssueToken: func(companion.PairRequest) (string, error) { return "fixture-token", nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() { _ = srv.Serve(ctx) }()
+	a := New("test", t.TempDir())
+	routes := []companionRoute{{addr: dead.Addr().String()}, {addr: srv.Addr()}, {addr: srv.Addr()}}
+	codes := 0
+	_, err = a.pairOnRoutes(ctx, routes, "fixture", func(string) { codes++ })
+	if err == nil || prompts.Load() != 1 || codes != 1 || ctx.Err() != nil {
+		t.Fatal("expected one declined request on the second route")
+	}
+	cancel()
+	if _, err = a.pairOnRoutes(ctx, routes, "fixture", nil); err == nil || prompts.Load() != 1 {
+		t.Fatal("retried after cancellation")
+	}
+}
+
+// TestMeshResumeAfterLeave rejects a stale automatic start before it can load the core.
+func TestMeshResumeAfterLeave(t *testing.T) {
+	a := New("test", t.TempDir())
+	const id = "fixture-network"
+	a.prefs.Mesh = &MeshPrefs{Networks: []MeshNetwork{{ID: id}}}
+	a.startBuiltInNetwork(id)
+	if a.prefs.Mesh.Networks[0].Join || a.rt.meshMgr != nil || a.netViews[id].Err != "" {
+		t.Fatal("stale resume entered the core")
+	}
+}
+
+// TestMeshChangeOwnership keeps independent instances available during a forward update.
+func TestMeshChangeOwnership(t *testing.T) {
+	a := New("test", t.TempDir())
+	release, err := a.lockMeshChange(context.Background(), "fixture-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	other, err := a.lockMeshChange(ctx, "fixture-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	cancel()
+	if _, err = a.lockMeshChange(ctx, "fixture-a"); err != context.Canceled {
+		t.Fatal("concurrent change entered busy network")
+	}
+}
+
+// TestPairRoutesRetainChannels keeps legacy candidates isolated from direct routes.
+func TestPairRoutesRetainChannels(t *testing.T) {
+	const id = "0123456789abcdef"
+	var routes []companionRoute
+	routes = appendPairEndpoint(routes, peerdisc.ChannelStandalone, "fixture-mesh", "fixture.invalid", "", 0, id)
+	routes = appendPairEndpoint(routes, peerdisc.ChannelBridge, "fixture-overlay", "fixture.invalid", "", 12345, id)
+	routes = appendPairEndpoint(routes, peerdisc.ChannelLAN, "fixture-lan", "fixture.invalid", "", 12345, id)
+	n := len(companion.DevicePorts(id))
+	if len(routes) != n+2 || !routes[0].builtin || !routes[n].viaAssistant || !routes[n+1].directLAN || routes[n].network == routes[n+1].network {
+		t.Fatal("lost candidate ownership")
+	}
+	a := New("test", t.TempDir())
+	ordered := a.preferReadyRoutes(routes)
+	if !ordered[0].viaAssistant || !ordered[1].directLAN || !ordered[2].builtin || len(a.rt.meshCfgs) != 0 {
+		t.Fatal("enumeration changed the network or preferred a pending listener")
+	}
+}
+
+// TestPairRequiresRemoteAuth rejects a positive SAS receipt if the issued token cannot authenticate.
+func TestPairRequiresRemoteAuth(t *testing.T) {
+	for _, valid := range []bool{true, false} {
+		var prompts atomic.Int32
+		srv, err := companion.NewServer("fixture-auth", "fixture", "17", 37, companion.Handler{
+			OnPairRequest: func(companion.PairRequest) bool { prompts.Add(1); return true },
+			IssueToken: func(companion.PairRequest) (string, error) {
+				if valid {
+					return "fixture-auth", nil
+				}
+				return "fixture-unrecognized", nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = srv.Listen("127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		go func() { _ = srv.Serve(ctx) }()
+		a := New("test", t.TempDir())
+		_, err = a.pairOnRoutes(ctx, []companionRoute{{addr: srv.Addr()}, {addr: srv.Addr()}}, "fixture", nil)
+		cancel()
+		_ = srv.Close()
+		if (err == nil) != valid || prompts.Load() != 1 {
+			t.Fatal("pairing did not require exactly one confirmed service exchange")
+		}
+	}
+}
+
+// TestMeshForwardPatch keeps an active mapping through failure, addition and reuse.
+func TestMeshForwardPatch(t *testing.T) {
+	old := mesh.PortForward{LocalPort: 12345, RemoteHost: "192.0.2.1", RemotePort: 12346}
+	cfg := mesh.Config{Enabled: true, Instance: "fixture", PortForwards: []mesh.PortForward{old}}
+	calls := 0
+	patch := func(instance, host string, port int) (int, error) {
+		calls++
+		if instance != cfg.Instance || host != old.RemoteHost || port != old.RemotePort+1 {
+			t.Fatal("unexpected patch target")
+		}
+		if calls == 1 {
+			return 0, context.DeadlineExceeded
+		}
+		return old.LocalPort + 1, nil
+	}
+	if _, err := ensureMeshForward(&cfg, old.RemoteHost, old.RemotePort+1, patch); err == nil || len(cfg.PortForwards) != 1 || cfg.PortForwards[0] != old {
+		t.Fatal("failed patch changed existing forwards")
+	}
+	for _, delta := range []int{1, 0, 1} {
+		local, err := ensureMeshForward(&cfg, old.RemoteHost, old.RemotePort+delta, patch)
+		if err != nil || local != old.LocalPort+delta || calls != 2 || len(cfg.PortForwards) != 2 || cfg.PortForwards[0] != old {
+			t.Fatal("incorrect incremental forward or reuse")
+		}
 	}
 }
 

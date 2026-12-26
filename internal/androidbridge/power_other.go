@@ -4,7 +4,6 @@ package androidbridge
 
 import (
 	"errors"
-	"time"
 )
 
 // Outside Android there are no wake locks, standby services or network callbacks.
@@ -21,9 +20,10 @@ func ManageWindowAccess(bool) bool { return false }
 // SharedContent reports that this process has no Android content provider.
 func SharedContent(string, any, any) error { return errors.New("Android sharing unavailable") }
 
-func acquireActive(time.Duration) {}
-
-func releaseActive() {}
+// applyActive preserves the in-memory transfer lease on platforms without Android locks.
+func applyActive(generation int64, on bool) (activeReceipt, error) {
+	return activeReceipt{Generation: generation, Wake: on, WiFi: on}, nil
+}
 
 // SetStandby is a no-op outside Android.
 func SetStandby(bool, string, string) error { return nil }

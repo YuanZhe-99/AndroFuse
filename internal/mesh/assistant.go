@@ -290,8 +290,7 @@ func selectPhoneService(peer bridge.PeerRecord, allowStalePC bool) (*bridge.Serv
 	return nil, sawPC
 }
 
-// Phones extracts all remote Android Companion phones visible in snap across EasyTier MyGo's
-// connected EasyTier and Tailscale networks.
+// Phones returns separate candidates for each path so fingerprint probes retain ownership.
 func (snap AssistantSnapshot) Phones(selfNodeID string) []AssistantPhone {
 	if !snap.Enabled || !snap.Available {
 		return nil
@@ -303,8 +302,7 @@ func (snap AssistantSnapshot) Phones(selfNodeID string) []AssistantPhone {
 	}
 
 	var out []AssistantPhone
-	seen := map[string]bool{}
-	for _, peer := range snap.Peers {
+	for _, peer := range bridge.SplitPeerPaths(snap.Peers) {
 		id := peer.NodeID.Hex()
 		afSvc, stalePC := selectPhoneService(peer, false)
 		hostKind, hostID, _, hostPort, hasHost := ParseHostnameWithPort(peer.Hostname)
@@ -314,13 +312,12 @@ func (snap AssistantSnapshot) Phones(selfNodeID string) []AssistantPhone {
 		if id == "" && hasHost {
 			id = hostID
 		}
-		if id == "" || (selfID != "" && id == selfID) || seen[id] {
+		if id == "" || (selfID != "" && id == selfID) {
 			continue
 		}
 		if afSvc == nil && (!hasHost || hostKind != KindPhone || hostPort == 0) {
 			continue
 		}
-		seen[id] = true
 
 		var fallbackPorts []int
 		if hostKind == KindPhone && hostPort > 0 {
@@ -352,7 +349,7 @@ func (snap AssistantSnapshot) ResolvePhoneByNodeID(targetNodeID string, fallback
 		netByID[n.ID] = n
 	}
 
-	for _, peer := range snap.Peers {
+	for _, peer := range bridge.SplitPeerPaths(snap.Peers) {
 		id := peer.NodeID.Hex()
 		afSvc, stalePC := selectPhoneService(peer, true)
 		hostKind, hostID, _, hostPort, hasHost := ParseHostnameWithPort(peer.Hostname)
@@ -382,6 +379,45 @@ func (snap AssistantSnapshot) ResolvePhoneByNodeID(targetNodeID string, fallback
 	return AssistantPhone{}, false
 }
 
+// peerHasHost compares a normalized host with the addresses of one split path.
+func peerHasHost(p bridge.PeerRecord, host string) bool {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return host != "" && strings.EqualFold(host, strings.TrimSuffix(strings.TrimSpace(p.ScopedDomain), "."))
+	}
+	equal := func(raw string) bool { return ip.Equal(net.ParseIP(strings.TrimSpace(raw))) }
+	return slices.ContainsFunc(p.IPv4s, equal) || slices.ContainsFunc(p.IPv6s, equal)
+}
+
+// EndpointNetwork returns a unique live owner, leaving manual and ambiguous targets unselected.
+func (snap AssistantSnapshot) EndpointNetwork(endpoint string) string {
+	snap.Peers = bridge.SplitPeerPaths(snap.Peers)
+	return snap.endpointNetworkFromPaths(endpoint)
+}
+
+// endpointNetworkFromPaths examines records already separated by SplitPeerPaths.
+func (snap AssistantSnapshot) endpointNetworkFromPaths(endpoint string) string {
+	host := EndpointHost(endpoint)
+	owner := ""
+	for _, p := range snap.Peers {
+		if !peerHasHost(p, host) {
+			continue
+		}
+		if len(p.NetworkIDs) != 1 || p.NetworkIDs[0] == "" {
+			return ""
+		}
+		id := p.NetworkIDs[0]
+		if !slices.ContainsFunc(snap.Status.Networks, func(n bridge.NetworkStatus) bool { return n.Connected && n.ID == id }) {
+			continue
+		}
+		if owner != "" && owner != id {
+			return ""
+		}
+		owner = id
+	}
+	return owner
+}
+
 // HasPeerIP reports whether addr's IP belongs to a live peer reported by EasyTier MyGo (across
 // Tailscale or EasyTier), rejecting proxy Fake-IPs, sentinels, and unspecified addresses.
 func (snap AssistantSnapshot) HasPeerIP(addr net.Addr) bool {
@@ -396,65 +432,18 @@ func (snap AssistantSnapshot) HasPeerIP(addr net.Addr) bool {
 	if ip == nil || ip.IsLoopback() || netaddr.IsInvalidProxyOrReservedIP(ip) {
 		return false
 	}
-	want := ip.String()
-	for _, p := range snap.Peers {
-		for _, raw := range p.IPv4s {
-			if pip := net.ParseIP(strings.TrimSpace(raw)); pip != nil && pip.String() == want {
-				return true
-			}
-		}
-		for _, raw := range p.IPv6s {
-			if pip := net.ParseIP(strings.TrimSpace(raw)); pip != nil && pip.String() == want {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(bridge.SplitPeerPaths(snap.Peers), func(p bridge.PeerRecord) bool { return peerHasHost(p, ip.String()) })
 }
 
-// MatchesOverlayEndpoint reports whether endpoint ("host:port" or "host") should be routed
-// through EasyTier MyGo's overlay dataplane (SOCKS5 BridgeForwarder when UserspaceMode is true):
-// true for any IsOverlayEndpoint target, any IP belonging to a live hub peer (HasPeerIP), or
-// any IP falling in an active connected EasyTier/Tailscale network's subnet (SelfIPv4 /24 or
-// SelfIPv6 /64), covering standalone non-CGNAT EasyTier peers (e.g. 10.126.126.x) as well as
-// Tailscale IPv4/IPv6 peers.
+// MatchesOverlayEndpoint requires a reserved overlay target or an exact advertised host.
+// A local interface address gives no prefix or ownership proof for neighboring hosts.
+// Retained path evidence still forbids system fallback while the bridge is unavailable.
 func (snap AssistantSnapshot) MatchesOverlayEndpoint(endpoint string) bool {
 	if IsOverlayEndpoint(endpoint) {
 		return true
 	}
-	if !snap.Enabled || !snap.Available {
-		return false
-	}
 	h := EndpointHost(endpoint)
-	ip := net.ParseIP(h)
-	if ip == nil || IsDisallowedIP(ip) {
-		return false
-	}
-	if snap.HasPeerIP(&net.TCPAddr{IP: ip}) {
-		return true
-	}
-	ip4 := ip.To4()
-	for _, n := range snap.SharedNetworks {
-		if !n.Connected {
-			continue
-		}
-		if ip4 != nil && n.SelfIPv4 != "" {
-			if selfIP := net.ParseIP(strings.TrimSpace(n.SelfIPv4)); selfIP != nil {
-				if s4 := selfIP.To4(); s4 != nil && s4[0] == ip4[0] && s4[1] == ip4[1] && s4[2] == ip4[2] {
-					return true
-				}
-			}
-		}
-		if ip4 == nil && n.SelfIPv6 != "" {
-			if selfIP := net.ParseIP(strings.TrimSpace(n.SelfIPv6)); selfIP != nil && selfIP.To4() == nil {
-				ip16, s16 := ip.To16(), selfIP.To16()
-				if ip16 != nil && s16 != nil && slices.Equal(ip16[:8], s16[:8]) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(bridge.SplitPeerPaths(snap.Peers), func(p bridge.PeerRecord) bool { return peerHasHost(p, h) })
 }
 
 // LocalLANIPv4s returns proxy-clean local LAN IPv4 addresses detected via MyGo-Network/netaddr,
@@ -509,16 +498,14 @@ func buildAssistantPhone(id string, peer bridge.PeerRecord, afSvc *bridge.Servic
 	}
 
 	var netID, netName, netKind string
-	for _, nid := range peer.NetworkIDs {
-		if ns, ok := netByID[nid]; ok && ns.Connected {
-			netID = ns.ID
+	if len(peer.NetworkIDs) == 1 {
+		netID = peer.NetworkIDs[0]
+		if ns, ok := netByID[netID]; ok && ns.Connected {
 			netName = strings.TrimSpace(ns.Name)
 			netKind = strings.ToLower(strings.TrimSpace(ns.Kind))
 			if netName == "" {
 				netName = ns.ID
 			}
-			// Prefer Tailscale or EasyTier label cleanly.
-			break
 		}
 	}
 

@@ -1,11 +1,14 @@
 package androidhost
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +17,9 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/core"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+	"github.com/YuanZhe-99/MyGo-Network/orchestrator"
 )
 
 // MeshSettings is the EasyTier network a paired desktop handed over (PLAN §9.1-1).
@@ -39,10 +44,19 @@ type pairPrompt struct {
 
 // meshRuntime is the phone's embedded core and mesh, opened on first use.
 type meshRuntime struct {
-	lib *core.Lib
-	mgr *mesh.Manager
-	err string
+	lib                    *core.Lib
+	mgr                    *mesh.Manager
+	err                    string
+	owner                  *orchestrator.Manager
+	eval                   arbitrator.Evaluation
+	revision, config, path uint64
+	networkRevision        uint64
+	active                 int
+	pending                bool
+	changed                chan struct{}
 }
+
+const phoneMeshID = "companion-mesh"
 
 // JoinMesh starts the embedded mesh in the desktop's network and remembers it, so it rejoins
 // whenever the Companion starts again.
@@ -56,7 +70,7 @@ func (h *Host) JoinMesh(req companion.MeshJoinRequest) (companion.MeshJoinRespon
 		cur = strings.TrimSpace(h.cfg.Mesh.NetworkName)
 	}
 	if cur != "" && target != "" && !strings.EqualFold(cur, target) {
-		h.appendAuditLocked(fmt.Sprintf("refused mesh switch from %q to %q by paired computer", cur, target))
+		h.appendAuditLocked("refused mesh switch by paired computer")
 		h.mu.Unlock()
 		h.notify()
 		return companion.MeshJoinResponse{Running: false, Message: L.MeshPhoneAlreadyJoined(cur)}, nil
@@ -79,95 +93,236 @@ func (h *Host) joinMesh(req companion.MeshJoinRequest, from string) (companion.M
 		return companion.MeshJoinResponse{}, err
 	}
 	h.mu.Lock()
-	full := h.cfg.Mesh != nil && h.cfg.Mesh.FullSpeed
-	h.mu.Unlock()
-	delegated := h.shouldDelegateBuiltInMesh(name, req.NetworkSecret)
-	var running bool
-	if delegated {
-		h.mu.Lock()
-		mgr := h.mesh.mgr
-		h.meshDelegated = true
-		h.mesh.err = ""
+	if from == "from paired computer" && h.cfg.Mesh != nil && !strings.EqualFold(strings.TrimSpace(h.cfg.Mesh.NetworkName), name) {
+		cur := h.cfg.Mesh.NetworkName
 		h.mu.Unlock()
-		if mgr != nil {
-			_ = mgr.Stop("")
-		}
-		running = true
-	} else {
-		running, err = h.startMesh(name, req.NetworkSecret, req.Peers, full)
-		h.mu.Lock()
-		h.meshDelegated = false
-		h.mu.Unlock()
+		return companion.MeshJoinResponse{Message: L.MeshPhoneAlreadyJoined(cur)}, nil
 	}
-	h.mu.Lock()
+	full := h.cfg.Mesh != nil && h.cfg.Mesh.FullSpeed
 	h.cfg.Mesh = &MeshSettings{NetworkName: name, Label: strings.TrimSpace(req.Label), Peers: req.Peers, SealedSecret: sealed, FullSpeed: full}
-	h.appendAuditLocked(fmt.Sprintf("joined mesh %q %s", name, from))
+	s := h.cfg.Mesh
+	h.appendAuditLocked("joined mesh " + from)
 	h.saveConfigLocked()
+	h.installMeshLocked(mesh.PublicNetID(name, req.NetworkSecret))
+	for h.cfg.Mesh == s && h.running && h.mesh.changed != nil {
+		phase := h.mesh.owner.Status(phoneMeshID).Phase
+		if phase != orchestrator.Starting && phase != orchestrator.Stopping {
+			break
+		}
+		changed := h.mesh.changed
+		h.mu.Unlock()
+		<-changed
+		h.mu.Lock()
+	}
+	var res companion.MeshJoinResponse
+	if h.cfg.Mesh == s && h.running {
+		st := h.mesh.owner.Status(phoneMeshID)
+		res.Running = h.meshDelegated || st.Mode == orchestrator.Standalone && st.Phase == orchestrator.Running && st.Instance.Config == h.mesh.config
+		if st.Err != nil {
+			res.Message = st.Err.Error()
+		}
+	}
 	h.mu.Unlock()
 	h.notify()
-	if err != nil {
-		return companion.MeshJoinResponse{Running: false, Message: err.Error()}, nil
-	}
-	return companion.MeshJoinResponse{Running: running}, nil
+	return res, nil
 }
 
-// resumeMesh rejoins the remembered network; a no-op when none is saved or when EasyTier MyGo
-// already manages the matching network via App Network Assistant arbitration.
-func (h *Host) resumeMesh() {
+// prepareMesh resolves only the public arbitration key for this server lifetime.
+func (h *Host) prepareMesh(ctx context.Context) {
 	h.mu.Lock()
 	s := h.cfg.Mesh
 	h.mu.Unlock()
-	if s == nil {
+	if s == nil || ctx.Err() != nil {
 		return
 	}
-	secret, err := unseal(s.SealedSecret)
-	if err != nil {
-		h.setMeshErr(err)
-		return
+	var secret []byte
+	var err error
+	if len(s.SealedSecret) > 0 {
+		secret, err = unseal(s.SealedSecret)
 	}
-	if h.shouldDelegateBuiltInMesh(s.NetworkName, string(secret)) {
-		h.mu.Lock()
-		mgr := h.mesh.mgr
-		h.meshDelegated = true
-		h.mesh.err = ""
+	h.mu.Lock()
+	if h.srvCtx != ctx || h.cfg.Mesh != s || !h.running || h.mesh.eval.PublicNetID != "" {
 		h.mu.Unlock()
-		if mgr != nil {
-			_ = mgr.Stop("")
-		}
-		h.notify()
 		return
 	}
-	_, _ = h.startMesh(s.NetworkName, string(secret), s.Peers, s.FullSpeed)
+	if err != nil {
+		h.mesh.err = err.Error()
+	} else {
+		h.installMeshLocked(mesh.PublicNetID(s.NetworkName, string(secret)))
+	}
+	h.mu.Unlock()
+	h.notify()
+}
+
+// installMeshLocked invalidates decisions made for an earlier network or listener.
+func (h *Host) installMeshLocked(public string) {
+	if h.mesh.active > 0 && h.mesh.eval.PublicNetID == public {
+		h.mesh.pending = true
+	} else {
+		h.mesh.config++
+		h.mesh.pending = false
+	}
+	h.mesh.err = ""
+	h.mesh.eval = arbitrator.Evaluation{NetworkID: phoneMeshID, PublicNetID: public, Decision: arbitrator.RunStandalone}
+	h.reconsiderMeshLocked()
+}
+
+// meshAwakeLocked includes the grace period following foreground or stream activity.
+func (h *Host) meshAwakeLocked() bool {
+	return h.running && !h.cfg.Stopped && h.network != "none" && (h.foreground || h.cfg.Standby || h.mesh.active > 0 || h.standaloneSuspend != nil)
+}
+
+// applyMeshLocked publishes a complete revision without waiting for core I/O.
+func (h *Host) applyMeshLocked() {
+	m := &h.mesh
+	m.revision++
+	h.meshDelegated = false
+	if !h.running || h.cfg.Mesh == nil || m.eval.PublicNetID == "" {
+		if m.owner != nil {
+			m.owner.Apply(m.revision, nil)
+		}
+		return
+	}
+	if m.owner == nil {
+		m.owner = orchestrator.New(h.runMesh)
+	}
+	awake := h.meshAwakeLocked()
+	if !awake && h.meshRebindTimer != nil {
+		h.meshRebindTimer.Stop()
+		h.meshRebindTimer = nil
+		m.path++
+	}
+	if m.pending && m.active == 0 {
+		m.config++
+		m.pending = false
+	}
+	h.meshDelegated = awake && m.eval.Decision == arbitrator.DelegatedToHub && !m.eval.DebouncePending
+	m.owner.Apply(m.revision, []orchestrator.Intent{{Evaluation: m.eval, Enabled: true, Suspended: !awake, Config: m.config}})
+}
+
+// watchMesh is the sole consumer of lifecycle notifications. Waiters reread status on each change.
+func (h *Host) watchMesh(ctx context.Context, owner *orchestrator.Manager, done chan struct{}) {
+	defer close(done)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-owner.Changes():
+		}
+		h.mu.Lock()
+		if h.srvCtx != ctx {
+			h.mu.Unlock()
+			return
+		}
+		close(h.mesh.changed)
+		h.mesh.changed = make(chan struct{})
+		h.mu.Unlock()
+		h.notify()
+	}
+}
+
+// drainMesh takes over Changes after the listener watcher exits and retries one failed close.
+func drainMesh(owner *orchestrator.Manager) error {
+	retried := false
+	for {
+		st := owner.Status(phoneMeshID)
+		switch st.Phase {
+		case orchestrator.Idle, orchestrator.Failed:
+			return st.Err
+		case orchestrator.StopFailed:
+			if retried || !owner.Retry(st.Instance) {
+				return st.Err
+			}
+			retried = true
+		default:
+			<-owner.Changes()
+		}
+	}
 }
 
 // onNetworkChanged records a ConnectivityManager network transition and schedules a debounced
 // EasyTier mesh rebind when switching between live transports (e.g., cellular <-> wifi).
 func (h *Host) onNetworkChanged(kind string) {
+	h.networkChanged(nil, kind)
+}
+
+// networkChanged accepts legacy transport names and ordered default-network observations.
+// A replacement Wi-Fi network advances the path even when its transport is unchanged.
+func (h *Host) networkChanged(ctx context.Context, kind string) {
+	kind, raw, ordered := strings.Cut(kind, ":")
+	var revision uint64
+	if ordered {
+		var err error
+		revision, err = strconv.ParseUint(raw, 10, 64)
+		if err != nil || revision == 0 {
+			return
+		}
+	}
 	h.mu.Lock()
-	prev := h.network
-	if prev == kind {
+	if ctx != nil && h.srvCtx != ctx {
 		h.mu.Unlock()
 		return
 	}
+	if kind == "" {
+		kind = "none"
+	}
+	prev := h.network
+	// StartServer clears the transport so a new listener can accept the same initial revision.
+	stale := revision <= h.mesh.networkRevision
+	if !ordered {
+		stale = h.mesh.networkRevision != 0 || prev == kind
+	}
+	if prev != "" && stale {
+		h.mu.Unlock()
+		return
+	}
+	h.mesh.networkRevision = revision
 	h.network = kind
-	shouldRebind := prev != "" && prev != kind && kind != "" && kind != "none" && h.cfg.Mesh != nil
+	h.mesh.path++
+	path := h.mesh.path
+	if h.mesh.owner != nil {
+		h.mesh.owner.UpdatePaths(path, path)
+	}
+	if h.meshRebindTimer != nil {
+		h.meshRebindTimer.Stop()
+		h.meshRebindTimer = nil
+	}
+	shouldRebind := prev != "" && h.meshAwakeLocked() && h.cfg.Mesh != nil
 	if shouldRebind {
-		if h.meshRebindTimer != nil {
-			h.meshRebindTimer.Stop()
-		}
 		delay := h.meshRebindDelay
 		if delay <= 0 {
 			delay = 700 * time.Millisecond
 		}
-		fn := h.resumeMesh
-		if h.onMeshRebind != nil {
-			fn = h.onMeshRebind
-		}
-		h.meshRebindTimer = time.AfterFunc(delay, fn)
+		s := h.cfg.Mesh
+		h.meshRebindTimer = time.AfterFunc(delay, func() {
+			h.mu.Lock()
+			if h.mesh.path != path {
+				h.mu.Unlock()
+				return
+			}
+			h.meshRebindTimer = nil
+			if h.cfg.Mesh != s || !h.meshAwakeLocked() {
+				h.mu.Unlock()
+				return
+			}
+			h.mesh.pending = true
+			h.applyMeshLocked()
+			fn := h.onMeshRebind
+			h.mu.Unlock()
+			if fn != nil {
+				fn()
+			}
+		})
 		h.appendAuditLocked(fmt.Sprintf("network switched (%s -> %s), refreshing mesh", prev, kind))
+	} else {
+		h.applyMeshLocked()
 	}
-	refreshLAN := h.running && h.foreground && kind != "" && kind != "none"
+	refreshLAN := h.running && h.foreground && h.srv != nil
+	refreshBridge := h.running && h.bridgeMgr != nil
 	h.mu.Unlock()
+	if refreshBridge {
+		h.syncBridgeManagerPolicy()
+	}
 	if refreshLAN {
 		h.syncLANAdvertising()
 	}
@@ -177,69 +332,78 @@ func (h *Host) onNetworkChanged(kind string) {
 // LeaveMesh stops the embedded mesh and forgets the network.
 func (h *Host) LeaveMesh() {
 	h.mu.Lock()
-	mgr := h.mesh.mgr
 	h.cfg.Mesh = nil
+	h.mesh.eval = arbitrator.Evaluation{}
+	h.lastDelegated = nil
+	h.arb.Reset()
+	h.applyMeshLocked()
 	h.meshDelegated = false
 	h.mesh.err = ""
 	h.appendAuditLocked("left mesh")
 	h.saveConfigLocked()
 	h.mu.Unlock()
-	if mgr != nil {
-		_ = mgr.Stop("")
-	}
 	h.notify()
 }
 
 // MeshState reports the remembered network and whether its mesh is running, for the view.
 func (h *Host) MeshState() (name string, running bool, errMsg string) {
 	h.mu.Lock()
-	mgr := h.mesh.mgr
+	owner := h.mesh.owner
 	if h.cfg.Mesh != nil {
 		name = h.cfg.Mesh.NetworkName
 	}
 	errMsg = h.mesh.err
 	h.mu.Unlock()
-	if mgr != nil {
-		st := mgr.Status("")
-		running = st.Running
-		if errMsg == "" {
-			errMsg = st.LastError
+	if owner != nil && name != "" {
+		st := owner.Status(phoneMeshID)
+		running = st.Phase == orchestrator.Running
+		if st.Err != nil {
+			errMsg = st.Err.Error()
 		}
 	}
 	return name, running, errMsg
 }
 
-// startMesh opens the core on first use and starts the mesh with no listeners (the phone only
-// dials out, `INV-07`), in low-power mode unless fullSpeed.
-func (h *Host) startMesh(name, secret string, peers []string, fullSpeed bool) (bool, error) {
+// meshHandle retires the phone's single reserved native instance.
+type meshHandle struct{ mgr *mesh.Manager }
+
+// Close retains ownership on failure so a replacement cannot race the old instance.
+func (m meshHandle) Close() error { return m.mgr.Stop("") }
+
+// runMesh uses credentials only inside the local adapter. A late start transfers its handle for cleanup.
+func (h *Host) runMesh(ctx context.Context, i orchestrator.Instance) (io.Closer, error) {
 	h.mu.Lock()
-	if h.mesh.lib == nil {
-		lib, err := openCore(h.stateDir)
-		if err != nil {
-			h.mesh.err = err.Error()
-			h.mu.Unlock()
-			h.notify()
-			return false, err
-		}
-		h.mesh.lib = lib
-		h.mesh.mgr = mesh.NewManager(lib)
+	if ctx.Err() != nil || !h.meshAwakeLocked() || h.cfg.Mesh == nil || h.mesh.config != i.Config {
+		h.mu.Unlock()
+		return nil, context.Canceled
 	}
+	s := *h.cfg.Mesh
 	mgr := h.mesh.mgr
 	h.mu.Unlock()
-
-	err := mgr.Start(mesh.Config{Enabled: true, NetworkName: name, NetworkSecret: secret, DeviceName: h.meshHost(), Peers: peers, LowPower: !fullSpeed})
-	h.setMeshErr(err)
-	return err == nil && mgr.Status("").Running, err
-}
-
-func (h *Host) setMeshErr(err error) {
-	h.mu.Lock()
-	h.mesh.err = ""
+	secret, err := unseal(s.SealedSecret)
 	if err != nil {
-		h.mesh.err = err.Error()
+		return nil, err
 	}
-	h.mu.Unlock()
-	h.notify()
+	if mgr == nil {
+		lib, err := openCore(h.stateDir)
+		if err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		h.mesh.lib = lib
+		h.mesh.mgr = mesh.NewManager(lib)
+		mgr = h.mesh.mgr
+		h.mu.Unlock()
+	}
+	name := h.meshHost()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	err = mgr.Start(mesh.Config{Enabled: true, NetworkName: s.NetworkName, NetworkSecret: string(secret), DeviceName: name, Peers: s.Peers, LowPower: !s.FullSpeed})
+	if err == nil && !mgr.Status("").Running {
+		err = errors.New("mesh did not start")
+	}
+	return meshHandle{mgr}, err
 }
 
 func makePairChoices(code string) [3]string {
@@ -366,10 +530,11 @@ func (h *Host) SetMeshFullSpeed(full bool) {
 		return
 	}
 	h.cfg.Mesh.FullSpeed = full
+	h.mesh.pending = true
+	h.applyMeshLocked()
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	h.notify()
-	go h.resumeMesh()
 }
 
 // MeshFullSpeed reports whether the joined mesh runs at full speed instead of low-power.
@@ -383,7 +548,9 @@ func (h *Host) MeshFullSpeed() bool {
 // unified NodeID and actual OS-allocated dynamic TCP port encoded via peerdisc.FormatMeshHostname
 // ("af-<16hex>-<4hexport>", fitting within EasyTier's 32-byte limit).
 func (h *Host) meshHost() string {
-	port := h.ListenPort()
+	h.mu.Lock()
+	port := h.servicePortLocked()
+	h.mu.Unlock()
 	if port < 0 || port > 65535 {
 		port = 0
 	}

@@ -70,6 +70,17 @@ go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 
 > **关于 `go.work` 的提示**：如果上级目录存在用于多仓库联调的本地 `go.work` 文件，在单独运行本仓验证门禁与 `tools/*` 命令时请先设置 `GOWORK=off`。
 
+## Android 桥接模板检查
+
+CI 使用模块系统解析出的 MyGo-Network 目录运行 PowerShell 检查。离线检查时，将 `$networkRoot` 指向本地固定版本的模块副本。脚本自身只读取本地文件。
+
+```powershell
+$networkRoot = go list -m -f '{{.Dir}}' github.com/YuanZhe-99/MyGo-Network
+./tools/check-androidbridge.ps1 -NetworkRoot $networkRoot
+```
+
+脚本先比对 SDK 中 Go 与 Kotlin 源码的签名指纹，检查包声明，将模板换行统一为 LF，再逐字节比对 `internal/androidbridge/android` 下的 UTF-8 文件 `MyGoBridgeClient.kt`、`MyGoCertAllowlist.kt`、`MyGoIdentityProvider.kt` 和 `MyGoNetworkSnapshot.kt`。有意升级 SDK 时，在脚本调用末尾加上 `-Write`，审阅这四个文件，再去掉 `-Write` 复查。`BridgePackages.kt` 和 `Power.kt` 单独维护。此检查仅核对模板一致性，APK 编译与真机检查需另行执行。
+
 ## 独立应用显示拓扑快照
 
 `go run ./tools/displayprobe` 可从当前连接的 ADB 目标设备采集一次只读的 JSON 诊断快照，不执行任何控制修改，也不会在磁盘落盘原始系统转储文件：

@@ -28,8 +28,12 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import java.io.File
 import java.io.FileInputStream
@@ -37,6 +41,10 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 /** Plugin entry point; methods run on the UI thread. */
@@ -48,11 +56,22 @@ class AndroFusePowerPlugin : MyGoPlugin {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val activeHandler = Handler(Looper.getMainLooper())
+    private var activeGeneration = 0L
+    private var activeExpiry: Runnable? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private val bridgeLock = Any()
     private var bridgeClient: MyGoBridgeClient? = null
+    @Volatile private var bridgeGeneration = 0L
+    private val bridgeOpens = ThreadPoolExecutor(
+        1, 1, 30L, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
+        java.util.concurrent.ThreadFactory { Thread(it, "bridge-open").apply { isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
     @Volatile private var identityHooked = false
-    @Volatile private var lastNetKind: String = ""
+    private val networkLock = Any()
+    private var lastNetwork: Network? = null
+    private var lastNetKind = "none"
+    private var networkRevision = 0L
     @Volatile private var cachedApkHash: String? = null
 
     private fun ensureBridgeClient(ctx: Context): MyGoBridgeClient = synchronized(bridgeLock) {
@@ -70,6 +89,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
             val client = bridgeClient ?: MyGoBridgeClient(appCtx).also { bridgeClient = it }
             (appCtx as? Application)?.let { app ->
+                client.watchBridgePackages(app)
                 client.attachLifecycle(
                     app = app,
                     onForegroundChanged = { fg ->
@@ -117,19 +137,12 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 ctx.stopService(Intent(ctx, AndroFuseStandbyService::class.java))
                 reply.success(true)
             }
-            "acquireActive" -> {
-                val timeoutMs = args.optLong("timeoutMs", 120_000L).coerceIn(1_000L, 600_000L)
-                acquireActive(ctx, timeoutMs)
-                reply.success(true)
+            "acquireActive", "releaseActive" -> {
+                val receipt = updateActive(ctx, args, method == "acquireActive")
+                if (receipt != null) reply.success(receipt)
+                else reply.failure(PluginFailure("power_unavailable", "Transfer locks unavailable"))
             }
-            "releaseActive" -> {
-                releaseActive()
-                reply.success(true)
-            }
-            "watchNetwork" -> {
-                watchNetwork(ctx)
-                reply.success(currentNetwork(ctx))
-            }
+            "watchNetwork" -> reply.success(watchNetwork(ctx))
             "watchWirelessDebugging" -> {
                 watchWirelessDebugging(ctx)
                 reply.success(true)
@@ -270,7 +283,10 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 reply.success(JSONObject()
                     .put("interactive", pm.isInteractive)
                     .put("powerSave", pm.isPowerSaveMode)
-                    .put("activeHeld", wakeLock?.isHeld == true)
+                    .put("activeHeld", wakeLock?.isHeld == true && wifiLock?.isHeld == true)
+                    .put("wakeHeld", wakeLock?.isHeld == true)
+                    .put("wifiHeld", wifiLock?.isHeld == true)
+                    .put("generation", activeGeneration)
                     .put("standby", AndroFuseStandbyService.running)
                     .put("network", currentNetwork(ctx)))
             }
@@ -296,17 +312,31 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 }.apply { isDaemon = true; start() }
             }
             "openBridgeFd" -> {
+                val budget = args.optLong("timeoutMs", 3000L).coerceIn(0L, 10_000L)
+                val deadline = SystemClock.elapsedRealtime() + budget
+                val generation = bridgeGeneration
                 ensureIdentityHooks(ctx)
-                val timeoutMs = args.optLong("timeoutMs", 3000L).coerceIn(500L, 10_000L)
                 val client = ensureBridgeClient(ctx)
-                Thread {
+                val open = Runnable {
+                    var fd = -1
                     try {
-                        val fd = client.openBridgeFd(timeoutMs)
+                        val remaining = deadline - SystemClock.elapsedRealtime()
+                        check(generation == bridgeGeneration && remaining > 0)
+                        fd = client.openBridgeFd(remaining)
+                        check(generation == bridgeGeneration && SystemClock.elapsedRealtime() < deadline)
                         reply.success(fd)
-                    } catch (t: Throwable) {
-                        reply.failure(PluginFailure("bridge_unavailable", t.message ?: "BridgeService unavailable"))
+                        fd = -1
+                    } catch (_: Throwable) {
+                        reply.failure(PluginFailure("bridge_unavailable", "BridgeService unavailable"))
+                    } finally {
+                        if (fd >= 0) runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
                     }
-                }.apply { isDaemon = true; start() }
+                }
+                try {
+                    bridgeOpens.execute(open)
+                } catch (_: RejectedExecutionException) {
+                    reply.failure(PluginFailure("bridge_unavailable", "BridgeService busy"))
+                }
             }
             "wakeBridge" -> {
                 ensureIdentityHooks(ctx)
@@ -314,9 +344,8 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 reply.success(true)
             }
             "closeBridge" -> {
-                synchronized(bridgeLock) {
-                    bridgeClient?.close()
-                }
+                bridgeGeneration++
+                synchronized(bridgeLock) { bridgeClient }?.close()
                 reply.success(true)
             }
             "networkSnapshot" -> {
@@ -338,6 +367,34 @@ class AndroFusePowerPlugin : MyGoPlugin {
         }
     }
 
+    /** Applies only newer requests on the UI thread and rolls back partial grants. */
+    private fun updateActive(ctx: Context, args: JSONObject, acquire: Boolean): JSONObject? {
+        val generation = args.getLong("generation")
+        if (generation > activeGeneration) {
+            activeGeneration = generation
+            activeExpiry?.let { activeHandler.removeCallbacks(it) }
+            activeExpiry = null
+            if (acquire) {
+                val timeout = args.optLong("timeoutMs", 120_000L).coerceIn(1_000L, 600_000L)
+                try {
+                    acquireActive(ctx, timeout)
+                    check(wakeLock?.isHeld == true && wifiLock?.isHeld == true)
+                    scheduleRelease(generation, timeout)
+                } catch (_: RuntimeException) {
+                    releaseActive(generation)
+                    return null
+                }
+            } else {
+                releaseActive(generation)
+            }
+        }
+        return JSONObject()
+            .put("generation", activeGeneration)
+            .put("wakeHeld", wakeLock?.isHeld == true)
+            .put("wifiHeld", wifiLock?.isHeld == true)
+    }
+
+    /** Renews the timed CPU lock and acquires Wi-Fi only when necessary. */
     private fun acquireActive(ctx: Context, timeoutMs: Long) {
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wl = wakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AndroFuse:transfer")
@@ -352,31 +409,73 @@ class AndroFusePowerPlugin : MyGoPlugin {
         if (!fl.isHeld) fl.acquire()
     }
 
-    private fun releaseActive() {
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wifiLock?.let { if (it.isHeld) it.release() }
+    /** Bounds Wi-Fi ownership independently of a Go release or plugin reply. */
+    private fun scheduleRelease(generation: Long, delayMs: Long) {
+        val expiry = Runnable {
+            if (generation == activeGeneration) {
+                activeExpiry = null
+                releaseActive(generation)
+            }
+        }
+        check(activeHandler.postDelayed(expiry, delayMs))
+        activeExpiry = expiry
     }
 
-    private fun watchNetwork(ctx: Context) {
-        if (netCallback != null) return
-        val emitKind = {
-            val kind = currentNetwork(ctx)
-            val prev = lastNetKind
-            lastNetKind = kind
-            if (kind == "wifi" && prev != "wifi" && nsdListener != null) {
-                restartWirelessDebugging(ctx)
-            }
-            PluginHost.emit("androfusePower", "network", kind)
+    /** Attempts both releases independently and retries while a lock remains held. */
+    private fun releaseActive(generation: Long) {
+        runCatching { wifiLock?.let { if (it.isHeld) it.release() } }
+        runCatching { wakeLock?.let { if (it.isHeld) it.release() } }
+        if (wifiLock?.isHeld == true || wakeLock?.isHeld == true) {
+            scheduleRelease(generation, 5_000L)
         }
-        lastNetKind = currentNetwork(ctx)
+    }
+
+    // The initial reply and callbacks share one sequence. Network identity stays on Android.
+    private fun watchNetwork(ctx: Context): String = synchronized(networkLock) {
+        if (netCallback != null) return@synchronized "$lastNetKind:$networkRevision"
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { emitKind() }
-            override fun onLost(network: Network) { emitKind() }
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { emitKind() }
+            // Android delivers these callbacks serially. Wait for the new default's own
+            // capabilities and ignore delayed loss or capability events for its predecessor.
+            private var selected: Network? = null
+
+            private fun publish(network: Network?, kind: String) {
+                val event = synchronized(networkLock) {
+                    if (lastNetwork == network && lastNetKind == kind) return
+                    lastNetwork = network
+                    lastNetKind = kind
+                    networkRevision++
+                    "$kind:$networkRevision"
+                }
+                PluginHost.emit("androfusePower", "network", event)
+                if (kind == "wifi" && nsdListener != null) restartWirelessDebugging(ctx)
+            }
+
+            override fun onAvailable(network: Network) {
+                selected = network
+                if (Build.VERSION.SDK_INT < 26) {
+                    cm.getNetworkCapabilities(network)?.let { publish(network, networkKind(it)) }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (network != selected) return
+                selected = null
+                publish(null, "none")
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (network == selected) publish(network, networkKind(caps))
+            }
         }
         cm.registerDefaultNetworkCallback(cb)
         netCallback = cb
+        // Register first so a loss between the snapshot and registration cannot be missed.
+        val initial = cm.activeNetwork
+        lastNetwork = initial
+        lastNetKind = cm.getNetworkCapabilities(initial)?.let { networkKind(it) } ?: "none"
+        networkRevision++
+        "$lastNetKind:$networkRevision"
     }
 
     // Wireless debugging advertises itself as _adb-tls-connect._tcp (and temporary pairing dialogs
@@ -541,6 +640,11 @@ class AndroFusePowerPlugin : MyGoPlugin {
     private fun currentNetwork(ctx: Context): String {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "none"
+        return networkKind(caps)
+    }
+
+    // Keep public status independent of the private callback sequence.
+    private fun networkKind(caps: NetworkCapabilities): String {
         return when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"

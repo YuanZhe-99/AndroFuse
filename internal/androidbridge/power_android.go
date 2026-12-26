@@ -58,11 +58,19 @@ func callPower(method string, args any) error {
 	return power.Call(ctx, method, args, nil)
 }
 
-func acquireActive(timeout time.Duration) {
-	_ = callPower("acquireActive", map[string]int64{"timeoutMs": timeout.Milliseconds()})
+// applyActive reads the actual lock states even when Android denied one of them.
+func applyActive(generation int64, on bool) (activeReceipt, error) {
+	method := "releaseActive"
+	args := map[string]int64{"generation": generation}
+	if on {
+		method = "acquireActive"
+		args["timeoutMs"] = activeHardTimeout.Milliseconds()
+	}
+	// Missing lock fields must fail confirmation for releases as well as acquisitions.
+	receipt := activeReceipt{Wake: !on, WiFi: !on}
+	err := SharedContent(method, args, &receipt)
+	return receipt, err
 }
-
-func releaseActive() { _ = callPower("releaseActive", nil) }
 
 // SetStandby starts or stops the opt-in foreground standby service (minimum-importance
 // notification titled title / text).

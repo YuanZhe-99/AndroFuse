@@ -21,6 +21,28 @@ func probeLocalADB(port int) (adb.Answer, error) {
 // on from the app is saved with a warning, since the system may only start adbd later.
 // Side effects: runs off the UI thread; the outcome shows on the Security tab.
 func (h *Host) SaveWirelessADBPort(port int) {
+	h.observeWirelessPort(nil, port)
+}
+
+// observeWirelessPort reserves the probe before dispatch so a late result cannot undo a clear.
+// A nil observer is an explicit user edit. Discovered ports require a TLS response.
+func (h *Host) observeWirelessPort(ctx context.Context, port int) {
+	if port < 0 || port > 65535 {
+		return
+	}
+	h.mu.Lock()
+	if ctx != nil && (h.srvCtx != ctx || h.cfg.ManualADBPort || h.manualProbe) {
+		h.mu.Unlock()
+		return
+	}
+	h.probeSeq++
+	h.manualProbe = ctx == nil && port > 0
+	seq := h.probeSeq
+	if port == 0 {
+		h.commitPortLocked(0, false)
+		return
+	}
+	h.mu.Unlock()
 	go func() {
 		ans, err := probeLocalADB(port)
 		msg := L.BeaconVerified()
@@ -30,12 +52,22 @@ func (h *Host) SaveWirelessADBPort(port int) {
 		case err != nil:
 			msg = L.BeaconUnverified()
 		}
-		if ans != adb.AnswerOpen {
-			h.SetWirelessADBPort(port)
-		}
 		h.mu.Lock()
+		if seq != h.probeSeq || ctx != nil && ctx != h.srvCtx {
+			h.mu.Unlock()
+			return
+		}
+		h.manualProbe = false
 		h.beaconCheck = msg
 		h.appendAuditLocked(fmt.Sprintf("wireless debugging port %d checked: %s", port, [...]string{"no adb", "Wireless debugging (TLS)", "plain adb tcpip, refused"}[ans]))
+		if ctx != nil && (ans != adb.AnswerTLS || err != nil) {
+			h.commitPortLocked(0, false)
+			return
+		}
+		if ans != adb.AnswerOpen {
+			h.commitPortLocked(port, ctx == nil)
+			return
+		}
 		h.mu.Unlock()
 		h.notify()
 	}()

@@ -320,6 +320,15 @@ pub unsafe extern "C" fn androfuse_call(
                 },
                 Err(e) => err_json(&format!("invalid mesh config: {e}")),
             },
+            "mesh.add_forward" => {
+                match serde_json::from_value::<mesh::ForwardRequest>(req.params) {
+                    Ok(req) => match mesh::add_forward(&req) {
+                        Ok(forward) => ok_json(forward),
+                        Err(e) => err_json(&e),
+                    },
+                    Err(_) => err_json("invalid mesh forward request"),
+                }
+            }
             "mesh.stop" => {
                 let r = mesh_ref(&req.params);
                 match mesh::stop(r.instance.as_deref()) {

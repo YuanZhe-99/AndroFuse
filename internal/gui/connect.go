@@ -61,6 +61,112 @@ type connectFlow struct {
 	ManualPort string
 	Notice     string
 	cancel     context.CancelFunc
+	ctx        context.Context
+	target     string
+	wizard     bool
+	activation bool
+	card       string
+}
+
+// beginConnect publishes the worker's unique context before it can report progress.
+func (a *App) beginConnect(timeout time.Duration, host string, port int) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	a.update(func() {
+		f := &a.connect
+		a.stopConnectLocked()
+		f.ctx, f.cancel, f.target, f.wizard = ctx, cancel, f.Input, a.addWizard.Open
+		f.activation = a.activate.Open
+		f.Phase, f.Progress, f.Host, f.Port, f.Notice = connectLooking, 0, host, port, ""
+		a.pendingOpen = nil
+	})
+	return ctx, cancel
+}
+
+// stopConnectLocked releases only work owned by the current attempt.
+func (a *App) stopConnectLocked() {
+	f := &a.connect
+	if f.cancel != nil {
+		f.cancel()
+	}
+	if f.card != "" {
+		delete(a.cardWork, f.card)
+	}
+	f.ctx, f.cancel, f.card = nil, nil, ""
+}
+
+// cancelWizardConnectLocked invalidates the advanced form when its wizard closes.
+func (a *App) cancelWizardConnectLocked() {
+	if a.connect.wizard {
+		a.resetConnectLocked()
+	}
+}
+
+// resetConnectLocked retains only editable input and the selected launch mode.
+func (a *App) resetConnectLocked() {
+	a.stopConnectLocked()
+	a.connect = connectFlow{Input: a.connect.Input, OpenAs: a.connect.OpenAs}
+}
+
+// ownsConnectLocked checks the request identity and target in the same critical section as publication.
+func (a *App) ownsConnectLocked(ctx context.Context) bool {
+	f := &a.connect
+	return f.ctx == ctx && ctx.Err() == nil && f.Input == f.target && (!f.wizard || a.addWizard.Open) && (!f.activation || a.activate.Open)
+}
+
+// connectProgress isolates wizard and activation probes from the advanced form.
+func (a *App) connectProgress(ctx context.Context, change func()) {
+	a.mu.Lock()
+	current := a.ownsConnectLocked(ctx)
+	if current {
+		change()
+	}
+	a.mu.Unlock()
+	if current {
+		a.refreshViews()
+	}
+}
+
+// finishConnect commits a single result and schedules a scan only for an accepted success.
+func (a *App) finishConnect(ctx context.Context, serial string, needPair bool, err error) {
+	scan := false
+	a.update(func() {
+		if a.connect.ctx != ctx {
+			return
+		}
+		if !a.ownsConnectLocked(ctx) {
+			a.resetConnectLocked()
+			return
+		}
+		a.stopConnectLocked()
+		switch {
+		case serial != "":
+			a.queueConnectedLocked(serial, a.connect.OpenAs)
+			scan = true
+		case needPair:
+			a.connect.Phase = connectNeedPair
+			if err != nil {
+				a.connect.Notice = a.failed(L.FailPair(), err)
+			}
+		default:
+			a.connect.Phase, a.connect.Notice = connectNoAnswer, a.connectFailure(err)
+		}
+	})
+	if scan {
+		a.RefreshDevices()
+	}
+}
+
+// runConnect delivers probing results through the same gate for every port source.
+func (a *App) runConnect(ctx context.Context, host string, port int) {
+	if ctx.Err() != nil {
+		a.finishConnect(ctx, "", false, ctx.Err())
+		return
+	}
+	serial, needPair, err := a.findAndConnect(ctx, host, port)
+	if needPair {
+		err = nil
+	}
+	a.finishConnect(ctx, serial, needPair, err)
 }
 
 // splitAddress splits what the user typed (IP, hostname, host:port, [ipv6]:port, or URL such as
@@ -98,8 +204,13 @@ func (a *App) unpairedMeshPhoneByQuery(q string) (networkPhone, bool) {
 		normHost = h
 	}
 	for _, p := range a.othersInNetworks() {
-		if (wantNodeID != "" && strings.EqualFold(p.NodeID, wantNodeID)) ||
-			(p.IPv4 != "" && (p.IPv4 == q || p.IPv4 == normHost)) ||
+		if wantNodeID != "" {
+			if strings.EqualFold(p.NodeID, wantNodeID) {
+				return p, true
+			}
+			continue
+		}
+		if (p.IPv4 != "" && (p.IPv4 == q || p.IPv4 == normHost)) ||
 			(p.ScopedDomain != "" && strings.EqualFold(p.ScopedDomain, normHost)) ||
 			strings.EqualFold(p.Name, q) {
 			return p, true
@@ -133,9 +244,7 @@ func (a *App) rememberedByNodeID(nodeHex string) (RememberedDevice, bool) {
 func (a *App) ConnectByAddress() {
 	a.mu.Lock()
 	in, openAs := a.connect.Input, a.connect.OpenAs
-	if a.connect.cancel != nil {
-		a.connect.cancel()
-	}
+	a.resetConnectLocked()
 	a.mu.Unlock()
 	in = strings.TrimSpace(in)
 	if in == "" {
@@ -146,7 +255,6 @@ func (a *App) ConnectByAddress() {
 		if r, ok := a.rememberedByNodeID(nid); ok {
 			a.CloseAddWizard()
 			a.connectRemembered(r, openAs)
-			a.resetConnect()
 			return
 		}
 		if p, ok := a.unpairedMeshPhoneByQuery(nid); ok {
@@ -157,28 +265,24 @@ func (a *App) ConnectByAddress() {
 		}
 		// Not yet in the passive snapshot: trigger bounded on-demand peerdisc.ResolveNodeID
 		// (Refresh: true) so newly online phones are discovered within ~1s over Channel 1 or 2.
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		formatted := target.NodeID.Format()
-		a.update(func() {
-			a.connect.cancel = cancel
-			a.connect.Phase, a.connect.Progress, a.connect.Host, a.connect.Port, a.connect.Notice = connectLooking, 0, formatted, 0, ""
-		})
+		ctx, cancel := a.beginConnect(6*time.Second, formatted, 0)
 		go func() {
 			defer cancel()
 			p, ok := a.resolveUnpairedByNodeID(ctx, target.NodeID)
-			if ctx.Err() != nil {
-				a.resetConnect()
-				return
-			}
 			if ok {
-				a.CloseAddWizard()
-				a.PairMeshPhone(p)
-				a.resetConnect()
+				a.pairMeshPhone(p, ctx)
 				return
 			}
 			a.update(func() {
-				a.connect.Phase = connectIdle
-				a.connect.Notice = L.ConnectNoSuchPhone(formatted)
+				if a.connect.ctx != ctx {
+					return
+				}
+				current := a.ownsConnectLocked(ctx)
+				a.resetConnectLocked()
+				if current {
+					a.connect.Notice = L.ConnectNoSuchPhone(formatted)
+				}
 			})
 		}()
 		return
@@ -221,24 +325,10 @@ func (a *App) ConnectByAddress() {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	a.update(func() {
-		a.connect.cancel = cancel
-		a.connect.Phase, a.connect.Progress, a.connect.Host, a.connect.Port, a.connect.Notice = connectLooking, 0, host, 0, ""
-	})
+	ctx, cancel := a.beginConnect(90*time.Second, host, 0)
 	go func() {
 		defer cancel()
-		serial, needPair, err := a.findAndConnect(ctx, host, port)
-		switch {
-		case ctx.Err() != nil && serial == "":
-			a.resetConnect()
-		case serial != "":
-			a.afterConnect(serial, openAs)
-		case needPair:
-			a.update(func() { a.connect.Phase = connectNeedPair })
-		default:
-			a.update(func() { a.connect.Phase, a.connect.Notice = connectNoAnswer, a.connectFailure(err) })
-		}
+		a.runConnect(ctx, host, port)
 	}()
 }
 
@@ -252,9 +342,11 @@ func (a *App) resolveUnpairedByNodeID(ctx context.Context, target nodeid.NodeID)
 		return networkPhone{}, false
 	}
 	first := eps[0]
+	var pairRoutes []companionRoute
 	var targets []string
 	var ipv4 string
 	for _, ep := range eps {
+		pairRoutes = appendPairEndpoint(pairRoutes, ep.Channel, ep.NetworkID, ep.Host, ep.Addr, int(ep.Port), target.Hex())
 		if ep.Channel != first.Channel {
 			continue
 		}
@@ -285,6 +377,7 @@ func (a *App) resolveUnpairedByNodeID(ctx context.Context, target nodeid.NodeID)
 		}
 	}
 	return networkPhone{
+		pairRoutes:   pairRoutes,
 		ViaAssistant: first.Channel == peerdisc.ChannelBridge,
 		DirectLAN:    first.Channel == peerdisc.ChannelLAN,
 		NodeID:       target.Hex(),
@@ -324,7 +417,7 @@ func (a *App) findAndConnect(ctx context.Context, host string, port int) (string
 			return s, false, nil
 		}
 		if ans, _ := adb.ProbeADB(ctx, net.JoinHostPort(host, strconv.Itoa(port))); ans == adb.AnswerTLS {
-			a.update(func() { a.connect.Port = port })
+			a.connectProgress(ctx, func() { a.connect.Port = port })
 			return "", true, err
 		}
 		return "", false, err
@@ -351,12 +444,12 @@ func (a *App) findAndConnect(ctx context.Context, host string, port int) (string
 		return "", false, errMeshNeedsCompanion
 	}
 	found := adb.FindWirelessPort(ctx, host, func(p float64) {
-		a.update(func() { a.connect.Progress = p })
+		a.connectProgress(ctx, func() { a.connect.Progress = p })
 	})
 	if found == 0 {
 		return "", false, nil
 	}
-	a.update(func() { a.connect.Port = found })
+	a.connectProgress(ctx, func() { a.connect.Port = found })
 	s, err := try(found)
 	if err != nil {
 		return "", true, err
@@ -375,11 +468,7 @@ func (a *App) PairAndConnect() {
 	if !okPort || !validPairCode(code) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	a.update(func() {
-		a.connect.cancel = cancel
-		a.connect.Phase, a.connect.Progress, a.connect.Notice = connectLooking, 0, ""
-	})
+	ctx, cancel := a.beginConnect(90*time.Second, f.Host, f.Port)
 	go func() {
 		defer cancel()
 		client, _, err := a.ensureADBAndLeases()
@@ -389,23 +478,20 @@ func (a *App) PairAndConnect() {
 			pcancel()
 		}
 		if err != nil {
-			a.update(func() { a.connect.Phase, a.connect.Notice = connectNeedPair, a.failed(L.FailPair(), err) })
+			a.finishConnect(ctx, "", true, err)
 			return
 		}
-		serial, needPair, err := a.findAndConnect(ctx, f.Host, f.Port)
-		switch {
-		case serial != "":
-			a.afterConnect(serial, f.OpenAs)
-		case needPair:
-			a.update(func() { a.connect.Phase = connectNeedPair })
-		default:
-			a.update(func() { a.connect.Phase, a.connect.Notice = connectNoAnswer, a.connectFailure(err) })
-		}
+		a.runConnect(ctx, f.Host, f.Port)
 	}()
 }
 
 // ConnectManualPort connects to the port the user read off the phone's Wireless debugging page.
 func (a *App) ConnectManualPort() {
+	a.connectManualPort(a.runConnect)
+}
+
+// connectManualPort registers the deadline and cancellation before dispatching the worker.
+func (a *App) connectManualPort(run func(context.Context, string, int)) {
 	a.mu.Lock()
 	f := a.connect
 	a.mu.Unlock()
@@ -413,46 +499,39 @@ func (a *App) ConnectManualPort() {
 	if !ok {
 		return
 	}
-	a.update(func() { a.connect.Phase, a.connect.Notice = connectLooking, "" })
+	ctx, cancel := a.beginConnect(20*time.Second, f.Host, p)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		serial, needPair, err := a.findAndConnect(ctx, f.Host, p)
-		switch {
-		case serial != "":
-			a.afterConnect(serial, f.OpenAs)
-		case needPair:
-			a.update(func() { a.connect.Phase = connectNeedPair })
-		default:
-			a.update(func() { a.connect.Phase, a.connect.Notice = connectNoAnswer, a.connectFailure(err) })
-		}
+		run(ctx, f.Host, p)
 	}()
 }
 
 // CancelConnect stops a running search and resets the card.
 func (a *App) CancelConnect() {
-	a.mu.Lock()
-	c := a.connect.cancel
-	a.mu.Unlock()
-	if c != nil {
-		c()
-	}
 	a.resetConnect()
 }
 
+// resetConnect invalidates the active request and clears the advanced form.
 func (a *App) resetConnect() {
-	a.update(func() {
-		in, openAs := a.connect.Input, a.connect.OpenAs
-		a.connect = connectFlow{Input: in, OpenAs: openAs}
-	})
+	a.update(a.resetConnectLocked)
+}
+
+// queueConnectedLocked transfers a completed attempt to the next device scan.
+func (a *App) queueConnectedLocked(serial string, openAs int) {
+	a.connect = connectFlow{OpenAs: openAs}
+	a.pendingOpen = &pendingOpen{Serial: serial, OpenAs: openAs}
 }
 
 // afterConnect clears the card and opens the phone at serial as openAs once a scan shows it.
 func (a *App) afterConnect(serial string, openAs int) {
-	a.update(func() {
-		a.connect = connectFlow{OpenAs: openAs}
-		a.pendingOpen = &pendingOpen{Serial: serial, OpenAs: openAs}
-	})
+	a.mu.Lock()
+	if a.connect.ctx != nil {
+		a.mu.Unlock()
+		return
+	}
+	a.queueConnectedLocked(serial, openAs)
+	a.mu.Unlock()
+	a.refreshViews()
 	a.RefreshDevices()
 }
 
@@ -474,6 +553,10 @@ func (a *App) openPending(devs []DiscoveredDevice) {
 		for _, tr := range d.Transports {
 			if tr.Serial == p.Serial && tr.State == "device" {
 				a.mu.Lock()
+				if a.pendingOpen != p {
+					a.mu.Unlock()
+					return
+				}
 				a.pendingOpen = nil
 				a.mu.Unlock()
 				a.openAs(d, p.OpenAs)
@@ -630,9 +713,14 @@ func (a *App) connectRemembered(r RememberedDevice, openAs int) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	a.update(func() { a.connect.cancel = cancel })
-	a.setCardWork(r.HardwareHash, cardWork{Busy: L.CardConnecting(r.displayName())})
+	ctx, cancel := a.beginConnect(45*time.Second, r.displayName(), 0)
+	a.connectProgress(ctx, func() {
+		a.connect.card, a.connect.OpenAs = r.HardwareHash, openAs
+		if a.cardWork == nil {
+			a.cardWork = map[string]cardWork{}
+		}
+		a.cardWork[r.HardwareHash] = cardWork{Busy: L.CardConnecting(r.displayName())}
+	})
 	go func() {
 		defer cancel()
 		client, _, err := a.ensureADBAndLeases()
@@ -641,15 +729,23 @@ func (a *App) connectRemembered(r RememberedDevice, openAs int) {
 			_, err = client.ConnectTLS(cctx, r.Endpoint, false)
 			ccancel()
 			if err == nil {
-				a.setCardWork(r.HardwareHash, cardWork{})
-				a.afterConnect(r.Endpoint, openAs)
+				a.finishConnect(ctx, r.Endpoint, false, nil)
 				return
 			}
 		}
 		if err == nil {
 			err = errors.New("no Wireless debugging address")
 		}
-		a.setCardWork(r.HardwareHash, cardWork{Note: a.failed(L.CardCantReach(r.displayName()), err)})
+		a.update(func() {
+			if a.connect.ctx != ctx {
+				return
+			}
+			current := a.ownsConnectLocked(ctx)
+			a.resetConnectLocked()
+			if current {
+				a.cardWork[r.HardwareHash] = cardWork{Note: a.failed(L.CardCantReach(r.displayName()), err)}
+			}
+		})
 	}()
 }
 
@@ -674,7 +770,7 @@ func (a *App) adbOverCompanion(ctx context.Context, hash string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	st, err := c.GetStatus(ctx)
+	st, err := a.authenticatedStatus(ctx, r, c)
 	_ = c.Close()
 	if err != nil {
 		return "", err
@@ -703,7 +799,7 @@ func (a *App) adbOverCompanion(ctx context.Context, hash string) (string, error)
 			direct := net.JoinHostPort(host, strconv.Itoa(st.WirelessADBPort))
 			dctx, dcancel := context.WithTimeout(ctx, 4*time.Second)
 			if _, err := client.ConnectTLS(dctx, direct, false); err == nil {
-				if prof, err := client.ProbeDevice(dctx, direct); err == nil && (prof.HardwareHash == hash || prof.DeviceHash == hash) {
+				if prof, err := client.ProbeDevice(dctx, direct); err == nil && ctx.Err() == nil && (prof.HardwareHash == hash || prof.DeviceHash == hash) {
 					dcancel()
 					a.noteWirelessEndpoint(hash, direct)
 					return direct, nil
@@ -713,39 +809,60 @@ func (a *App) adbOverCompanion(ctx context.Context, hash string) (string, error)
 			dcancel()
 		}
 	}
-	a.rt.coreMu.Lock()
-	if stop := a.rt.tunnels[hash]; stop != nil {
-		stop()
-		// Close the replaced tunnel's adb connection too, or adb lists the phone twice.
-		if old := a.rt.tunnelAddrs[hash]; old != "" {
-			go func() {
-				dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer dcancel()
-				_ = client.Disconnect(dctx, old)
-			}()
-		}
-	}
+	// Keep the current tunnel until the replacement has passed remote and ADB authentication.
 	tctx, stop := context.WithCancel(context.Background())
-	if a.rt.tunnels == nil {
-		a.rt.tunnels = map[string]context.CancelFunc{}
-	}
-	a.rt.tunnels[hash] = stop
-	a.rt.coreMu.Unlock()
+	stopSetup := context.AfterFunc(ctx, stop)
+	defer stopSetup()
 	local, err := companion.ServeTunnels(tctx, addr, string(tok), b.Fingerprint, st.WirelessADBPort)
 	if err != nil {
 		stop()
 		return "", err
 	}
-	a.rt.coreMu.Lock()
-	if a.rt.tunnelAddrs == nil {
-		a.rt.tunnelAddrs = map[string]string{}
-	}
-	a.rt.tunnelAddrs[hash] = local
-	a.rt.coreMu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if _, err := client.ConnectTLS(cctx, local, false); err != nil {
+		stop()
 		return "", err
+	}
+	disconnect := func(serial string) {
+		dctx, done := context.WithTimeout(context.Background(), 3*time.Second)
+		defer done()
+		_ = client.Disconnect(dctx, serial)
+	}
+	prof, err := client.ProbeDevice(cctx, local)
+	if err == nil && !strings.HasPrefix(hash, "mesh:") && prof.HardwareHash != hash && prof.DeviceHash != hash {
+		err = errors.New("wireless device identity mismatch")
+	}
+	a.rt.coreMu.Lock()
+	a.mu.Lock()
+	if err != nil || !stopSetup() || ctx.Err() != nil || a.quitting || !a.samePairingLocked(hash, b) {
+		a.mu.Unlock()
+		a.rt.coreMu.Unlock()
+		stop()
+		go disconnect(local)
+		if err != nil {
+			return "", err
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", errors.New(L.CompanionNotPaired())
+	}
+	oldStop, old := a.rt.tunnels[hash], a.rt.tunnelAddrs[hash]
+	if a.rt.tunnels == nil {
+		a.rt.tunnels = map[string]context.CancelFunc{}
+	}
+	if a.rt.tunnelAddrs == nil {
+		a.rt.tunnelAddrs = map[string]string{}
+	}
+	a.rt.tunnels[hash], a.rt.tunnelAddrs[hash] = stop, local
+	a.mu.Unlock()
+	a.rt.coreMu.Unlock()
+	if oldStop != nil {
+		oldStop()
+		if old != "" {
+			go disconnect(old)
+		}
 	}
 	return local, nil
 }
@@ -757,6 +874,7 @@ func (a *App) stopTunnels() {
 	for h, stop := range a.rt.tunnels {
 		stop()
 		delete(a.rt.tunnels, h)
+		delete(a.rt.tunnelAddrs, h)
 	}
 }
 
@@ -838,7 +956,7 @@ func (a *App) discoverAndConnectADB(ctx context.Context, hash string, allowPortS
 			ccancel()
 			if cerr == nil && c != nil {
 				sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
-				st, stErr := c.GetStatus(sctx)
+				st, stErr := a.authenticatedStatus(sctx, r, c)
 				_ = c.Close()
 				scancel()
 				if stErr == nil {

@@ -139,8 +139,7 @@ func (a *App) InstallUpdate() {
 	a.update_.Installing, a.update_.Progress, a.update_.Err = true, 0, ""
 	a.mu.Unlock()
 	go func() {
-		a.CloseAllSessions()
-		a.stopTunnels()
+		a.shutdownRuntime()
 		a.stopBundledADBForUpdate()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
@@ -156,13 +155,13 @@ func (a *App) InstallUpdate() {
 				a.update_.Err = err.Error()
 				a.update_.failed = up.Version
 			})
+			a.startNetworkWorkers()
 			return
 		}
 		a.mu.Lock()
 		a.quitting = true
 		a.mu.Unlock()
-		a.CloseAllSessions()
-		a.stopTunnels()
+		a.shutdownRuntime()
 		a.stopBundledADBForUpdate()
 		mygo.App.Relaunch()
 	}()

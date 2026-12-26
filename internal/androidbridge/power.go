@@ -77,57 +77,142 @@ const (
 	activeHardTimeout = 2 * time.Minute
 	// activeRenewAfter is how old an acquire may get before activity renews it.
 	activeRenewAfter = time.Minute
+	activeRetry      = 5 * time.Second
 )
 
-// lease tracks the transfer "activity lease" (partial wake lock + Wi-Fi lock).
-var lease struct {
-	mu       sync.Mutex
-	held     bool
-	acquired time.Time
-	idle     *time.Timer
+// activeReceipt records both lock observations after one platform operation.
+type activeReceipt struct {
+	Generation int64 `json:"generation"`
+	Wake       bool  `json:"wakeHeld"`
+	WiFi       bool  `json:"wifiHeld"`
 }
 
-// TouchActive marks transfer activity (file push, media frame, clipboard) and holds the
-// wake/Wi-Fi lock until activeIdle passes without another touch.
-// Side effects: on Android acquires or renews the native locks; elsewhere only updates state.
-func TouchActive() {
-	lease.mu.Lock()
-	defer lease.mu.Unlock()
+// activeLease serializes native operations in one worker while callers update demand.
+type activeLease struct {
+	mu                  sync.Mutex
+	apply               func(int64, bool) (activeReceipt, error)
+	wake                chan struct{}
+	generation          int64
+	deadline, confirmed time.Time
+}
+
+var lease = activeLease{apply: applyActive}
+
+// TouchActive extends shared transfer demand without waiting for the Android UI thread.
+func TouchActive() { lease.touch() }
+
+// ReleaseActive invalidates pending renewals and requests immediate platform cleanup.
+func ReleaseActive() { lease.release() }
+
+// ActiveHeld reports a current confirmation of both locks (a logical lease off Android).
+func ActiveHeld() bool { return lease.held() }
+
+// held excludes expired demand even when the worker is still waiting for a reply.
+func (l *activeLease) held() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	now := time.Now()
-	if !lease.held || now.Sub(lease.acquired) >= activeRenewAfter {
-		acquireActive(activeHardTimeout)
-		lease.held = true
-		lease.acquired = now
-	}
-	if lease.idle != nil {
-		lease.idle.Stop()
-	}
-	lease.idle = time.AfterFunc(activeIdle, releaseLease)
+	return now.Before(l.deadline) && !l.confirmed.IsZero() && now.Before(l.confirmed.Add(activeHardTimeout))
 }
 
-// ReleaseActive drops the activity lease immediately (session ended, server stopped).
-func ReleaseActive() {
-	lease.mu.Lock()
-	if lease.idle != nil {
-		lease.idle.Stop()
-		lease.idle = nil
+// touch starts a new generation only when demand was interrupted.
+func (l *activeLease) touch() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	newDemand := !now.Before(l.deadline)
+	if newDemand {
+		l.generation++
+		l.confirmed = time.Time{}
 	}
-	lease.mu.Unlock()
-	releaseLease()
+	l.deadline = now.Add(activeIdle)
+	if l.wake == nil {
+		l.wake = make(chan struct{}, 1)
+		go l.run()
+	} else if newDemand {
+		l.signal()
+	}
 }
 
-// ActiveHeld reports whether the activity lease is currently held.
-func ActiveHeld() bool {
-	lease.mu.Lock()
-	defer lease.mu.Unlock()
-	return lease.held
+// release clears demand atomically with invalidating any outstanding receipt.
+func (l *activeLease) release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.deadline.IsZero() {
+		l.generation++
+		l.deadline, l.confirmed = time.Time{}, time.Time{}
+		l.signal()
+	}
 }
 
-func releaseLease() {
-	lease.mu.Lock()
-	defer lease.mu.Unlock()
-	if lease.held {
-		releaseActive()
-		lease.held = false
+// signal coalesces changes while the worker is busy. The caller holds mu.
+func (l *activeLease) signal() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// run rechecks the latest deadline after every wake. Only this worker submits
+// operations, and Android rejects older generations even after a call timed out.
+func (l *activeLease) run() {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var retry time.Time
+	var retryGen int64
+	var releaseAttempts int
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for {
+		now := time.Now()
+		on := now.Before(l.deadline)
+		if !on && !l.deadline.IsZero() {
+			l.generation++
+			l.deadline, l.confirmed = time.Time{}, time.Time{}
+		} else if on {
+			releaseAttempts = 0
+		}
+		var next time.Time
+		if on && !l.confirmed.IsZero() {
+			next = l.confirmed.Add(activeRenewAfter)
+		} else if retryGen == l.generation {
+			next = retry
+		}
+		if on && l.deadline.Before(next) {
+			next = l.deadline
+		}
+		if now.Before(next) {
+			timer.Reset(next.Sub(now))
+			wake := l.wake
+			l.mu.Unlock()
+			select {
+			case <-timer.C:
+			case <-wake:
+			}
+			l.mu.Lock()
+			continue
+		}
+		l.generation++
+		gen := l.generation
+		l.mu.Unlock()
+		r, err := l.apply(gen, on)
+		l.mu.Lock()
+		if gen != l.generation || on != time.Now().Before(l.deadline) {
+			continue
+		}
+		ok := err == nil && r.Generation == gen && r.Wake == on && r.WiFi == on
+		if !on {
+			releaseAttempts++
+			if ok || releaseAttempts >= 3 {
+				l.wake = nil
+				return
+			}
+		} else if ok {
+			l.confirmed = now
+			continue
+		} else {
+			l.confirmed = time.Time{}
+		}
+		retryGen, retry = gen, time.Now().Add(activeRetry)
 	}
 }

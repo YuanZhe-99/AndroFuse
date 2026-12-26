@@ -66,6 +66,7 @@ func (a *App) OpenAddWizard(tab int) {
 // CloseAddWizard closes the "+ Add a phone" modal and cancels any in-flight Wi-Fi pairing.
 func (a *App) CloseAddWizard() {
 	a.mu.Lock()
+	a.cancelWizardConnectLocked()
 	cancel := a.addWizard.cancel
 	a.addWizard.Open = false
 	a.addWizard.Busy = false
@@ -309,7 +310,7 @@ func (a *App) startActivatePoll(ctx context.Context, hash string) {
 				dcancel()
 				if cerr == nil && c != nil {
 					sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
-					if gst, serr := c.GetStatus(sctx); serr == nil {
+					if gst, serr := a.authenticatedStatus(sctx, r, c); serr == nil {
 						st = gst
 						a.mu.Lock()
 						if a.peerStatus == nil {

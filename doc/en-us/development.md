@@ -70,6 +70,17 @@ go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 
 > **Note on `go.work`**: If a parent directory contains a local `go.work` file for multi-repo development, set `GOWORK=off` when running standalone verification and `tools/*` commands.
 
+## Android bridge template check
+
+CI runs the PowerShell check against the MyGo-Network directory resolved by the module system. For an offline check, point `$networkRoot` at a local copy of the pinned module. The script itself reads only local files.
+
+```powershell
+$networkRoot = go list -m -f '{{.Dir}}' github.com/YuanZhe-99/MyGo-Network
+./tools/check-androidbridge.ps1 -NetworkRoot $networkRoot
+```
+
+The script compares the signing fingerprints in the SDK Go and Kotlin sources, checks the package header, normalizes template line endings to LF and compares the UTF-8 bytes of `MyGoBridgeClient.kt`, `MyGoCertAllowlist.kt`, `MyGoIdentityProvider.kt` and `MyGoNetworkSnapshot.kt` in `internal/androidbridge/android`. For an intentional SDK update, append `-Write` to the script invocation, review the four files and rerun without `-Write`. Maintain `BridgePackages.kt` and `Power.kt` separately. This check covers template drift only. APK compilation and device checks remain separate.
+
 ## Independent app display snapshots
 
 `go run ./tools/displayprobe` captures a single read-only JSON diagnostic snapshot from a connected ADB target without performing any control mutations or writing raw system dumps to disk:

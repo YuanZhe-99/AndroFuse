@@ -47,12 +47,12 @@ For per-platform OS mechanisms, tested configurations, and known limitations, se
 ### Flexible Connectivity & Optional Companion
 - **Zero-Setup USB & Encrypted Wi-Fi ADB**: Windows packages include official Android Platform Tools (`adb`) and download them on demand if missing. A guided **Add a phone** wizard handles USB authorization, automatic same-Wi-Fi 6-digit TLS pairing (`_adb-tls-pairing._tcp`), and unified device deduplication across USB, Wi-Fi, and Companion routes.
 - **Authenticated Android Companion**: Optional same-version ARM64 APK paired via a TLS 1.3 session-bound 6-digit confirmation prompt. Enables **Enhanced mode** streaming without keeping Wireless debugging enabled, optional **Enhance Wi-Fi security** (automatically turns off Wireless debugging once the Companion has an independent route and wireless work is idle), live battery and thermal status, session-scoped notification sync with inline replies, explicit clipboard sharing, resumable 16 MiB inbox file transfers, and read-only folder sharing via Android's Storage Access Framework.
-- **Unified 4×4 `NodeID`, EasyTier MyGo Assistant & Three-Channel Networking**: Both Windows PCs and the Android Companion derive a deterministic unified 4×4 `NodeID` (`xxxx xxxx xxxx xxxx`) via `MyGo-Network` and support three complementary connectivity channels: (1) **EasyTier MyGo App Network Assistant** (enabled by default, sharing active **EasyTier** and **Tailscale** networks across kernel TUN and userspace/Android non-VPN Clash-coexistence modes while automatically pausing duplicate built-in EasyTier tunnels), (2) **built-in userspace EasyTier** (`no_tun`, disabled by default, supporting up to 8 independent networks), and (3) **direct IP / hostname / URL connection** with automatic authenticated exchange of proxy-clean local endpoints (`LAN`, `.local`, `*.ts.net`, `*.et.net`).
+- **Find a phone by 4×4 `NodeID` or address**. Use the App Network Assistant (enabled by default) for shared EasyTier and Tailscale networks, join up to eight built-in userspace EasyTier networks (off by default), or connect directly. The Android Companion announces its current TCP port on the LAN while in the foreground. Windows initiates Companion connections and advertises no Companion listener.
 
 ### Native Windows Performance & Desktop Integration
 - **Direct3D 11 & Media Foundation Pipeline**: Decodes H.264 and HEVC streams through hardware-accelerated Media Foundation / DXVA directly into reusable NV12 ring buffers and `ui.Bitmap.UpdateYUV` GPU shaders with zero steady-state heap allocations per frame. Every session header displays honest live telemetry: negotiated resolution versus target, measured frame rate, and hardware/software decoder status.
 - **Android on this PC**: Optional on-demand headless Android 16 virtual machine (`arm64-v8a` on Windows ARM64, `x86_64` on Windows x64) stored under `%LOCALAPPDATA%\AndroFuse\vm\` so you can run Android app windows without a physical phone.
-- **Tray Quick Panel & Opt-In Local Assistant**: Single-click the Windows tray icon to switch phones, launch favorite or recent apps, capture a phone screenshot, or put the phone screen to sleep. An opt-in, default-disabled loopback MCP server (`127.0.0.1`, 30-minute bearer token, per-tool approval cards, and emergency stop) allows controlled local automation.
+- **Tray Quick Panel & Opt-In Local Assistant**: Single-click the Windows tray icon to switch phones, launch favorite or recent apps, capture a phone screenshot, or put the phone screen to sleep. Closing all sessions keeps joined networks available. Quit AndroFuse to shut down desktop networking. An opt-in, default-disabled loopback MCP server (`127.0.0.1`, 30-minute bearer token, per-tool approval cards, and emergency stop) allows controlled local automation.
 - **Bilingual Interface**: English and Simplified Chinese (简体中文), with light, dark, and system-following themes.
 
 ## Installation & Quick Start
@@ -112,11 +112,11 @@ For local development loops, UI render tests, `tools/displayprobe`, and live dev
 
 ## Network Access & Privacy
 
-AndroFuse operates locally by default and makes external network connections only when explicitly configured or requested:
+Basic USB operation is local. Discovery, shared networks, updates and optional downloads can use the network as described below.
 
 - **GitHub** (`api.github.com`, `github.com`) when checking for or downloading Ed25519-signed desktop updates (configurable or disabled in **Settings › About and updates**).
 - **Google** (`dl.google.com`) only if bundled Android Platform Tools (`adb`) are missing and downloaded on demand, or when you download the optional **Android on this PC** virtual machine.
-- **EasyTier MyGo / EasyTier / Tailscale peers** only when you connect via an active local **EasyTier MyGo** App Network Assistant session or explicitly add and join a **Cross-network** in **Settings › Network** (or on the Android Companion).
+- **Local discovery and network peers**. Discovery can run before pairing. Windows tries available paths to the phone. Confirm the matching six-digit code on the phone. After approval, the desktop checks the certificate and authenticates again before saving the network pairing. The phone can share or withdraw filtered connection addresses over the authenticated link.
 
 Phone vendor logos are bundled offline. Companion pairing tokens and network secrets are sealed locally with Windows DPAPI and Android Keystore. Saved diagnostic logs (`Settings › About and updates › Save logs…`) scrub device serial numbers, non-loopback IP addresses, and credentials, and never record notification replies or clipboard text.
 
