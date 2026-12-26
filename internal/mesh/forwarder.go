@@ -24,6 +24,7 @@ type BridgeForwarder struct {
 
 	mu       sync.Mutex
 	status   bridge.Status
+	dialer   *dialer.Dialer
 	forwards map[string]*forwardEntry // keyed by normalized remote target "host:port"
 	localSet map[string]bool          // active "127.0.0.1:<port>" addresses
 	closed   bool
@@ -51,18 +52,21 @@ func NewBridgeForwarder(client *bridge.Client) *BridgeForwarder {
 // and Hub DNS resolution.
 func (f *BridgeForwarder) UpdateStatus(st bridge.Status) {
 	f.mu.Lock()
+	if f.status.Dataplane != st.Dataplane ||
+		f.status.CallerRouted != st.CallerRouted ||
+		f.status.Socks5Addr != st.Socks5Addr ||
+		f.status.DNSAddr != st.DNSAddr {
+		f.dialer = nil
+	}
 	f.status = st
 	f.mu.Unlock()
 }
 
-// DialOverlay opens one TCP connection to remoteAddr (IP:port or domain:port) using the current
-// EasyTier MyGo dataplane: direct TUN with Fake-IP blocking & Hub DNS when CallerRouted in TUN/VPN
-// mode, or tunneled via bridge.Client.OpenSOCKS5 in userspace / Android non-VPN coexistence mode.
-func (f *BridgeForwarder) DialOverlay(ctx context.Context, remoteAddr string) (net.Conn, error) {
-	f.mu.Lock()
+func (f *BridgeForwarder) dialerLocked() *dialer.Dialer {
+	if f.dialer != nil {
+		return f.dialer
+	}
 	st := f.status
-	f.mu.Unlock()
-
 	useProxy := UsesUserspaceDataplane(st)
 	var opener dialer.ProxyConnOpener
 	if useProxy {
@@ -70,13 +74,22 @@ func (f *BridgeForwarder) DialOverlay(ctx context.Context, remoteAddr string) (n
 	} else if st.Socks5Addr != "" {
 		opener = dialer.TCPProxyOpener(st.Socks5Addr, nil)
 	}
-
-	d := dialer.New(dialer.Config{
+	f.dialer = dialer.New(dialer.Config{
 		Bridge:        f.client,
 		OpenProxyConn: opener,
 		HubDNSAddr:    st.DNSAddr,
 		ForceProxy:    useProxy,
 	})
+	return f.dialer
+}
+
+// DialOverlay opens one TCP connection to remoteAddr (IP:port or domain:port) using the current
+// EasyTier MyGo dataplane: direct TUN with Fake-IP blocking & Hub DNS when CallerRouted in TUN/VPN
+// mode, or tunneled via bridge.Client.OpenSOCKS5 in userspace / Android non-VPN coexistence mode.
+func (f *BridgeForwarder) DialOverlay(ctx context.Context, remoteAddr string) (net.Conn, error) {
+	f.mu.Lock()
+	d := f.dialerLocked()
+	f.mu.Unlock()
 	return d.DialContext(ctx, "tcp", strings.TrimSpace(remoteAddr))
 }
 
@@ -176,7 +189,7 @@ func (f *BridgeForwarder) serve(ctx context.Context, ln net.Listener, target str
 		}
 		go func(lc net.Conn) {
 			tuneTCP(lc)
-			dctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			remote, err := f.DialOverlay(dctx, target)
 			cancel()
 			if err != nil {

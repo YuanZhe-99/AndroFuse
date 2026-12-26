@@ -18,6 +18,7 @@ import (
 
 	"github.com/YuanZhe-99/MyGo-Helper/fsutil"
 	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
+	"github.com/YuanZhe-99/MyGo-UI/chrome"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -44,6 +45,8 @@ type Prefs struct {
 	AppsInWindow    bool `json:"apps_in_window,omitempty"`
 	// SidebarRail folds the sidebar to a rail of icons.
 	SidebarRail bool `json:"sidebar_rail,omitempty"`
+	// NavLayout selects "sidebar" (default) or "top" (TopTabs bar) for the desktop shell.
+	NavLayout string `json:"nav_layout,omitempty"`
 	// HideOthersInNetworks hides discovered unpaired network/Wi-Fi phones on Home when true;
 	// false (the default) surfaces newly discovered phones right away.
 	HideOthersInNetworks bool `json:"hide_others_in_networks,omitempty"`
@@ -245,6 +248,39 @@ func (a *App) LanguagePref() string {
 	return a.prefs.Language
 }
 
+// isTopTabs reports whether the desktop shell is configured to use the TopTabs bar layout.
+func (a *App) isTopTabs() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prefs.NavLayout == "top"
+}
+
+// setNavLayout persists the desktop navigation layout ("sidebar" or "top") and refreshes views.
+func (a *App) setNavLayout(layout string) {
+	if layout != "top" {
+		layout = "sidebar"
+	}
+	a.update(func() {
+		a.prefs.NavLayout = layout
+		a.savePrefs()
+	})
+}
+
+// effectiveNavLayout resolves the active chrome.DesktopShell layout for window width winW.
+func (a *App) effectiveNavLayout(winW float32) chrome.Layout {
+	a.mu.Lock()
+	navLayout := a.prefs.NavLayout
+	rail := a.prefs.SidebarRail
+	a.mu.Unlock()
+	if navLayout == "top" {
+		return chrome.TopTabs
+	}
+	if rail || winW < railBreak {
+		return chrome.Rail
+	}
+	return chrome.Sidebar
+}
+
 // StartInTray reports whether AndroFuse was opened at Windows sign-in and should show only its
 // tray icon (Settings › General › Start and close).
 func (a *App) StartInTray() bool {
@@ -271,6 +307,11 @@ func (a *App) startForOS(goos string) {
 	if goos == "android" {
 		return
 	}
+	a.mu.Lock()
+	if len(a.remembered) == 0 && len(a.devices) == 0 && isAppsPage(a.page) {
+		a.page = pagePhones
+	}
+	a.mu.Unlock()
 	go func() {
 		on := mygo.App.OpenAtLogin()
 		a.update(func() { a.openAtLogin = on })

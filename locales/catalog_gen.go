@@ -8517,3 +8517,279 @@ func NetChannelLAN() string {
 func (msgs Messages) NetChannelLAN() string {
 	return Catalog.Format(msgs.locale, "NetChannelLAN", nil)
 }
+
+// NavLayoutLabel says "Navigation layout"
+// in the language the app shows.
+func NavLayoutLabel() string {
+	return Catalog.Say("NavLayoutLabel", nil)
+}
+
+// NavLayoutLabel says "Navigation layout"
+// in the language of msgs.
+func (msgs Messages) NavLayoutLabel() string {
+	return Catalog.Format(msgs.locale, "NavLayoutLabel", nil)
+}
+
+// NavLayoutSub says "Choose a left sidebar or a compact top bar for navigation and active streams."
+// in the language the app shows.
+func NavLayoutSub() string {
+	return Catalog.Say("NavLayoutSub", nil)
+}
+
+// NavLayoutSub says "Choose a left sidebar or a compact top bar for navigation and active streams."
+// in the language of msgs.
+func (msgs Messages) NavLayoutSub() string {
+	return Catalog.Format(msgs.locale, "NavLayoutSub", nil)
+}
+
+// NavLayoutSidebar says "Sidebar"
+// in the language the app shows.
+func NavLayoutSidebar() string {
+	return Catalog.Say("NavLayoutSidebar", nil)
+}
+
+// NavLayoutSidebar says "Sidebar"
+// in the language of msgs.
+func (msgs Messages) NavLayoutSidebar() string {
+	return Catalog.Format(msgs.locale, "NavLayoutSidebar", nil)
+}
+
+// NavLayoutTop says "Top bar"
+// in the language the app shows.
+func NavLayoutTop() string {
+	return Catalog.Say("NavLayoutTop", nil)
+}
+
+// NavLayoutTop says "Top bar"
+// in the language of msgs.
+func (msgs Messages) NavLayoutTop() string {
+	return Catalog.Format(msgs.locale, "NavLayoutTop", nil)
+}
+
+// NavSwitchTopBar says "Switch to top bar"
+// in the language the app shows.
+func NavSwitchTopBar() string {
+	return Catalog.Say("NavSwitchTopBar", nil)
+}
+
+// NavSwitchTopBar says "Switch to top bar"
+// in the language of msgs.
+func (msgs Messages) NavSwitchTopBar() string {
+	return Catalog.Format(msgs.locale, "NavSwitchTopBar", nil)
+}
+
+// NavSwitchSidebar says "Switch to sidebar"
+// in the language the app shows.
+func NavSwitchSidebar() string {
+	return Catalog.Say("NavSwitchSidebar", nil)
+}
+
+// NavSwitchSidebar says "Switch to sidebar"
+// in the language of msgs.
+func (msgs Messages) NavSwitchSidebar() string {
+	return Catalog.Format(msgs.locale, "NavSwitchSidebar", nil)
+}
+
+// NavPhoneWorkspace says "Current phone"
+// in the language the app shows.
+func NavPhoneWorkspace() string {
+	return Catalog.Say("NavPhoneWorkspace", nil)
+}
+
+// NavPhoneWorkspace says "Current phone"
+// in the language of msgs.
+func (msgs Messages) NavPhoneWorkspace() string {
+	return Catalog.Format(msgs.locale, "NavPhoneWorkspace", nil)
+}
+
+// NavSwitchPhone says "Switch target phone"
+// in the language the app shows.
+func NavSwitchPhone() string {
+	return Catalog.Say("NavSwitchPhone", nil)
+}
+
+// NavSwitchPhone says "Switch target phone"
+// in the language of msgs.
+func (msgs Messages) NavSwitchPhone() string {
+	return Catalog.Format(msgs.locale, "NavSwitchPhone", nil)
+}
+
+// NavSelectedBadge says "Selected"
+// in the language the app shows.
+func NavSelectedBadge() string {
+	return Catalog.Say("NavSelectedBadge", nil)
+}
+
+// NavSelectedBadge says "Selected"
+// in the language of msgs.
+func (msgs Messages) NavSelectedBadge() string {
+	return Catalog.Format(msgs.locale, "NavSelectedBadge", nil)
+}
+
+// ActionOpenWorkspace says "Open workspace"
+// in the language the app shows.
+func ActionOpenWorkspace() string {
+	return Catalog.Say("ActionOpenWorkspace", nil)
+}
+
+// ActionOpenWorkspace says "Open workspace"
+// in the language of msgs.
+func (msgs Messages) ActionOpenWorkspace() string {
+	return Catalog.Format(msgs.locale, "ActionOpenWorkspace", nil)
+}
+
+// OfflineBannerTitle says "{name} is currently offline"
+// in the language the app shows.
+func OfflineBannerTitle(name string) string {
+	return Catalog.Say("OfflineBannerTitle", map[string]any{"name": name})
+}
+
+// OfflineBannerTitle says "{name} is currently offline"
+// in the language of msgs.
+func (msgs Messages) OfflineBannerTitle(name string) string {
+	return Catalog.Format(msgs.locale, "OfflineBannerTitle", map[string]any{"name": name})
+}
+
+// OfflineBannerSub says "Last connected {when}. Cached apps and history stay available below."
+// in the language the app shows.
+func OfflineBannerSub(when string) string {
+	return Catalog.Say("OfflineBannerSub", map[string]any{"when": when})
+}
+
+// OfflineBannerSub says "Last connected {when}. Cached apps and history stay available below."
+// in the language of msgs.
+func (msgs Messages) OfflineBannerSub(when string) string {
+	return Catalog.Format(msgs.locale, "OfflineBannerSub", map[string]any{"when": when})
+}
+
+// OfflineSwitchTo says "Switch to {name}"
+// in the language the app shows.
+func OfflineSwitchTo(name string) string {
+	return Catalog.Say("OfflineSwitchTo", map[string]any{"name": name})
+}
+
+// OfflineSwitchTo says "Switch to {name}"
+// in the language of msgs.
+func (msgs Messages) OfflineSwitchTo(name string) string {
+	return Catalog.Format(msgs.locale, "OfflineSwitchTo", map[string]any{"name": name})
+}
+
+// OfflineAppsHint says "Clicking a cached app will try to reconnect {name} and launch it."
+// in the language the app shows.
+func OfflineAppsHint(name string) string {
+	return Catalog.Say("OfflineAppsHint", map[string]any{"name": name})
+}
+
+// OfflineAppsHint says "Clicking a cached app will try to reconnect {name} and launch it."
+// in the language of msgs.
+func (msgs Messages) OfflineAppsHint(name string) string {
+	return Catalog.Format(msgs.locale, "OfflineAppsHint", map[string]any{"name": name})
+}
+
+// HeroStartDeX says "Start Samsung DeX"
+// in the language the app shows.
+func HeroStartDeX() string {
+	return Catalog.Say("HeroStartDeX", nil)
+}
+
+// HeroStartDeX says "Start Samsung DeX"
+// in the language of msgs.
+func (msgs Messages) HeroStartDeX() string {
+	return Catalog.Format(msgs.locale, "HeroStartDeX", nil)
+}
+
+// HeroLargeScreen says "Large screen"
+// in the language the app shows.
+func HeroLargeScreen() string {
+	return Catalog.Say("HeroLargeScreen", nil)
+}
+
+// HeroLargeScreen says "Large screen"
+// in the language of msgs.
+func (msgs Messages) HeroLargeScreen() string {
+	return Catalog.Format(msgs.locale, "HeroLargeScreen", nil)
+}
+
+// HeroPhoneScreen says "Phone screen"
+// in the language the app shows.
+func HeroPhoneScreen() string {
+	return Catalog.Say("HeroPhoneScreen", nil)
+}
+
+// HeroPhoneScreen says "Phone screen"
+// in the language of msgs.
+func (msgs Messages) HeroPhoneScreen() string {
+	return Catalog.Format(msgs.locale, "HeroPhoneScreen", nil)
+}
+
+// HeroCamera says "Camera"
+// in the language the app shows.
+func HeroCamera() string {
+	return Catalog.Say("HeroCamera", nil)
+}
+
+// HeroCamera says "Camera"
+// in the language of msgs.
+func (msgs Messages) HeroCamera() string {
+	return Catalog.Format(msgs.locale, "HeroCamera", nil)
+}
+
+// NavAppsShort says "Apps"
+// in the language the app shows.
+func NavAppsShort() string {
+	return Catalog.Say("NavAppsShort", nil)
+}
+
+// NavAppsShort says "Apps"
+// in the language of msgs.
+func (msgs Messages) NavAppsShort() string {
+	return Catalog.Format(msgs.locale, "NavAppsShort", nil)
+}
+
+// NavFilesShort says "Files"
+// in the language the app shows.
+func NavFilesShort() string {
+	return Catalog.Say("NavFilesShort", nil)
+}
+
+// NavFilesShort says "Files"
+// in the language of msgs.
+func (msgs Messages) NavFilesShort() string {
+	return Catalog.Format(msgs.locale, "NavFilesShort", nil)
+}
+
+// NavAlertsShort says "Alerts"
+// in the language the app shows.
+func NavAlertsShort() string {
+	return Catalog.Say("NavAlertsShort", nil)
+}
+
+// NavAlertsShort says "Alerts"
+// in the language of msgs.
+func (msgs Messages) NavAlertsShort() string {
+	return Catalog.Format(msgs.locale, "NavAlertsShort", nil)
+}
+
+// NavClipsShort says "Clipboard"
+// in the language the app shows.
+func NavClipsShort() string {
+	return Catalog.Say("NavClipsShort", nil)
+}
+
+// NavClipsShort says "Clipboard"
+// in the language of msgs.
+func (msgs Messages) NavClipsShort() string {
+	return Catalog.Format(msgs.locale, "NavClipsShort", nil)
+}
+
+// TopTabsOverflow says "More active streams"
+// in the language the app shows.
+func TopTabsOverflow() string {
+	return Catalog.Say("TopTabsOverflow", nil)
+}
+
+// TopTabsOverflow says "More active streams"
+// in the language of msgs.
+func (msgs Messages) TopTabsOverflow() string {
+	return Catalog.Format(msgs.locale, "TopTabsOverflow", nil)
+}

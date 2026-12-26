@@ -2,6 +2,7 @@ package gui
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,15 +19,22 @@ import (
 
 	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
 const (
+	pageApps   = "apps"
 	pagePhones = "phones"
 	pageFiles  = "files"
 	pageAlerts = "alerts"
 	pageClips  = "clips"
 )
+
+// isAppsPage reports whether page selects the Apps Library workspace (supporting both "home" and "apps").
+func isAppsPage(page string) bool {
+	return page == pageHome || page == pageApps
+}
 
 // appLibrary keeps package identities for one phone. Labels and icons come from its current inventory.
 type appLibrary struct {
@@ -47,11 +55,35 @@ func navigation() []navEntry {
 	return []navEntry{{pageHome, L.Launcher(), iconApps}, {pageFiles, L.FileCenter(), iconFolder}, {pageAlerts, L.Alerts(), iconBell}, {pageClips, L.Clips(), iconClipboard}, {pagePhones, L.HomeMyPhones(), iconDevices}}
 }
 
-// launcherPhone represents a deduplicated phone with its actual transport and features.
+// launcherPhone represents a deduplicated phone with its actual transport, reachability, and features.
 type launcherPhone struct {
-	hash, name, route       string
-	device                  DiscoveredDevice
-	remote, desktop, camera bool
+	hash, name, route   string
+	routeDetail         string
+	nodeID              string
+	maker, brand, model string
+	androidRel          string
+	lastSeen            time.Time
+	device              DiscoveredDevice
+	online              bool
+	inNetwork           bool
+	paired              bool
+	remote              bool
+	desktop, camera     bool
+	enhancedReady       bool
+	batteryPct          int
+	tempC               float64
+	charging            bool
+}
+
+// isSamsungPhone reports whether p identifies a Samsung / Galaxy device across ADB or remembered fields.
+func isSamsungPhone(p launcherPhone) bool {
+	for _, s := range []string{p.maker, p.brand, p.model, p.name, p.device.Profile.Manufacturer, p.device.Profile.Model} {
+		low := strings.ToLower(s)
+		if strings.Contains(low, "samsung") || strings.Contains(low, "galaxy") {
+			return true
+		}
+	}
+	return false
 }
 
 // companionLiveLocked includes other paired phones with a recent authenticated status response.
@@ -59,24 +91,33 @@ func (a *App) companionLiveLocked(hash string) bool {
 	return hash != "" && (a.compConnected && hash == a.compHash || time.Since(a.companionSeen[hash]) < 45*time.Second)
 }
 
-// launcherPhones includes Companion-only devices without synthesizing an ADB serial.
+func rememberedNodeIDFormatted(r RememberedDevice) string {
+	if r.Companion != nil && strings.TrimSpace(r.Companion.NodeID) != "" {
+		if f := mesh.FormatNodeID(r.Companion.NodeID); f != "" {
+			return f
+		}
+	}
+	if strings.TrimSpace(r.NodeID) != "" {
+		if f := mesh.FormatNodeID(r.NodeID); f != "" {
+			return f
+		}
+	}
+	return ""
+}
+
+// launcherPhones returns all online/reachable phones across ADB, live Companion, and active
+// EasyTier MyGo / built-in overlay networks without synthesizing an ADB serial.
 func (a *App) launcherPhones() []launcherPhone {
 	a.mu.Lock()
 	devs := slices.Clone(a.devices)
-	var peers []launcherPhone
-	for _, r := range a.remembered {
-		id := r.HardwareHash
-		st := a.peerStatus[id]
-		if r.Companion == nil || !a.companionLiveLocked(id) {
-			continue
-		}
-		if a.compConnected && id == a.compHash {
-			st = a.compStatus
-		}
-		allowed := st.DaemonReady && st.ScreenShareAllowed
-		peers = append(peers, launcherPhone{hash: id, name: r.displayName(), route: L.RouteCompanion(), remote: true, desktop: allowed && isSamsungRemembered(r) && st.DaemonTrustedDisplay, camera: allowed && st.DaemonProto >= companion.DaemonProtoAV})
-	}
+	rem := slices.Clone(a.remembered)
 	a.mu.Unlock()
+
+	remByHash := make(map[string]RememberedDevice, len(rem))
+	for _, r := range rem {
+		remByHash[r.HardwareHash] = r
+	}
+
 	seen := map[string]bool{}
 	var phones []launcherPhone
 	for _, d := range devs {
@@ -88,7 +129,8 @@ func (a *App) launcherPhones() []launcherPhone {
 			continue
 		}
 		seen[id] = true
-		route, _ := a.routeLine(d)
+		routeDetail, _ := a.routeLine(d)
+		route := routeDetail
 		if d.Target.Transport == adb.TransportUSB {
 			route = L.RouteUSB()
 		} else if a.preferCompanion(d, id) {
@@ -96,18 +138,161 @@ func (a *App) launcherPhones() []launcherPhone {
 		} else if d.Target.Transport == adb.TransportTLSWiFi {
 			route = L.RouteWiFi()
 		}
-		phones = append(phones, launcherPhone{id, a.phoneName(d), route, d, a.preferCompanion(d, id), genuineDeX(d), !isEmulator(d)})
-	}
-	for _, p := range peers {
-		if p.hash != "" && !seen[p.hash] {
-			phones = append(phones, p)
-			seen[p.hash] = true
+		r, hasR := remByHash[id]
+		st, hasSt := a.peerStatusFor(id)
+		_, inNet := a.networkWay(r)
+		batt := -1
+		if hasSt && st.BatteryPct >= 0 {
+			batt = st.BatteryPct
 		}
+		maker, brand, model, androidRel := d.Profile.Manufacturer, "", d.Profile.Model, d.Profile.AndroidRelease
+		if hasR {
+			if maker == "" {
+				maker = r.Maker
+			}
+			brand = r.Brand
+			if model == "" {
+				model = r.Model
+			}
+			if androidRel == "" {
+				androidRel = r.Android
+			}
+		}
+		phones = append(phones, launcherPhone{
+			hash:          id,
+			name:          a.phoneName(d),
+			route:         route,
+			routeDetail:   routeDetail,
+			nodeID:        rememberedNodeIDFormatted(r),
+			maker:         maker,
+			brand:         brand,
+			model:         model,
+			androidRel:    androidRel,
+			lastSeen:      r.LastSeen,
+			device:        d,
+			online:        true,
+			inNetwork:     inNet,
+			paired:        hasR && r.Companion != nil,
+			remote:        a.preferCompanion(d, id),
+			desktop:       genuineDeX(d),
+			camera:        !isEmulator(d),
+			enhancedReady: hasSt && st.DaemonReady && st.DaemonTrustedDisplay && st.ScreenShareAllowed,
+			batteryPct:    batt,
+			tempC:         st.TempC,
+			charging:      st.Charging,
+		})
+	}
+	for _, r := range rem {
+		id := r.HardwareHash
+		if id == "" || seen[id] || r.Companion == nil {
+			continue
+		}
+		live := a.compHashConnected(id)
+		way, inNet := a.networkWay(r)
+		if !live && !inNet {
+			continue
+		}
+		seen[id] = true
+		st, hasSt := a.peerStatusFor(id)
+		allowed := hasSt && st.DaemonReady && st.ScreenShareAllowed
+		route := L.RouteCompanion()
+		routeDetail := L.RouteCompanion()
+		if inNet && way != "" {
+			routeDetail = way
+		}
+		if !live && inNet {
+			route = L.StateInNetwork()
+		}
+		batt := -1
+		if hasSt && st.BatteryPct >= 0 {
+			batt = st.BatteryPct
+		}
+		phones = append(phones, launcherPhone{
+			hash:          id,
+			name:          r.displayName(),
+			route:         route,
+			routeDetail:   routeDetail,
+			nodeID:        rememberedNodeIDFormatted(r),
+			maker:         r.Maker,
+			brand:         r.Brand,
+			model:         r.Model,
+			androidRel:    r.Android,
+			lastSeen:      r.LastSeen,
+			online:        true,
+			inNetwork:     inNet,
+			paired:        true,
+			remote:        true,
+			desktop:       allowed && isSamsungRemembered(r) && st.DaemonTrustedDisplay,
+			camera:        allowed && st.DaemonProto >= companion.DaemonProtoAV,
+			enhancedReady: allowed && st.DaemonTrustedDisplay,
+			batteryPct:    batt,
+			tempC:         st.TempC,
+			charging:      st.Charging,
+		})
 	}
 	return phones
 }
 
-// currentPhone falls back to a live device without overwriting the saved preference.
+// selectablePhones returns every online/reachable phone followed by all offline remembered phones
+// so SelectedPhone never disappears when a phone sleeps or disconnects.
+func (a *App) selectablePhones() []launcherPhone {
+	phones := a.launcherPhones()
+	seen := make(map[string]bool, len(phones))
+	for _, p := range phones {
+		seen[p.hash] = true
+	}
+	for _, r := range a.rememberedList() {
+		id := r.HardwareHash
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		phones = append(phones, launcherPhone{
+			hash:        id,
+			name:        r.displayName(),
+			route:       L.StateOffline(),
+			routeDetail: L.LastConnected(lastSeenWords(r.LastSeen)),
+			nodeID:      rememberedNodeIDFormatted(r),
+			maker:       r.Maker,
+			brand:       r.Brand,
+			model:       r.Model,
+			androidRel:  r.Android,
+			lastSeen:    r.LastSeen,
+			online:      false,
+			paired:      r.Companion != nil,
+			remote:      r.Companion != nil,
+			desktop:     isSamsungRemembered(r),
+			batteryPct:  -1,
+		})
+	}
+	return phones
+}
+
+// phoneCounts returns the number of online/reachable phones and total known phones.
+func (a *App) phoneCounts() (online, total int) {
+	all := a.selectablePhones()
+	for _, p := range all {
+		if p.online {
+			online++
+		}
+	}
+	return online, len(all)
+}
+
+// phoneByHash resolves hash across online and remembered phones.
+func (a *App) phoneByHash(hash string) (launcherPhone, bool) {
+	if hash == "" {
+		return launcherPhone{}, false
+	}
+	for _, p := range a.selectablePhones() {
+		if p.hash == hash {
+			return p, true
+		}
+	}
+	return launcherPhone{}, false
+}
+
+// currentPhone falls back to a live/reachable device without overwriting the saved preference.
 func (a *App) currentPhone() (launcherPhone, bool) {
 	phones := a.launcherPhones()
 	if len(phones) == 0 {
@@ -124,9 +309,62 @@ func (a *App) currentPhone() (launcherPhone, bool) {
 	return phones[0], true
 }
 
-// selectPhone updates both surfaces and drops any search scoped to the previous phone.
+// currentSelectedPhone resolves the user's selected phone across online and offline remembered
+// phones, preferring the saved selection, then the first online phone, then the first remembered one.
+func (a *App) currentSelectedPhone() (launcherPhone, bool) {
+	phones := a.selectablePhones()
+	if len(phones) == 0 {
+		return launcherPhone{}, false
+	}
+	a.mu.Lock()
+	selected := a.prefs.SelectedPhone
+	a.mu.Unlock()
+	for _, d := range phones {
+		if d.hash == selected {
+			return d, true
+		}
+	}
+	return phones[0], true
+}
+
+// isSelectedPhone reports whether hash is the currently active target phone in the workspace.
+func (a *App) isSelectedPhone(hash string) bool {
+	if hash == "" {
+		return false
+	}
+	p, ok := a.currentSelectedPhone()
+	return ok && p.hash == hash
+}
+
+// probeSelectedPhoneOnce triggers a single non-blocking Companion status check when a network-online
+// paired phone is selected before its session status has been fetched (zero background polling).
+func (a *App) probeSelectedPhoneOnce(p launcherPhone) {
+	if !p.online || !p.inNetwork || !p.paired {
+		return
+	}
+	if _, hasSt := a.peerStatusFor(p.hash); hasSt {
+		return
+	}
+	r, ok := a.RememberedFor(p.hash)
+	if !ok || r.Companion == nil || len(r.Companion.SealedToken) == 0 {
+		return
+	}
+	a.mu.Lock()
+	quitting := a.quitting
+	a.mu.Unlock()
+	if quitting || !a.maintDue(p.hash+"/select-probe", 15*time.Second) {
+		return
+	}
+	go a.checkCompanionHealthOnce(context.Background(), r)
+}
+
+// selectPhone updates all surfaces, drops any search scoped to the previous phone, and runs a
+// one-shot status check if selecting a network-online phone with no cached session telemetry yet.
 func (a *App) selectPhone(hash string) {
 	a.update(func() { a.prefs.SelectedPhone = hash; a.launcherQuery = ""; a.savePrefs() })
+	if p, ok := a.phoneByHash(hash); ok {
+		a.probeSelectedPhoneOnce(p)
+	}
 }
 
 // library returns an immutable snapshot for rendering, including an empty initial library.
@@ -243,57 +481,69 @@ func (a *App) launchSelected(p launcherPhone, ap adb.AppEntry, where OpenIn) {
 	}
 	if p.remote {
 		a.LaunchDaemonAppWindow(p.hash, ap, where)
+	} else if !p.online {
+		if r, ok := a.RememberedFor(p.hash); ok {
+			a.connectRemembered(r, openAsApp)
+		}
 	} else {
 		a.LaunchAppWindow(p.device, ap, where)
 	}
 }
 
-// workspace leaves the main search editor and scroll containers mounted during device discovery
-// and inventory changes.
+// workspace renders the selected phone's workspace (Apps Library, Files, Notifications, Clipboard)
+// without ever hijacking navigation back to My phones when the phone is network-online, offline,
+// or unadded.
 func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	if page == pagePhones {
 		a.homePane(rev, scrolls)
 		return
 	}
+	appsView := isAppsPage(page)
 	phone := func() string {
 		rev.Get()
-		if p, ok := a.currentPhone(); ok {
+		if p, ok := a.currentSelectedPhone(); ok {
 			return p.hash
 		}
 		return ""
 	}
 	ui.DynamicOn(phone, func(hash string) {
-		if hash == "" {
-			a.homePane(rev, scrolls)
-			return
-		}
 		search := a.draft(&a.launcherQuery)
-		ui.Column().Key("work-"+page).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Background(s.Palette.Surface), s.Radius(paneRadius), s.Overflow(s.Clip)).Children(func() {
-			ui.Row().Key("work-head").Style(s.Height(paneHeaderH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 4, 0, cardPad)).DragWindow().Children(func() {
-				ui.Dynamic(func() {
-					rev.Get()
-					a.mu.Lock()
-					rail := a.prefs.SidebarRail
-					a.mu.Unlock()
-					if rail || ui.Current().Size().Get().Width < railBreak {
-						p, _ := a.currentPhone()
-						a.phoneSelector(p, nil)
+		ui.Column().Key("work-"+page).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Background(s.Palette.Surface), s.Radius(paneRadius), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip)).Children(func() {
+			ui.Dynamic(func() {
+				rev.Get()
+				if a.isTopTabs() {
+					return
+				}
+				winW := ui.Current().Size().Get().Width
+				dark := ui.Current().Theme().Dark
+				a.mu.Lock()
+				rail := a.prefs.SidebarRail
+				a.mu.Unlock()
+				ui.Row().Key("work-head").Style(s.Height(paneHeaderH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 4, 0, cardPad)).DragWindow().Children(func() {
+					if rail || winW < railBreak {
+						if p, ok := a.phoneByHash(hash); ok {
+							a.phoneSelector(p, nil)
+						}
 					}
-				})
-				iconBtn("commands", iconSearch, L.SearchOpen(), false).OnClick(a.toggleSearch)
-				ui.Box().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
-				ui.Dynamic(func() {
-					dark := ui.Current().Theme().Dark
+					iconBtn("commands", iconSearch, L.SearchOpen(), false).OnClick(a.toggleSearch)
+					ui.Box().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
 					glyph, next := iconMoon, "dark"
 					if dark {
 						glyph, next = iconSun, "light"
 					}
 					iconBtn("change-appearance", glyph, L.SettingsAppearance(), false).OnClick(func() { a.setTheme(next) })
+					a.windowButtons()
 				})
-				a.windowButtons()
+				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 			})
-			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Gap(gap), s.Padding(cardPad)).Children(func() {
+				if hash == "" {
+					ui.Dynamic(func() {
+						rev.Get()
+						a.workspaceEmptyState(tok(), page)
+					})
+					return
+				}
 				ui.Dynamic(func() {
 					rev.Get()
 					a.mu.Lock()
@@ -313,7 +563,7 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 						ui.Text(notice).Style(s.TextColor(tok().warnText), s.FontSize(sizeSmall))
 						if notice == L.IsolationUnavailable() || notice == L.AppNeedsUnlock() {
 							ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
-								if p, ok := a.currentPhone(); ok && p.hash == hash {
+								if p, ok := a.phoneByHash(hash); ok && p.online {
 									if notice == L.AppNeedsUnlock() && !p.remote && (p.device.Target.Transport == adb.TransportUSB || p.device.Target.Transport == adb.TransportTLSWiFi) && p.device.Profile.SDKInt >= 34 {
 										ui.Button(L.ActionPairOnlyCompanion()).Key("pair-apps").OnClick(func() { a.setCardWork(hash, cardWork{}); a.PairCompanionOverADB(p.device.Target.Serial, p.name, false) })
 									}
@@ -329,7 +579,21 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 						ui.Text(toast).Style(s.TextColor(tok().brandSoftText), s.FontSize(sizeSmall))
 					}
 				})
-				if page != pageHome {
+				ui.Dynamic(func() {
+					rev.Get()
+					ui.Current().Size().Get()
+					p, ok := a.phoneByHash(hash)
+					if !ok {
+						return
+					}
+					a.probeSelectedPhoneOnce(p)
+					if p.online {
+						a.phoneContextHero(tok(), p)
+					} else {
+						a.offlinePhoneBanner(tok(), p)
+					}
+				})
+				if !appsView {
 					a.sharingPane(page, hash, rev, scrolls)
 					return
 				}
@@ -339,8 +603,8 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 					ui.Icon(iconSearch).Style(s.Width(navIconSize), s.Height(navIconSize), s.TextColor(s.Palette.TextMuted))
 					input := ui.TextInput(search).Placeholder(L.LauncherFind())
 					input.OnSubmit(func() {
-						p, ok := a.currentPhone()
-						if !ok || p.hash != hash {
+						p, ok := a.phoneByHash(hash)
+						if !ok {
 							return
 						}
 						matches := libraryApps(a.appsForDevice(hash), search.Peek(), a.library(hash).ByName)
@@ -366,19 +630,207 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 						}
 					})
 				})
-				ui.Dynamic(func() { rev.Get(); p, _ := a.currentPhone(); a.quickModes(p, nil) })
-				if p, ok := a.currentPhone(); ok && p.remote && len(a.appsForDevice(p.hash)) == 0 {
+				if p, ok := a.phoneByHash(hash); ok && p.online && p.remote && len(a.appsForDevice(p.hash)) == 0 {
 					go a.fetchApps(hash, false)
 				}
 				ui.Dynamic(func() {
 					rev.Get()
-					p, ok := a.currentPhone()
-					if !ok || p.hash != hash {
+					p, ok := a.phoneByHash(hash)
+					if !ok {
 						return
+					}
+					if !p.online && len(a.appsForDevice(hash)) > 0 {
+						ui.Text(L.OfflineAppsHint(p.name)).Key("offline-apps-hint").Style(s.FontSize(sizeSmall), s.TextColor(tok().text2))
 					}
 					a.libraryBody(p, search.Get(), scrolls)
 				})
 			})
+		})
+	})
+}
+
+// workspaceEmptyState renders a clean in-page empty state when zero phones exist at all, keeping
+// the user on their chosen capability page rather than silently hijacking to My phones.
+func (a *App) workspaceEmptyState(k tokens, page string) {
+	title := L.Launcher()
+	for _, item := range navigation() {
+		if item.id == page {
+			title = item.name
+			break
+		}
+	}
+	ui.Text(title).Style(s.FontSize(sizeTitle), s.FontWeight(s.Bold))
+	ui.Column().Key("work-empty").Style(s.Width(s.Fill), s.Padding(32, 20), s.Gap(10), s.Radius(cardRadius), s.Background(k.sunk), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Center)).Children(func() {
+		ui.Icon(iconDevices).Style(s.Width(32), s.Height(32), s.TextColor(k.text3))
+		ui.Text(L.HomeEmptyTitle()).Style(s.FontWeight(s.Bold), s.FontSize(sizeHeading))
+		ui.Text(L.HomeEmptySub()).Style(s.FontSize(sizeSmall), s.TextColor(k.text2))
+		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
+			ui.PrimaryButton("+ " + L.NavAddPhone()).Key("work-empty-add").OnClick(func() { a.OpenAddWizard(0) })
+			ui.Button(L.HomeMyPhones()).Key("work-empty-phones").OnClick(func() { a.choosePage(pagePhones) })
+		})
+	})
+}
+
+// phoneContextHero renders the compact phone identity, telemetry, and stream-launch strip at the
+// top of Apps Library, Files, Notifications, and Clipboard for an online/reachable phone.
+func (a *App) phoneContextHero(k tokens, p launcherPhone) {
+	c := ui.Current()
+	compact := c.Size().Peek().Width < railBreak
+	dir := ui.Row
+	align := s.Center
+	if compact {
+		dir = ui.Column
+		align = s.Start
+	}
+	glyph := (*ui.SVG)(nil)
+	if !p.remote && isEmulator(p.device) {
+		glyph = iconVM
+	}
+	var metaParts []string
+	if p.routeDetail != "" {
+		metaParts = append(metaParts, p.routeDetail)
+	}
+	if p.batteryPct >= 0 {
+		b := fmt.Sprintf("%d%%", p.batteryPct)
+		if p.charging {
+			b += " · " + L.FigCharging()
+		}
+		metaParts = append(metaParts, b)
+	}
+	if p.tempC > 0 {
+		metaParts = append(metaParts, fmt.Sprintf("%.0f°C", p.tempC))
+	}
+	if p.enhancedReady {
+		metaParts = append(metaParts, L.CardEnhancedReady())
+	}
+
+	dir().Key("phone-hero-"+p.hash).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 14), s.Gap(10), s.Radius(cardRadius), s.Background(k.sunk), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(align)).Children(func() {
+		info := ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MinWidth(0))
+		if compact {
+			info.Style(s.Width(s.Fill))
+		} else {
+			info.Style(s.Grow(1))
+		}
+		info.Children(func() {
+			phoneAvatar(avatarSize, phoneLogo(p.maker, p.brand, p.model, p.name), glyph, p.name)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.Text(p.name).Style(s.FontWeight(s.Bold), s.FontSize(sizeBody), s.SingleLine(true))
+					pill("hero-route", p.route, k.good.Alpha(0.14), k.goodText)
+					if p.nodeID != "" {
+						idBtn := ui.ButtonBase().Key("hero-nodeid").Label(L.ActionCopyID()).Tooltip(L.ActionCopyID()).Style(s.Height(22), s.Padding(0, 7), s.Radius(pillRadius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Hover(s.Background(k.brandSoft)))
+						idBtn.Children(func() {
+							ui.Text(p.nodeID).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(k.text3), s.SingleLine(true))
+						})
+						idBtn.OnClick(func() {
+							c.Clipboard().SetText(p.nodeID)
+							a.toast(L.Copied())
+						})
+					}
+				})
+				if len(metaParts) > 0 {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						statusDot(k.good)
+						ui.Text(strings.Join(metaParts, " · ")).Style(s.FontSize(sizeSmall), s.TextColor(k.text2), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+					})
+				}
+			})
+		})
+
+		actions := ui.Row().Key("hero-acts").Style(s.Gap(6), s.Align(s.Center), s.Wrap(true))
+		if compact {
+			actions.Style(s.Width(s.Fill))
+		} else {
+			actions.Style(s.NoShrink(true))
+		}
+		actions.Children(func() {
+			showDeX := p.desktop || (p.paired && isSamsungPhone(p))
+			if showDeX {
+				ui.PrimaryButton(L.HeroStartDeX()).Key("hero-dex").Tooltip(L.KindDeX()).OnClick(func() {
+					if p.remote && !p.enhancedReady {
+						a.EnsureEnhancedAndRun(p.hash, openAsDeX)
+						return
+					}
+					a.desktopPhone(p, true)
+				})
+			}
+			ui.Button(L.HeroLargeScreen()).Key("hero-desktop").Tooltip(L.VirtualDesktop()).OnClick(func() {
+				if p.remote && !p.enhancedReady {
+					a.EnsureEnhancedAndRun(p.hash, openAsDeX)
+					return
+				}
+				a.desktopPhone(p, false)
+			})
+			ui.Button(L.HeroPhoneScreen()).Key("hero-screen").Tooltip(L.KindScreen()).OnClick(func() {
+				a.mirrorPhone(p)
+			})
+			if p.camera {
+				ui.Button(L.HeroCamera()).Key("hero-camera").Tooltip(L.KindCamera()).OnClick(func() {
+					a.cameraPhone(p)
+				})
+			}
+		})
+	})
+}
+
+// offlinePhoneBanner renders a clear, non-hijacking banner at the top of a workspace page when
+// the selected phone is offline, letting the user reconnect or switch to an online phone.
+func (a *App) offlinePhoneBanner(k tokens, p launcherPhone) {
+	c := ui.Current()
+	compact := c.Size().Peek().Width < railBreak
+	dir := ui.Row
+	align := s.Center
+	if compact {
+		dir = ui.Column
+		align = s.Start
+	}
+	var otherOnline *launcherPhone
+	for _, cand := range a.launcherPhones() {
+		if cand.hash != p.hash {
+			cp := cand
+			otherOnline = &cp
+			break
+		}
+	}
+	dir().Key("phone-offline-"+p.hash).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 14), s.Gap(10), s.Radius(cardRadius), s.Background(k.warn.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(k.warn.Alpha(0.35)), s.Align(align)).Children(func() {
+		info := ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MinWidth(0))
+		if compact {
+			info.Style(s.Width(s.Fill))
+		} else {
+			info.Style(s.Grow(1))
+		}
+		info.Children(func() {
+			phoneAvatar(avatarSize, phoneLogo(p.maker, p.brand, p.model, p.name), nil, p.name)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.Text(L.OfflineBannerTitle(p.name)).Style(s.FontWeight(s.Bold), s.FontSize(sizeBody), s.TextColor(k.warnText))
+					if p.nodeID != "" {
+						pill("off-nodeid", p.nodeID, s.Palette.Surface, k.text3)
+					}
+				})
+				ui.Text(L.OfflineBannerSub(lastSeenWords(p.lastSeen))).Style(s.FontSize(sizeSmall), s.TextColor(k.text2))
+			})
+		})
+		acts := ui.Row().Key("off-acts").Style(s.Gap(6), s.Align(s.Center), s.Wrap(true))
+		if compact {
+			acts.Style(s.Width(s.Fill))
+		} else {
+			acts.Style(s.NoShrink(true))
+		}
+		acts.Children(func() {
+			ui.PrimaryButton(L.ActionReconnectNow()).Key("off-reconnect").OnClick(func() {
+				if p.paired {
+					a.ReconnectCompanion(p.hash)
+				} else if r, ok := a.RememberedFor(p.hash); ok {
+					a.connectRemembered(r, openAsScreen)
+				}
+			})
+			if otherOnline != nil {
+				target := *otherOnline
+				ui.Button(L.OfflineSwitchTo(target.name)).Key("off-switch").OnClick(func() {
+					a.selectPhone(target.hash)
+				})
+			}
 		})
 	})
 }
@@ -402,37 +854,71 @@ func libraryApps(apps []adb.AppEntry, q string, byName bool) []adb.AppEntry {
 	return result
 }
 
-// phoneSelector shows the route and battery only when known for the selected phone.
-func (a *App) phoneSelector(p launcherPhone, closePanel func()) {
-	label := p.name
-	if st, ok := a.peerStatusFor(p.hash); ok && a.compHashConnected(p.hash) && st.BatteryPct >= 0 {
-		label += fmt.Sprintf("  %d%%", st.BatteryPct)
+// populatePhoneMenu fills m with all online phones, offline remembered phones, My phones, and Add a phone.
+func (a *App) populatePhoneMenu(m *ui.Menu, currentHash string, closePanel func()) {
+	all := a.selectablePhones()
+	var online, offline []launcherPhone
+	for _, d := range all {
+		if d.online {
+			online = append(online, d)
+		} else {
+			offline = append(offline, d)
+		}
 	}
-	btn := ui.ButtonBase().Key("phone-choice").Label(L.PickDevice()).Tooltip(label).Style(s.Height(26), s.MaxWidth(178), s.Shrink(1), s.MinWidth(0), s.Radius(radiusSM), s.Hover(s.Background(tok().brandSoft)))
+	for _, d := range online {
+		d := d
+		itemLabel := d.name + "  ·  " + d.route
+		if d.batteryPct >= 0 {
+			itemLabel += fmt.Sprintf("  (%d%%)", d.batteryPct)
+		}
+		m.Item(itemLabel).Checked(currentHash == d.hash).OnClick(func() { a.selectPhone(d.hash) })
+	}
+	if len(offline) > 0 && closePanel == nil {
+		if len(online) > 0 {
+			m.Separator()
+		}
+		for _, d := range offline {
+			d := d
+			m.Item(d.name + "  ·  " + L.StateOffline()).Checked(currentHash == d.hash).OnClick(func() { a.selectPhone(d.hash) })
+		}
+	}
+	m.Separator()
+	m.Item(L.HomeMyPhones()).OnClick(func() {
+		if closePanel != nil {
+			closePanel()
+		}
+		a.choosePage(pagePhones)
+		a.Focus()
+	})
+	m.Item(L.NavAddPhone()).OnClick(func() {
+		if closePanel != nil {
+			closePanel()
+		}
+		a.OpenAddWizard(0)
+	})
+}
+
+// phoneSelector shows the compact selected-phone pill (used in Rail mode header and Tray panel).
+func (a *App) phoneSelector(p launcherPhone, closePanel func()) {
+	k := tok()
+	label := p.name
+	if p.online && p.batteryPct >= 0 {
+		label += fmt.Sprintf("  %d%%", p.batteryPct)
+	}
+	dotCol := k.good
+	if !p.online {
+		dotCol = k.text3
+	}
+	btn := ui.ButtonBase().Key("phone-choice").Label(L.PickDevice()).Tooltip(label).Style(s.Height(28), s.MaxWidth(190), s.Padding(0, 8), s.Shrink(1), s.MinWidth(0), s.Radius(radiusSM), s.Hover(s.Background(k.brandSoft)))
 	btn.Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Height(s.Fill)).Children(func() {
+			statusDot(dotCol)
 			ui.Text(label).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			ui.Icon(iconChevDown).Style(s.Width(14), s.Height(14))
 		})
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
-		for _, d := range a.launcherPhones() {
-			m.Item(d.name + "  ·  " + d.route).Checked(p.hash == d.hash).OnClick(func() { a.selectPhone(d.hash) })
-		}
-		m.Separator()
-		m.Item(L.HomeMyPhones()).OnClick(func() {
-			if closePanel != nil {
-				closePanel()
-			}
-			a.choosePage(pagePhones)
-			a.Focus()
-		})
-		m.Item(L.NavAddPhone()).OnClick(func() {
-			if closePanel != nil {
-				closePanel()
-			}
-			a.OpenAddWizard(0)
-		})
+		a.populatePhoneMenu(m, p.hash, closePanel)
 	})
 }
 

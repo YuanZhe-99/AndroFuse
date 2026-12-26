@@ -77,6 +77,7 @@ func settingsIndex() []settingEntry {
 	return []settingEntry{
 		{"lang", setGeneral, L.SettingsLanguage(), "language"},
 		{"look", setGeneral, L.SettingsAppearance(), "theme dark light"},
+		{"nav-layout", setGeneral, L.NavLayoutLabel(), "layout sidebar top bar navigation tabs"},
 		{"login", setGeneral, L.SetStartAtLogin(), "startup login"},
 		{"close", setGeneral, L.SetOnClose(), "tray quit"},
 		{"open", setGeneral, L.SetStreamsOpen(), "pane window"},
@@ -425,6 +426,19 @@ func (a *App) generalSettings(k tokens) {
 					a.refreshViews()
 				})
 			}
+		})
+		navIdx := 0
+		if p.NavLayout == "top" {
+			navIdx = 1
+		}
+		srow(k, "gen-nav-layout", false, iconTopBar, L.NavLayoutLabel(), L.NavLayoutSub(), func() {
+			a.prefChoice("nav-layout-seg", navIdx, func(p *Prefs, i int) {
+				if i == 1 {
+					p.NavLayout = "top"
+				} else {
+					p.NavLayout = "sidebar"
+				}
+			}, L.NavLayoutSidebar(), L.NavLayoutTop())
 		})
 	})
 	section(k, "gen-start", L.SetStartTitle(), nil, func() {

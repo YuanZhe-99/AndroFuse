@@ -248,11 +248,13 @@ func (a *App) trayItems() []*mygo.MenuItem {
 	}
 	items = append(items, sep())
 
+	onlineHashes := make(map[string]bool, len(phones))
 	for _, p := range phones {
+		onlineHashes[p.hash] = true
 		items = append(items, &mygo.MenuItem{Label: p.name, Badge: p.route, Submenu: a.phoneTrayItems(p)})
 	}
 	for _, r := range a.offlineRemembered(devs) {
-		if a.compHashConnected(r.HardwareHash) {
+		if onlineHashes[r.HardwareHash] || a.compHashConnected(r.HardwareHash) {
 			continue
 		}
 		sub := []*mygo.MenuItem{{Label: L.ConnectGo(), Click: click(func() { a.connectRemembered(r, openAsScreen) })}}

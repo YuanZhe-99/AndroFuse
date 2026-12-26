@@ -99,7 +99,11 @@ func daemonCopiesBroken(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "scrcpy-server exited prematurely") ||
 		strings.Contains(msg, "scrcpy-server verification failed") ||
-		strings.Contains(msg, "JAR integrity mismatch")
+		strings.Contains(msg, "JAR integrity mismatch") ||
+		strings.Contains(msg, "NoSuchFileException") ||
+		strings.Contains(msg, "FileNotFoundException") ||
+		strings.Contains(msg, "ENOENT") ||
+		strings.Contains(msg, "Untrusted owner")
 }
 
 // repairDaemon puts the phone daemon's scrcpy-server and helper copies back. A current daemon
@@ -107,29 +111,44 @@ func daemonCopiesBroken(err error) bool {
 // copy it pinned. An older service can be restarted over USB or encrypted Wi-Fi ADB.
 // Side effects: may run dex.StartDaemon on the phone.
 func (a *App) repairDaemon(ctx context.Context, d *daemonReach) error {
-	if d.st.DaemonProto >= companion.DaemonProtoApp {
-		jar, err := scrcpy.FindAppServer()
-		if err != nil {
-			return err
-		}
-		if err = a.sendDaemonFile(ctx, d, "app-server", jar); err != nil {
-			return err
-		}
-	}
 	if d.st.DaemonProto >= companion.DaemonProtoAV {
-		srv, err := scrcpy.FindCachedServer()
-		if err != nil {
-			return err
+		repaired := 0
+		var firstErr error
+		recordErr := func(err error) {
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
-		if err := a.sendDaemonFile(ctx, d, "scrcpy", srv); err != nil {
-			return err
+		if srv, err := scrcpy.FindCachedServer(); err != nil {
+			recordErr(err)
+		} else if err := a.sendDaemonFile(ctx, d, "scrcpy", srv); err != nil {
+			recordErr(err)
+		} else {
+			repaired++
+		}
+		if d.st.DaemonProto >= companion.DaemonProtoApp {
+			if jar, err := scrcpy.FindAppServer(); err != nil {
+				recordErr(err)
+			} else if err := a.sendDaemonFile(ctx, d, "app-server", jar); err != nil {
+				recordErr(err)
+			} else {
+				repaired++
+			}
 		}
 		// The daemon refuses a helper other than the one it started from (another AndroFuse
-		// version), which only a restart over USB replaces; the scrcpy-server copy is what breaks.
+		// version), which only a restart over USB replaces; restoring scrcpy/app-server still helps.
 		if helper, hErr := dex.FindHelperJar(); hErr == nil {
-			_ = a.sendDaemonFile(ctx, d, "helper", helper)
+			if err := a.sendDaemonFile(ctx, d, "helper", helper); err == nil {
+				repaired++
+			}
 		}
-		return nil
+		if repaired > 0 {
+			return nil
+		}
+		if firstErr != nil {
+			return firstErr
+		}
+		return errors.New("could not restore Enhanced mode files")
 	}
 	if !a.hasUSBADB(d.hash) && !a.hasOnlineWirelessADB(d.hash) {
 		return errors.New(L.EnhancedNeedsUSB(d.r.displayName()))
@@ -297,6 +316,8 @@ func (a *App) daemonDesktopOpen(ctx context.Context, d *daemonReach, wantDeX boo
 		if err == nil || attach != "" {
 			return ds, cfg, SessionModeDeX, maxFPS, err
 		}
+		// Record the primary Native DeX failure before falling back so Save logs retains it.
+		_ = a.failed(L.FailDeX(), err)
 	}
 	cfg.NewDisplay, cfg.FlexDisplay = fallbackDisp, true
 	ds, err := a.openDaemon(ctx, d, companion.DaemonStreamRequest{
@@ -424,7 +445,7 @@ func (a *App) launchDaemonSession(hash, pkg, failText string, thenOpen int, open
 		if finish != nil {
 			defer finish()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 		defer cancel()
 		d, err := a.reachDaemon(ctx, hash)
 		if err != nil {

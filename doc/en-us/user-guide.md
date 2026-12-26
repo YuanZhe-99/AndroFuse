@@ -33,9 +33,15 @@ If mDNS discovery is blocked on a restricted Wi-Fi network, expand **Advanced: C
 
 When the same phone is reachable over multiple paths, AndroFuse merges them into one device entry and prefers **USB**, then local **encrypted Wi-Fi ADB**, and then the authenticated **Companion** route. Plaintext `adb tcpip` (port 5555) is rejected by default to protect local network security.
 
-## 3. Apps, Samsung DeX, Phone Screen & Camera
+## 3. Workspace Navigation, Apps, Samsung DeX, Phone Screen & Camera
 
-Select a connected phone in the sidebar to browse its workspace:
+AndroFuse provides three desktop navigation layouts that keep your phone inventory, current target phone, phone capabilities, and active streams clearly organized (switch anytime from the top bar toggle button or **Settings › General › Navigation layout**):
+
+- **Expanded Sidebar (default)**: Places **My phones** (with online/total count) and the **Current Target Phone Switcher Card** at the top, followed by subordinated **Current phone** capabilities (**Apps**, **Files**, **Notifications**, **Clipboard**), scrollable **Active streams** (including split-screen group cards with one-click unsplit and independent windows), and a fixed footer with network status, **Settings**, and quick search (`Ctrl+K`).
+- **Collapsed Icon Rail**: Automatically activates on narrower windows (or when collapsed manually), exposing the current phone avatar switcher and a compact switcher chip in the workspace header.
+- **Top Bar Mode**: A compact 48-DIP frameless top bar grouping **My phones**, the **Current Phone Switcher** + capability tabs (automatically collapsing labels to icon + tooltip on narrower windows), an **Active streams** tab strip with close/unsplit and overflow controls, `+` quick picker, network status, search, theme toggle, **Settings**, and a single set of window caption buttons.
+
+Every capability page (**Apps**, **Files**, **Notifications**, **Clipboard**) displays a **Phone Context Hero Strip** (phone avatar, online/network status pill, copyable 4×4 `NodeID`, live route/battery/temperature summary, and compact **Start Samsung DeX**, **Large screen**, **Phone screen**, and **Camera** launch buttons) when the selected phone is reachable—including phones reachable over **EasyTier MyGo** (`EasyTier` or `Tailscale`). If the selected phone goes offline, AndroFuse stays on your chosen page and displays a **Non-Hijacking Offline Phone Banner** with **Reconnect** and quick switch-to-online-phone controls while keeping cached apps and session history accessible.
 
 ### Independent App Windows (`Apps`)
 - **Browse, search & organize**: **Apps** loads your phone's launchable apps with localized titles and icons (click **Reload apps** if you recently installed new apps). Filter by app name or package ID, switch between **Grid view** and **List view**, right-click any app to **Add to favorites**, or choose **Create desktop shortcut** to place a Windows `.lnk` launcher on your Desktop.

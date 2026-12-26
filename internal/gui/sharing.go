@@ -266,21 +266,21 @@ func (a *App) sendBatch(hash string) {
 
 // sharingViewKey keeps an active reply editor mounted across background discovery updates.
 type sharingViewKey struct {
-	revision     uint64
-	paired, dark bool
-	name         string
-	apps         int
+	revision             uint64
+	paired, online, dark bool
+	name                 string
+	apps                 int
 }
 
 // sharingKey watches only values that affect this phone's sharing page.
 func (a *App) sharingKey(hash string, rev *ui.Signal[uint64]) sharingViewKey {
 	rev.Get()
 	r, ok := a.RememberedFor(hash)
-	p, _ := a.currentPhone()
+	p, _ := a.phoneByHash(hash)
 	a.mu.Lock()
 	version := a.sharing[hash].Revision
 	a.mu.Unlock()
-	return sharingViewKey{revision: version, paired: ok && r.Companion != nil, dark: ui.Current().Theme().Dark, name: p.name, apps: len(a.appsForDevice(hash))}
+	return sharingViewKey{revision: version, paired: ok && r.Companion != nil, online: p.online, dark: ui.Current().Theme().Dark, name: p.name, apps: len(a.appsForDevice(hash))}
 }
 
 // sharingPane keeps the sharing ScrollView mounted across periodic notification syncs and file
@@ -288,14 +288,14 @@ func (a *App) sharingKey(hash string, rev *ui.Signal[uint64]) sharingViewKey {
 func (a *App) sharingPane(page, hash string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	ui.Column().Key("share-pane-"+page).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(gap)).Children(func() {
 		ui.DynamicOn(func() sharingViewKey { return a.sharingKey(hash, rev) }, func(_ sharingViewKey) {
-			if p, ok := a.currentPhone(); ok && p.hash == hash {
+			if p, ok := a.phoneByHash(hash); ok {
 				a.sharingHeader(page, p)
 			}
 		})
 		scrolls.Track(ui.ScrollView().Key("share-scroll-"+page).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)), "share-"+hash+"-"+page).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
 				ui.DynamicOn(func() sharingViewKey { return a.sharingKey(hash, rev) }, func(_ sharingViewKey) {
-					if p, ok := a.currentPhone(); ok && p.hash == hash {
+					if p, ok := a.phoneByHash(hash); ok {
 						a.sharingPage(page, p)
 					}
 				})
@@ -628,7 +628,7 @@ func (a *App) saveInbox(hash string, file companion.InboxEntry) {
 
 // unreadBadge counts this device's locally unread entries without changing phone state.
 func (a *App) unreadBadge() string {
-	p, ok := a.currentPhone()
+	p, ok := a.currentSelectedPhone()
 	if !ok {
 		return ""
 	}
@@ -645,4 +645,20 @@ func (a *App) unreadBadge() string {
 		return ""
 	}
 	return badgeText(count)
+}
+
+// filesTransferBadge returns "completed/total" while the selected phone has a staged or active
+// batch file transfer, or "" when idle.
+func (a *App) filesTransferBadge() string {
+	p, ok := a.currentSelectedPhone()
+	if !ok {
+		return ""
+	}
+	a.mu.Lock()
+	st := a.sharing[p.hash]
+	a.mu.Unlock()
+	if len(st.Paths) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d", st.Completed, len(st.Paths))
 }

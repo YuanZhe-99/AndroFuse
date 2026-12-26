@@ -30,13 +30,19 @@ import (
 // the user's scroll position back to the top.
 func (a *App) homePane(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 	ui.Column().Key("home-pane").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Radius(paneRadius), style.Overflow(style.Clip), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
-		ui.Row().Key("home-head").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Width(style.Fill), style.Padding(0, 0, 0, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Icon(iconHome).Style(style.Width(18), style.Height(18), style.TextColor(func() style.Color { rev.Get(); return tok().text2 }))
-			ui.Text(func() string { rev.Get(); return L.HomeMyPhones() }).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody)).DragWindow()
-			ui.Box().Key("home-drag").Style(style.Grow(1), style.Height(style.Fill)).DragWindow()
-			a.windowButtons()
+		ui.Dynamic(func() {
+			rev.Get()
+			if a.isTopTabs() {
+				return
+			}
+			ui.Row().Key("home-head").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Width(style.Fill), style.Padding(0, 0, 0, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Icon(iconHome).Style(style.Width(18), style.Height(18), style.TextColor(tok().text2))
+				ui.Text(L.HomeMyPhones()).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody)).DragWindow()
+				ui.Box().Key("home-drag").Style(style.Grow(1), style.Height(style.Fill)).DragWindow()
+				a.windowButtons()
+			})
+			ui.Box().Key("home-line").Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
 		})
-		ui.Box().Key("home-line").Style(style.Height(1), style.Width(style.Fill), style.Background(style.Palette.Border))
 		scrolls.Track(ui.ScrollView().Key("home-scroll").Style(style.Grow(1), style.Width(style.Fill)), "home-scroll").Children(func() {
 			ui.Column().Key("home-body").Style(style.Width(style.Fill), style.MaxWidth(homeMaxW), style.Padding(24, 28, 32, 28), style.Gap(14), style.AlignSelf(style.Center)).Children(func() {
 				ui.Dynamic(func() {
@@ -53,14 +59,18 @@ func (a *App) homePane(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) 
 }
 
 // homeInnerWidth returns the usable content width inside Home's scroll body, accounting for the
-// active sidebar or collapsed icon rail, pane margins, and horizontal padding.
+// active sidebar, collapsed icon rail, or top bar, pane margins, and horizontal padding.
 func (a *App) homeInnerWidth(c *ui.Context) float32 {
 	w := c.Size().Peek().Width
 	a.mu.Lock()
+	navLayout := a.prefs.NavLayout
 	rail := a.prefs.SidebarRail
 	a.mu.Unlock()
 	navW := sidebarW
-	if rail || w < railBreak {
+	switch {
+	case navLayout == "top":
+		navW = 0
+	case rail || w < railBreak:
 		navW = railW
 	}
 	return max(0, min(w-navW-2*paneMargin, homeMaxW)-56)
@@ -77,7 +87,10 @@ func (a *App) homeHero(k tokens) {
 	a.mu.Unlock()
 	offline := a.offlineRemembered(devs)
 	if onlineOnly {
-		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool { return !a.compHashConnected(r.HardwareHash) })
+		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool {
+			_, inNet := a.networkWay(r)
+			return !a.compHashConnected(r.HardwareHash) && !inNet
+		})
 	}
 	count := len(devs) + len(offline)
 	dot, netWords := a.networkSummary(k)
@@ -456,7 +469,10 @@ func (a *App) phonesSection(k tokens) {
 	a.mu.Unlock()
 	offline := a.offlineRemembered(devs)
 	if onlineOnly {
-		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool { return !a.compHashConnected(r.HardwareHash) })
+		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool {
+			_, inNet := a.networkWay(r)
+			return !a.compHashConnected(r.HardwareHash) && !inNet
+		})
 	}
 	count := len(devs) + len(offline)
 
@@ -673,14 +689,19 @@ func (a *App) phoneCard(k tokens, d DiscoveredDevice) {
 			}
 			phoneAvatar(avatarSize, deviceLogo(d), glyph, name)
 		}, name, phoneDetail(name, deviceModel(d), d.Profile.AndroidRelease), func() {
-			switch {
-			case online:
-				pill(key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
-			case isEmulator(d):
-				pill(key+"-state", L.StateStarting(), k.warn.Alpha(0.16), k.warnText)
-			default:
-				pill(key+"-state", L.StateUnavailable(), k.warn.Alpha(0.16), k.warnText)
-			}
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				if a.isSelectedPhone(hash) {
+					pill(key+"-selected", L.NavSelectedBadge(), k.brandSoft, k.brandSoftText)
+				}
+				switch {
+				case online:
+					pill(key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
+				case isEmulator(d):
+					pill(key+"-state", L.StateStarting(), k.warn.Alpha(0.16), k.warnText)
+				default:
+					pill(key+"-state", L.StateUnavailable(), k.warn.Alpha(0.16), k.warnText)
+				}
+			})
 		}, func() { a.phoneMenu(key+"-more", d) })
 
 		route, warn := a.routeLine(d)
@@ -869,6 +890,11 @@ func (a *App) phoneActions(k tokens, key string, d DiscoveredDevice) {
 				a.chooseFiles(d.HardwareHash)
 			})
 		}
+		ui.Box().Style(style.Grow(1))
+		ui.Button(L.ActionOpenWorkspace()).Key(key + "-workspace").OnClick(func() {
+			a.selectPhone(d.HardwareHash)
+			a.choosePage(pageHome)
+		})
 	})
 }
 
@@ -1005,13 +1031,18 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 		phoneHeader(k, key+"-h", func() {
 			phoneAvatar(avatarSize, phoneLogo(r.Maker, r.Brand, r.Model, r.Name), nil, name)
 		}, name, phoneDetail(name, r.Name, r.Android), func() {
-			if connected {
-				pill(key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
-			} else if inNet {
-				pill(key+"-state", L.StateInNetwork(), k.good.Alpha(0.14), k.goodText)
-			} else {
-				pill(key+"-state", L.StateOffline(), k.sunk, k.text2)
-			}
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				if a.isSelectedPhone(r.HardwareHash) {
+					pill(key+"-selected", L.NavSelectedBadge(), k.brandSoft, k.brandSoftText)
+				}
+				if connected {
+					pill(key+"-state", L.StateConnected(), k.good.Alpha(0.14), k.goodText)
+				} else if inNet {
+					pill(key+"-state", L.StateInNetwork(), k.good.Alpha(0.14), k.goodText)
+				} else {
+					pill(key+"-state", L.StateOffline(), k.sunk, k.text2)
+				}
+			})
 		}, func() {
 			iconBtn(key+"-more", iconMore, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
 				if r.Companion != nil {
@@ -1235,6 +1266,11 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 					})
 				}
 			}
+			ui.Box().Style(style.Grow(1))
+			ui.Button(L.ActionOpenWorkspace()).Key(key + "-workspace").OnClick(func() {
+				a.selectPhone(r.HardwareHash)
+				a.choosePage(pageHome)
+			})
 		})
 	})
 }

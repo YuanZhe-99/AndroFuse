@@ -983,12 +983,25 @@ func writeEnvelope(enc *json.Encoder, id, typ string, payload any, errMsg string
 // Client is an authenticated TLS 1.3 connection to an Android Companion server.
 type Client struct {
 	conn *tls.Conn
-	sc   *bufio.Scanner
+	br   *bufio.Reader
 	enc  *json.Encoder
 	peer AuthResponse
 
 	mu    sync.Mutex
 	reqID atomic.Uint64
+}
+
+// hijackConn returns a net.Conn reading any bytes already buffered in c.br before reading from
+// c.conn, ensuring coalesced video/audio/tunnel handshake bytes following an NDJSON reply are
+// never discarded.
+func (c *Client) hijackConn() net.Conn {
+	if c == nil || c.conn == nil {
+		return nil
+	}
+	if c.br == nil {
+		return c.conn
+	}
+	return &bufferedConn{Conn: c.conn, r: c.br}
 }
 
 // Dial connects to addr over TLS 1.3 (verifying expectedFingerprint when supplied) and authenticates with token.
@@ -1014,12 +1027,11 @@ func Dial(ctx context.Context, addr, token, expectedFingerprint string) (*Client
 		return nil, err
 	}
 	tlsConn := rawConn.(*tls.Conn)
-	sc := bufio.NewScanner(tlsConn)
-	sc.Buffer(make([]byte, 0, 64*1024), 24<<20)
+	br := bufio.NewReaderSize(tlsConn, 64*1024)
 
 	c := &Client{
 		conn: tlsConn,
-		sc:   sc,
+		br:   br,
 		enc:  json.NewEncoder(tlsConn),
 	}
 	var authRes AuthResponse
@@ -1375,8 +1387,8 @@ func RequestPairingSAS(ctx context.Context, addr, clientName string, onCode func
 	if onCode != nil {
 		onCode(code)
 	}
-	sc := bufio.NewScanner(conn)
-	c := &Client{conn: conn, sc: sc, enc: json.NewEncoder(conn)}
+	br := bufio.NewReaderSize(conn, 64*1024)
+	c := &Client{conn: conn, br: br, enc: json.NewEncoder(conn)}
 	var res PairResponse
 	cid := clientID()
 	nid := ""
@@ -1425,8 +1437,8 @@ func RequestPairing(ctx context.Context, addr, clientName, code string) (PairRes
 	}
 	conn := raw.(*tls.Conn)
 	defer conn.Close()
-	sc := bufio.NewScanner(conn)
-	c := &Client{conn: conn, sc: sc, enc: json.NewEncoder(conn)}
+	br := bufio.NewReaderSize(conn, 64*1024)
+	c := &Client{conn: conn, br: br, enc: json.NewEncoder(conn)}
 	var res PairResponse
 	cid := clientID()
 	nid := ""
@@ -1484,14 +1496,18 @@ func (c *Client) call(ctx context.Context, typ string, payload any, dst any) err
 	if err := c.enc.Encode(Envelope{ID: id, Type: typ, Payload: b}); err != nil {
 		return err
 	}
-	if !c.sc.Scan() {
-		if err := c.sc.Err(); err != nil {
-			return err
+	line, err := readJSONLine(c.br, maxAuthLineBytes)
+	if len(line) == 0 && err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("companion closed connection")
 		}
-		return errors.New("companion closed connection")
+		return err
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
 	var resp Envelope
-	if err := json.Unmarshal(c.sc.Bytes(), &resp); err != nil {
+	if err := json.Unmarshal(line, &resp); err != nil {
 		return err
 	}
 	if resp.ID != id {
@@ -1659,7 +1675,7 @@ func DialTunnel(ctx context.Context, addr, token, fingerprint string, port int) 
 		_ = c.Close()
 		return nil, err
 	}
-	return c.conn, nil
+	return c.hijackConn(), nil
 }
 
 // ServeTunnels listens on a free loopback port and joins each connection to a new tunnel to the
@@ -1814,7 +1830,7 @@ func (s *Server) serveDaemonOpen(conn net.Conn, enc *json.Encoder, env Envelope,
 		}
 	}
 	if len(pending) > 0 {
-		time.AfterFunc(15*time.Second, dropPending)
+		time.AfterFunc(30*time.Second, dropPending)
 	}
 	res := DaemonStreamResponse{
 		AppReceipt: ds.AppReceipt,
@@ -1928,74 +1944,161 @@ func (d *digestReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// dialDaemonSideWithRetry dials an auxiliary control/audio stream connection with brief backoff
+// on transient overlay or single-waiter bridge accept gaps, aborting immediately on cancellation
+// or certificate mismatch.
+func dialDaemonSideWithRetry(ctx context.Context, addr, token, fingerprint string, maxAttempts int) (*Client, error) {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	var lastErr error
+	for attempt := range maxAttempts {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		dctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		sc, err := Dial(dctx, addr, token, fingerprint)
+		cancel()
+		if err == nil {
+			return sc, nil
+		}
+		lastErr = err
+		if errors.Is(err, ErrFingerprint) || ctx.Err() != nil || attempt == maxAttempts-1 {
+			break
+		}
+		delay := time.Duration(attempt+1) * 150 * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	return nil, lastErr
+}
+
+func isPermanentDaemonCtrlErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "timed out") ||
+		strings.Contains(msg, "unauthorized") ||
+		strings.Contains(msg, "permission disabled") ||
+		strings.Contains(msg, "unknown daemon stream") ||
+		errors.Is(err, ErrFingerprint)
+}
+
 // OpenDaemonStream turns c, an authenticated connection, into the video stream of a new daemon
-// session, dialing the control and audio streams the request asks for at the same time, so a
-// session needs one round trip more than the status check that usually precedes it.
+// session. Control is pre-dialed in parallel (with retry and fresh-redial fallback if the link
+// drops while DeX starts), and optional audio is attached after control so auxiliary streams
+// never collide on single-waiter userspace bridge listeners.
 // Returns: the streams, which the caller closes; c is consumed either way.
 func OpenDaemonStream(ctx context.Context, c *Client, addr, token, fingerprint string, req DaemonStreamRequest) (DaemonStreams, error) {
 	type side struct {
 		c   *Client
 		err error
 	}
-	extra := func(want bool) chan side {
-		ch := make(chan side, 1)
-		if !want {
-			ch <- side{}
-			return ch
-		}
+	ctrlDialCtx, ctrlDialCancel := context.WithCancel(ctx)
+	defer ctrlDialCancel()
+
+	ctrlCh := make(chan side, 1)
+	if !req.Control {
+		ctrlCh <- side{}
+	} else {
 		go func() {
-			sc, err := Dial(ctx, addr, token, fingerprint)
-			ch <- side{sc, err}
+			sc, err := dialDaemonSideWithRetry(ctrlDialCtx, addr, token, fingerprint, 3)
+			ctrlCh <- side{sc, err}
 		}()
-		return ch
 	}
-	ctrlCh, audCh := extra(req.Control), extra(req.Audio)
-	closeSides := func() {
-		for _, ch := range []chan side{ctrlCh, audCh} {
-			if s := <-ch; s.c != nil {
-				_ = s.c.Close()
-			}
-		}
-	}
-	wait, cancel := context.WithTimeout(ctx, 20*time.Second)
+
+	wait, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	var res DaemonStreamResponse
 	if err := c.call(wait, "daemon.open", req, &res); err != nil {
 		_ = c.Close()
-		closeSides()
-		return DaemonStreams{}, err
-	}
-	out := DaemonStreams{AppReceipt: res.AppReceipt, Video: c.conn, DisplayID: res.DisplayID, DexResumed: res.DexResumed, DexToken: res.DexToken}
-	attach := func(ch chan side, stream string) (net.Conn, error) {
-		s := <-ch
-		if s.err != nil {
-			return nil, s.err
-		}
-		if s.c == nil {
-			return nil, nil
-		}
-		cWait, cCancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cCancel()
-		if err := s.c.call(cWait, "daemon.ctrl", DaemonCtrlRequest{SessionID: res.SessionID, Stream: stream}, nil); err != nil {
+		ctrlDialCancel()
+		if s := <-ctrlCh; s.c != nil {
 			_ = s.c.Close()
-			return nil, err
-		}
-		return s.c.conn, nil
-	}
-	ctrl, err := attach(ctrlCh, "")
-	if err != nil {
-		_ = out.Video.Close()
-		if a := <-audCh; a.c != nil {
-			_ = a.c.Close()
 		}
 		return DaemonStreams{}, err
 	}
-	out.Ctrl = ctrl
-	if res.Audio {
-		// Sound is optional: a session without it still shows the screen.
-		out.Audio, _ = attach(audCh, "audio")
-	} else if a := <-audCh; a.c != nil {
-		_ = a.c.Close()
+	out := DaemonStreams{
+		AppReceipt: res.AppReceipt,
+		Video:      c.hijackConn(),
+		DisplayID:  res.DisplayID,
+		DexResumed: res.DexResumed,
+		DexToken:   res.DexToken,
+	}
+
+	attachStream := func(pre *Client, stream string) (net.Conn, error) {
+		tryClient := func(sc *Client) (net.Conn, error) {
+			cWait, cCancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cCancel()
+			if err := sc.call(cWait, "daemon.ctrl", DaemonCtrlRequest{SessionID: res.SessionID, Stream: stream}, nil); err != nil {
+				_ = sc.Close()
+				return nil, err
+			}
+			return sc.hijackConn(), nil
+		}
+		var lastErr error
+		if pre != nil {
+			conn, err := tryClient(pre)
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if isPermanentDaemonCtrlErr(err) || ctx.Err() != nil {
+				return nil, err
+			}
+		}
+		for attempt := range 2 {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if attempt > 0 {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			sc, err := dialDaemonSideWithRetry(ctx, addr, token, fingerprint, 2)
+			if err != nil {
+				lastErr = err
+				if errors.Is(err, ErrFingerprint) {
+					return nil, err
+				}
+				continue
+			}
+			conn, err := tryClient(sc)
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+			if isPermanentDaemonCtrlErr(err) {
+				return nil, err
+			}
+		}
+		return nil, lastErr
+	}
+
+	if req.Control {
+		s := <-ctrlCh
+		ctrl, err := attachStream(s.c, "")
+		if err != nil {
+			_ = out.Video.Close()
+			return DaemonStreams{}, err
+		}
+		out.Ctrl = ctrl
+	} else if s := <-ctrlCh; s.c != nil {
+		_ = s.c.Close()
+	}
+
+	if res.Audio && req.Audio {
+		// Dial optional audio after control attaches so single-waiter userspace bridge acceptors
+		// never race control vs audio; a session without sound still shows the screen.
+		out.Audio, _ = attachStream(nil, "audio")
 	}
 	return out, nil
 }
@@ -2051,14 +2154,18 @@ func (c *Client) SendDaemonFile(ctx context.Context, kind string, data []byte) e
 	if _, err := c.conn.Write(data); err != nil {
 		return err
 	}
-	if !c.sc.Scan() {
-		if err := c.sc.Err(); err != nil {
-			return err
+	line, err := readJSONLine(c.br, maxAuthLineBytes)
+	if len(line) == 0 && err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("companion closed connection")
 		}
-		return errors.New("companion closed connection")
+		return err
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
 	var resp Envelope
-	if err := json.Unmarshal(c.sc.Bytes(), &resp); err != nil {
+	if err := json.Unmarshal(line, &resp); err != nil {
 		return err
 	}
 	if resp.Error != "" {

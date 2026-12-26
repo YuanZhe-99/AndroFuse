@@ -564,15 +564,26 @@ func (a *App) searchResults(query string) []searchResult {
 			}
 		}
 	}
+	layoutTitle, nextLayout, layoutIcon := L.NavSwitchTopBar(), "top", iconTopBar
+	if a.isTopTabs() {
+		layoutTitle, nextLayout, layoutIcon = L.NavSwitchSidebar(), "sidebar", iconSidebar
+	}
 	actions := []searchResult{
 		{key: "x-add", title: L.NavAddPhone(), icon: func() { ui.Icon(iconPlus).Style(style.Width(18), style.Height(18)) }, run: func() { a.OpenAddWizard(0) }},
 		{key: "x-connect", title: L.ConnectPhone(), icon: func() { ui.Icon(iconLink).Style(style.Width(18), style.Height(18)) }, run: func() { a.openPicker(openAsScreen, "") }},
 		{key: "x-settings", title: L.NavSettings(), icon: func() { ui.Icon(iconSettings).Style(style.Width(18), style.Height(18)) }, run: func() { a.openSettings("") }},
+		{key: "x-layout", title: layoutTitle, icon: func() { ui.Icon(layoutIcon).Style(style.Width(18), style.Height(18)) }, run: func() { a.setNavLayout(nextLayout) }},
 		{key: "x-sidebar", title: L.SidebarToggle(), icon: func() { ui.Icon(iconSidebar).Style(style.Width(18), style.Height(18)) }, run: func() {
 			a.mu.Lock()
-			a.prefs.SidebarRail = !a.prefs.SidebarRail
+			if a.prefs.NavLayout == "top" {
+				a.prefs.NavLayout = "sidebar"
+				a.prefs.SidebarRail = false
+			} else {
+				a.prefs.SidebarRail = !a.prefs.SidebarRail
+			}
 			a.savePrefs()
 			a.mu.Unlock()
+			a.refreshViews()
 		}},
 		{key: "x-light", title: L.ThemeLight(), icon: func() { ui.Icon(iconSun).Style(style.Width(18), style.Height(18)) }, run: func() { a.setTheme("light") }},
 		{key: "x-dark", title: L.ThemeDark(), icon: func() { ui.Icon(iconMoon).Style(style.Width(18), style.Height(18)) }, run: func() { a.setTheme("dark") }},

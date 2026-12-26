@@ -202,6 +202,8 @@ func FindCachedServer() (string, error) {
 		candidates = append(candidates,
 			filepath.Join(dir, "scrcpy-server"),
 			filepath.Join(dir, "scrcpy-server-v"+ServerVersion),
+			filepath.Join(dir, "bin", "scrcpy-server"),
+			filepath.Join(dir, "bin", "scrcpy-server-v"+ServerVersion),
 		)
 	}
 	if wd, err := os.Getwd(); err == nil {

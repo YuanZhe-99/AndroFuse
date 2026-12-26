@@ -55,6 +55,13 @@ func writeLogs(path string, a *App) error {
 		fmt.Fprintf(&b, "%s %s %s allowed=%v %s\n", e.Timestamp.Format(time.RFC3339), e.Method, e.Tool, e.Allowed, e.Outcome)
 	}
 	fmt.Fprintf(&b, "\n[notices]\ndevices=%q\ncompanion=%q\n", notice, compNotice)
+	if errs := a.recentErrors(); len(errs) > 0 {
+		b.WriteString("\n[errors]\n")
+		for _, line := range errs {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+	}
 	return os.WriteFile(path, []byte(b.String()), 0o600)
 }
 

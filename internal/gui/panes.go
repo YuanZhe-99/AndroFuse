@@ -185,10 +185,10 @@ func (a *App) paneArea() bool {
 // pane draws one docked session under its single header; partner is the other half of a split,
 // topRight whether the window's buttons go at the end of its header.
 func (a *App) pane(sw *SessionWindow, partner *SessionWindow, topRight bool) {
-
+	winButtons := topRight && !a.isTopTabs()
 	pane := ui.Column().Key("pane-"+sw.spec.ID).Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Radius(paneRadius), style.Overflow(style.Clip), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border))
 	pane.Children(func() {
-		sw.sessionChrome(partner, true, topRight, pane.Size())
+		sw.sessionChrome(partner, true, winButtons, pane.Size())
 		ui.Column().Key("pane-body").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Hex(stageBgHex))).Children(func() {
 			sw.content(true)
 		})

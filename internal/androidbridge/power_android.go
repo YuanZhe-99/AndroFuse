@@ -249,7 +249,7 @@ func StopDaemon() bool {
 // Notes: the descriptors come straight from the plugin in this process, so stream bytes go from
 // the daemon to the Companion's TLS connection without another local socket or copy thread.
 func OpenDaemonSession(cfg DaemonSessionConfig) (DaemonSession, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	var h daemonSessionHandles
 	if err := power.Call(ctx, "daemonOpenSession", cfg, &h); err != nil {
