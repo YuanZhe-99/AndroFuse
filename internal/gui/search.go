@@ -590,8 +590,8 @@ func (a *App) searchResults(query string) []searchResult {
 		{key: "x-system", title: L.ThemeSystem(), icon: func() { ui.Icon(iconAuto).Style(style.Width(18), style.Height(18)) }, run: func() { a.setTheme("system") }},
 	}
 
-	if phone, ok := a.currentPhone(); ok && a.compHashConnected(phone.hash) {
-		actions = append(actions, searchResult{key: "x-clip", title: L.ActionSendClipboard(), icon: func() { ui.Icon(iconClipboard).Style(style.Width(18), style.Height(18)) },
+	if phone, ok := a.currentSelectedPhone(); ok && phone.online && a.compHashConnected(phone.hash) {
+		actions = append(actions, searchResult{key: "x-clip", title: L.ActionSendClipboard(), sub: phone.name, icon: func() { ui.Icon(iconClipboard).Style(style.Width(18), style.Height(18)) },
 			run: func() {
 
 				a.sendTextTo(phone.hash, c.Clipboard().Text())
@@ -605,20 +605,14 @@ func (a *App) searchResults(query string) []searchResult {
 	}
 	if len(words) > 0 {
 
-		for _, e := range settingsIndex() {
-			e := e
-			if matches(e.title, e.words) {
-				add(searchResult{key: "set-" + e.key, group: L.NavSettings(), title: e.title, sub: settingsPageName(e.page),
-					icon: func() { ui.Icon(iconSettings).Style(style.Width(18), style.Height(18)) },
-					run:  func() { a.openSettings(e.page) }}, n)
-			}
+		for _, e := range matchingSettings(query) {
+			add(searchResult{key: "set-" + e.key, group: L.NavSettings(), title: e.title, sub: settingsPageName(e.page), icon: func() { ui.Icon(iconSettings).Style(style.Size(navIconSize)) }, run: func() { a.openSetting(e.page, e.key) }}, n)
 		}
 	}
 	return out
 }
 
-// searchPalette is Kyokai's search: a field 72 DIPs from the window's top over the window lightly
-// dimmed, then the results by group; Enter opens the first, Escape or a click outside closes it.
+// searchPalette keeps the search editor mounted while arrow keys move the highlighted result.
 func (a *App) searchPalette(k tokens, scrolls reactive.ScrollRegistry) {
 	a.mu.Lock()
 	open := a.searchOpen
@@ -629,33 +623,39 @@ func (a *App) searchPalette(k tokens, scrolls reactive.ScrollRegistry) {
 
 	ui.DialogBase(a.overlay(&a.searchOpen), func(backdrop, panel ui.Element) {
 
-		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.12)), style.Align(style.Center), style.Justify(style.Start), style.Padding(paletteTop, 0, 0, 0))
+		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.4)), style.Align(style.Center), style.Justify(style.Start), style.Padding(paletteTop, 0, 0, 0))
 
 		panel.Style(dialogSize(paletteW), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 16, Blur: 40, Color: paneShadow}), style.Overflow(style.Clip))
 		query := a.draft(&a.searchQuery)
-		ui.Row().Key("search-head").Style(style.Width(style.Fill), style.Height(52), style.Padding(0, 16), style.Gap(10), style.Align(style.Center)).Children(func() {
-
-			ui.Icon(iconSearch).Style(style.Width(18), style.Height(18), style.TextColor(k.text2))
-
+		selected := ui.NewSignal(0)
+		results := ui.NewMemoFunc(func() []searchResult { return a.searchResults(query.Get()) }, func(_, _ []searchResult) bool { return false })
+		ui.Watch(query.Get, func(_, _ string) { selected.Set(0) })
+		move := func(by int) {
+			if n := len(results.Peek()); n > 0 {
+				selected.Set((selected.Peek() + n + by) % n)
+			}
+		}
+		backdrop.OverlayShortcut(0, ui.KeyDown, func() { move(1) }).OverlayShortcut(0, ui.KeyUp, func() { move(-1) })
+		ui.Column().Key("search-head").Style(style.Width(style.Fill), style.Padding(gap), style.Gap(4)).Children(func() {
 			in := ui.TextInput(query)
-			in.Placeholder(L.SearchPlaceholder()).Key("search-q").Style(style.Grow(1)).AutoFocus()
-
+			in.Placeholder(L.SearchPlaceholder()).Label(L.SearchOpen()).Key("search-q").Style(style.Width(style.Fill)).AutoFocus()
 			in.OnSubmit(func() {
-				results := a.searchResults(query.Peek())
-				if len(results) > 0 {
+				rows := results.Peek()
+				if i := selected.Peek(); i < len(rows) {
 					a.toggleSearch()
-					results[0].run()
+					rows[i].run()
 				}
 			})
+			ui.Text(L.SearchKeys()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 		scrolls.Track(ui.ScrollView().Key("search-list").Style(style.Width(style.Fill), style.MaxHeight(480), style.Padding(6)), "search-list").Children(func() {
 			ui.Dynamic(func() {
-				results := a.searchResults(query.Get())
+				results := results.Get()
 				ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
 					group := ""
 
-					for _, r := range results {
+					for i, r := range results {
 						if r.group != group {
 							group = r.group
 
@@ -664,7 +664,13 @@ func (a *App) searchPalette(k tokens, scrolls reactive.ScrollRegistry) {
 						r := r
 						b := ui.ButtonBase().Key(r.key).Style(style.Width(style.Fill), style.Height(40), style.Padding(0, 10), style.Radius(radiusSM)).Label(r.title)
 
-						b.Style(style.Hover(style.Background(k.brandSoft)))
+						active := func() bool { return selected.Get() == i }
+						b.Selected(active).Style(style.When(active, style.Background(k.brandSoft)), style.Hover(style.Background(style.Palette.SurfaceHover)))
+						ui.Watch(active, func(on, _ bool) {
+							if on {
+								b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+							}
+						})
 						b.Children(func() {
 							ui.Row().Style(style.Height(style.Fill), style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
 								r.icon()

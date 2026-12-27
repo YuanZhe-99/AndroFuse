@@ -22,10 +22,11 @@
 </style>
 </head>
 <body>
-<div class="stagehead"><a href="index.html">← 目录</a><b>设置 · 盖在窗口上的面板（Kyokai 式）</b><span class="sp"></span><span style="font-size:13px">左侧分区可点击切换</span><button data-theme-toggle>浅色 / 深色</button></div>
+<div class="stagehead"><a href="index.html">← 目录</a><b>设置 · 盖在窗口上的面板</b><span class="sp"></span><span style="font-size:13px">左侧分区可点击切换</span><button data-theme-toggle>浅色 / 深色</button></div>
 <div class="artboards">
 <div>
-<p class="cap"><b>设置是盖在整个窗口上的面板，</b>Esc、× 或点外面关闭。左侧按「偏好 / 这台电脑 / 手机 / AndroFuse」分组，顶部可以搜索。每页一个标题和一句说明，下面是分组的行：图标、标题、一句话，控件在最右；长解释放在 ⓘ 里。</p>
+<p class="cap">点击外侧保留草稿，拖动顶部空白处移动窗口。窄窗从标题旁的菜单进入目录和搜索。按 Esc 或点击「关闭设置」返回。</p>
+<style>.spage-in{max-width:720px;margin:auto}.sheet .list .end:has(.seg,.sel){width:224px}.sheet .seg,.sheet .sel{width:100%}.sheet .seg button{flex:1}.sheet .sel{justify-content:space-between}</style>
 <div class="win">
   <aside class="side">
     <div class="side-top"><button class="ib"><i data-i="sidebar"></i></button><span class="sp"></span><button class="ib"><i data-i="plus"></i></button></div>
@@ -36,7 +37,7 @@
   <main class="panes"><section class="pane"><header class="ph"><div class="who"><i data-i="home"></i><div class="names"><div class="n1">主页</div></div></div><span class="grow"></span><div class="winbtns"><span><i data-i="min" class="s"></i></span><span><i data-i="max" class="s"></i></span><span class="x"><i data-i="close" class="s"></i></span></div></header><div class="pbody"></div></section></main>
   <div class="scrim"></div>
   <div class="sheet">
-    <div class="sheet-h">设置<span class="sp"></span><button class="ib"><i data-i="close"></i></button></div>
+    <div class="sheet-h">设置<span class="sp"></span><button aria-label="关闭设置" class="ib"><i data-i="close"></i></button></div>
     <div class="sheet-b">
       <nav class="snav">
         <div class="field" style="margin-bottom:6px"><i data-i="search" class="s"></i><input placeholder="搜索设置"></div>
@@ -45,12 +46,13 @@
         <div class="glabel">手机</div>
         <div class="nav" data-page="phones"><i data-i="phone"></i><span class="t">手机与画面</span></div>
         <div class="nav" data-page="camera"><i data-i="camera"></i><span class="t">摄像头与麦克风</span></div>
-        <div class="glabel">这台电脑</div>
+        <div class="glabel">本机</div>
         <div class="nav on" data-page="network"><i data-i="mesh"></i><span class="t">网络</span></div>
         <div class="nav" data-page="vm"><i data-i="vm"></i><span class="t">电脑上的 Android</span></div>
         <div class="nav" data-page="security"><i data-i="shield"></i><span class="t">安全与隐私</span></div>
         <div class="glabel">AndroFuse</div>
         <div class="nav" data-page="about"><i data-i="info"></i><span class="t">关于与更新</span></div>
+        <div class="nav" data-page="diagnostics"><i data-i="log"></i><span class="t">诊断</span></div>
       </nav>
       <div class="spage">
 
@@ -119,27 +121,28 @@ udp://relay.example.com:11010</textarea><div class="hint">可以用自己的中�
   <div class="page-lead">语言、外观，以及 AndroFuse 怎样启动和关闭。</div>
   <div class="sec"><span>语言与外观</span></div>
   <div class="list">
-    <div class="row"><span class="tile"><i data-i="globe" class="s"></i></span><div class="tx"><div class="t1">语言</div><div class="t2">立即生效</div></div><div class="end"><span class="sel">跟随系统（简体中文） <i data-i="chevD" class="s"></i></span></div></div>
-    <div class="row"><span class="tile"><i data-i="auto" class="s"></i></span><div class="tx"><div class="t1">外观</div><div class="t2">侧栏底部的按钮也能切换</div></div><div class="end"><div class="seg"><button class="on">跟随系统</button><button>浅色</button><button>深色</button></div></div></div>
+    <div class="row"><span class="tile"><i data-i="globe" class="s"></i></span><div class="tx"><div class="t1">语言</div><div class="t2">立即生效</div></div><div class="end"><span class="sel">跟随系统 <i data-i="chevD" class="s"></i></span></div></div>
+    <div class="row"><span class="tile"><i data-i="auto" class="s"></i></span><div class="tx"><div class="t1">外观</div><div class="t2">可随系统切换浅色和深色</div></div><div class="end"><div class="seg"><button class="on">跟随系统</button><button>浅色</button><button>深色</button></div></div></div>
+    <div class="row"><span class="tile"><i data-i="app" class="s"></i></span><div class="tx"><div class="t1">导航布局</div></div><div class="end"><div class="seg"><button class="on">侧边栏</button><button>顶部选项卡</button></div></div></div>
   </div>
   <div class="sec"><span>启动与关闭</span></div>
   <div class="list">
-    <div class="row"><span class="tile"><i data-i="power" class="s"></i></span><div class="tx"><div class="t1">登录 Windows 时启动</div><div class="t2">记住的手机上线后自动连接</div></div><div class="end"><span class="sw on"></span></div></div>
+    <div class="row"><span class="tile"><i data-i="power" class="s"></i></span><div class="tx"><div class="t1">登录时打开</div><div class="t2">记住的手机上线后自动连接</div></div><div class="end"><span class="sw on"></span></div></div>
     <div class="row"><span class="tile"><i data-i="tray" class="s"></i></span><div class="tx"><div class="t1">登录时只显示托盘图标</div><div class="t2">不弹出主窗口</div></div><div class="end"><span class="sw on"></span></div></div>
     <div class="row"><span class="tile"><i data-i="close" class="s"></i></span><div class="tx"><div class="t1">关闭主窗口时</div><div class="t2">第一次关到托盘时会提示一次</div></div><div class="end"><div class="seg"><button class="on">留在托盘</button><button>退出</button></div></div></div>
   </div>
-  <div class="sec"><span>打开位置</span></div>
-  <div class="list">
-    <div class="row"><span class="tile"><i data-i="dex" class="s"></i></span><div class="tx"><div class="t1">三星 DeX 和手机屏幕</div><div class="t2">也可以在打开时临时选择</div></div><div class="end"><div class="seg"><button class="on">主窗口</button><button>独立窗口</button></div></div></div>
-    <div class="row"><span class="tile"><i data-i="app" class="s"></i></span><div class="tx"><div class="t1">应用窗口</div><div class="t2">独立窗口更方便在多个屏幕间摆放</div></div><div class="end"><div class="seg"><button>主窗口</button><button class="on">独立窗口</button></div></div></div>
-  </div>
-  <div style="margin-top:20px"><button class="btn">重新显示新手引导</button></div>
+
 </div>
 
 <!-- ================= 手机与画面 ================= -->
 <div class="spage-in" data-spage="phones" hidden>
   <div class="page-title">手机与画面</div>
   <div class="page-lead">记住的手机、画面清晰度和连接方式。</div>
+  <div class="sec"><span>打开位置</span></div>
+  <div class="list">
+    <div class="row"><span class="tile"><i data-i="dex" class="s"></i></span><div class="tx"><div class="t1">三星 DeX 和手机屏幕</div><div class="t2">也可以在打开时临时选择</div></div><div class="end"><div class="seg"><button class="on">主窗口</button><button>独立窗口</button></div></div></div>
+    <div class="row"><span class="tile"><i data-i="app" class="s"></i></span><div class="tx"><div class="t1">应用窗口</div><div class="t2">独立窗口更方便在多个屏幕间摆放</div></div><div class="end"><div class="seg"><button>主窗口</button><button class="on">独立窗口</button></div></div></div>
+  </div>
   <div class="sec"><span>记住的手机</span><span class="muted num">3</span></div>
   <div class="list">
     <div class="row"><span class="av" data-dev="samsung||我的折叠屏"></span><div class="tx"><div class="t1">我的折叠屏</div><div class="t2 ell">Galaxy Z Fold8 · 已连接 · USB</div></div><div class="end"><span class="muted" style="font-size:13px">自动重连</span><span class="sw on"></span><button class="ib"><i data-i="more"></i></button></div></div>
@@ -220,7 +223,7 @@ udp://relay.example.com:11010</textarea><div class="hint">可以用自己的中�
 <!-- ================= 关于与更新 ================= -->
 <div class="spage-in" data-spage="about" hidden>
   <div class="page-title">关于与更新</div>
-  <div class="page-lead">版本、更新和这台电脑的检查结果。</div>
+  <div class="page-lead">查看当前版本并检查更新。</div>
   <div class="list">
     <div class="row"><span class="mark" style="width:32px;height:32px;border-radius:8px"></span><div class="tx"><div class="t1">AndroFuse 0.1.0</div><div class="t2">开源软件，GPL-3.0 许可</div></div><div class="end"><button class="btn">源代码</button><button class="btn">开源许可</button></div></div>
   </div>
@@ -230,6 +233,9 @@ udp://relay.example.com:11010</textarea><div class="hint">可以用自己的中�
     <div class="row"><span class="tile"><i data-i="refresh" class="s"></i></span><div class="tx"><div class="t1">每天检查</div></div><div class="end"><span class="sw on"></span></div></div>
     <div class="row"><span class="tile"><i data-i="download" class="s"></i></span><div class="tx"><div class="t1">自动安装更新</div><div class="t2">没有打开的画面时才会重启</div></div><div class="end"><div class="seg"><button>从不</button><button class="on">电脑空闲时</button><button>每天 3:00</button></div></div></div>
   </div>
+</div>
+<div class="spage-in" data-spage="diagnostics" hidden>
+  <div class="page-title">诊断</div>
   <div class="sec"><span>这台电脑</span><span class="sp"></span><button class="btn sm"><i data-i="refresh" class="s"></i>重新检查</button></div>
   <div class="list">
     <div class="row"><span class="tile"><i data-i="cpu" class="s"></i></span><div class="tx"><div class="t1">处理器</div><div class="t2">Windows 11 · ARM64 · 原生运行</div></div><div class="end"><span class="pill ok">正常</span></div></div>

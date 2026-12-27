@@ -230,7 +230,7 @@ func TestUnsupportedEnrollment(t *testing.T) {
 
 // TestLauncherAndTray checks the mounted search field, real model updates and both surfaces in each theme.
 func TestLauncherAndTray(t *testing.T) {
-	for _, language := range []string{"en", "zh-Hans"} {
+	for _, language := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return language })
 		for _, dark := range []bool{false, true} {
 			a := testApp(t)
@@ -669,16 +669,8 @@ func TestNetworkFormSurvivesBackgroundPoll(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Focus("nf-name-in"); err != nil {
-		// Fall back to checking that a refresh does not clear or remount the active form draft.
-		a.netForm.NetworkName = "home-mesh"
-		a.refreshViews()
-		tt.Frame()
-		tt.Frame()
-		if a.netForm == nil || a.netForm.NetworkName != "home-mesh" {
-			t.Fatal("network form state lost across refresh")
-		}
-		return
+	if err := tt.Focus(L.NetAdd() + " · " + L.NetFormName()); err != nil {
+		t.Fatal(err)
 	}
 	tt.Type("home-")
 	tt.Frame()

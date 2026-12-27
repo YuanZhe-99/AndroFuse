@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"slices"
 	"strings"
 	"time"
@@ -110,7 +111,8 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 	if shared {
 		h.cfg.Token = ""
 	}
-	h.appendAuditLocked(fmt.Sprintf("paired with %q", req.ClientName))
+	client := req.ClientName
+	h.appendAuditLocked(func() string { return L.ActivityComputer() + " · " + client }, fmt.Sprintf("paired with %q", client))
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	if shared {
@@ -154,7 +156,7 @@ func (h *Host) applyWindowConsent() {
 	}
 	ok := androidbridge.ManageWindowAccess(true)
 	h.mu.Lock()
-	h.appendAuditLocked(fmt.Sprintf("screen-off setup completed=%v", ok))
+	h.appendAuditLocked(L.ActivityScreenOff, fmt.Sprintf("screen-off setup completed=%v", ok))
 	h.mu.Unlock()
 	h.notify()
 }
@@ -323,7 +325,8 @@ func (h *Host) ForgetComputer(id string) {
 		h.cfg.Token = ""
 	}
 	srv := h.srv
-	h.appendAuditLocked(fmt.Sprintf("forgot computer %q", gone.shownName()))
+	removedName := gone.shownName()
+	h.appendAuditLocked(func() string { return L.ActivityForgot() + " · " + removedName }, fmt.Sprintf("forgot computer %q", removedName))
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	if shared {

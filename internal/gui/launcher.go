@@ -515,7 +515,7 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 					return
 				}
 				winW := ui.Current().Size().Get().Width
-				dark := ui.Current().Theme().Dark
+
 				a.mu.Lock()
 				rail := a.prefs.SidebarRail
 				a.mu.Unlock()
@@ -525,13 +525,10 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 							a.phoneSelector(p, nil)
 						}
 					}
-					iconBtn("commands", iconSearch, L.SearchOpen(), false).OnClick(a.toggleSearch)
-					ui.Box().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
-					glyph, next := iconMoon, "dark"
-					if dark {
-						glyph, next = iconSun, "light"
+					if rail || winW < railBreak {
+						iconBtn("commands", iconSearch, L.SearchOpen(), false).OnClick(a.toggleSearch)
 					}
-					iconBtn("change-appearance", glyph, L.SettingsAppearance(), false).OnClick(func() { a.setTheme(next) })
+					ui.Box().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
 					a.windowButtons()
 				})
 				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
@@ -544,15 +541,13 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 					})
 					return
 				}
+				a.renameSlot(rev, hash)
 				ui.Dynamic(func() {
 					rev.Get()
 					a.mu.Lock()
-					name, notice, toast := a.renaming, a.deviceNotice, a.toastMsg
+					notice := a.deviceNotice
 					work := a.cardWork[hash]
 					a.mu.Unlock()
-					if name == hash {
-						a.renameEditor(tok(), name)
-					}
 					if notice == "" && (work.Note == L.AppNeedsUnlock() || work.Note == L.IsolationUnavailable()) {
 						notice = work.Note
 					}
@@ -575,9 +570,6 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 							})
 						}
 					}
-					if toast != "" {
-						ui.Text(toast).Style(s.TextColor(tok().brandSoftText), s.FontSize(sizeSmall))
-					}
 				})
 				ui.Dynamic(func() {
 					rev.Get()
@@ -588,7 +580,7 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 					}
 					a.probeSelectedPhoneOnce(p)
 					if p.online {
-						a.phoneContextHero(tok(), p)
+						a.phoneContextHero(tok(), p, appsView)
 					} else {
 						a.offlinePhoneBanner(tok(), p)
 					}
@@ -600,8 +592,7 @@ func (a *App) workspace(page string, rev *ui.Signal[uint64], scrolls reactive.Sc
 				ui.Row().Key("launcher-header").Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 					ui.Text(L.Launcher()).Style(s.FontSize(sizeTitle), s.FontWeight(s.Bold), s.NoShrink(true))
 					ui.Box().Style(s.Grow(1))
-					ui.Icon(iconSearch).Style(s.Width(navIconSize), s.Height(navIconSize), s.TextColor(s.Palette.TextMuted))
-					input := ui.TextInput(search).Placeholder(L.LauncherFind())
+					input := ui.SearchField(search).Placeholder(L.LauncherFind())
 					input.OnSubmit(func() {
 						p, ok := a.phoneByHash(hash)
 						if !ok {
@@ -673,9 +664,9 @@ func (a *App) workspaceEmptyState(k tokens, page string) {
 
 // phoneContextHero renders the compact phone identity, telemetry, and stream-launch strip at the
 // top of Apps Library, Files, Notifications, and Clipboard for an online/reachable phone.
-func (a *App) phoneContextHero(k tokens, p launcherPhone) {
+func (a *App) phoneContextHero(k tokens, p launcherPhone, apps bool) {
 	c := ui.Current()
-	compact := c.Size().Peek().Width < railBreak
+	compact := apps && c.Size().Peek().Width < topBarCompactW
 	dir := ui.Row
 	align := s.Center
 	if compact {
@@ -715,7 +706,7 @@ func (a *App) phoneContextHero(k tokens, p launcherPhone) {
 			phoneAvatar(avatarSize, phoneLogo(p.maker, p.brand, p.model, p.name), glyph, p.name)
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					ui.Text(p.name).Style(s.FontWeight(s.Bold), s.FontSize(sizeBody), s.SingleLine(true))
+					ui.Text(p.name).Tooltip(p.name).Style(s.FontWeight(s.Bold), s.FontSize(sizeBody), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.Ellipsis("…"))
 					pill("hero-route", p.route, k.good.Alpha(0.14), k.goodText)
 					if p.nodeID != "" {
 						idBtn := ui.ButtonBase().Key("hero-nodeid").Label(L.ActionCopyID()).Tooltip(L.ActionCopyID()).Style(s.Height(22), s.Padding(0, 7), s.Radius(pillRadius), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Hover(s.Background(k.brandSoft)))
@@ -745,30 +736,34 @@ func (a *App) phoneContextHero(k tokens, p launcherPhone) {
 		}
 		actions.Children(func() {
 			showDeX := p.desktop || (p.paired && isSamsungPhone(p))
-			if showDeX {
-				ui.PrimaryButton(L.HeroStartDeX()).Key("hero-dex").Tooltip(L.KindDeX()).OnClick(func() {
-					if p.remote && !p.enhancedReady {
-						a.EnsureEnhancedAndRun(p.hash, openAsDeX)
-						return
-					}
-					a.desktopPhone(p, true)
-				})
-			}
-			ui.Button(L.HeroLargeScreen()).Key("hero-desktop").Tooltip(L.VirtualDesktop()).OnClick(func() {
+			desktop := func(native bool) {
 				if p.remote && !p.enhancedReady {
 					a.EnsureEnhancedAndRun(p.hash, openAsDeX)
 					return
 				}
-				a.desktopPhone(p, false)
-			})
-			ui.Button(L.HeroPhoneScreen()).Key("hero-screen").Tooltip(L.KindScreen()).OnClick(func() {
-				a.mirrorPhone(p)
-			})
-			if p.camera {
-				ui.Button(L.HeroCamera()).Key("hero-camera").Tooltip(L.KindCamera()).OnClick(func() {
-					a.cameraPhone(p)
-				})
+				a.desktopPhone(p, native)
 			}
+			if apps {
+				if showDeX {
+					ui.PrimaryButton(L.HeroStartDeX()).Key("hero-dex").Tooltip(L.KindDeX()).OnClick(func() { desktop(true) })
+				}
+				ui.Button(L.HeroLargeScreen()).Key("hero-desktop").Tooltip(L.VirtualDesktop()).OnClick(func() { desktop(false) })
+				ui.Button(L.HeroPhoneScreen()).Key("hero-screen").Tooltip(L.KindScreen()).OnClick(func() { a.mirrorPhone(p) })
+				if p.camera {
+					ui.Button(L.HeroCamera()).Key("hero-camera").OnClick(func() { a.cameraPhone(p) })
+				}
+				return
+			}
+			ui.PopoverMenuButton(L.PaneMore(), func(m *ui.Menu) {
+				if showDeX {
+					m.Item(L.HeroStartDeX()).OnClick(func() { desktop(true) })
+				}
+				m.Item(L.HeroLargeScreen()).OnClick(func() { desktop(false) })
+				m.Item(L.HeroPhoneScreen()).OnClick(func() { a.mirrorPhone(p) })
+				if p.camera {
+					m.Item(L.HeroCamera()).OnClick(func() { a.cameraPhone(p) })
+				}
+			}).Key("hero-more").Label(L.PaneMore())
 		})
 	})
 }
@@ -961,6 +956,8 @@ func (a *App) quickModes(p launcherPhone, closePanel func()) {
 			caption := title
 			if compact {
 				switch id {
+				case "dex":
+					caption = L.KindDeX()
 				case "virtual":
 					caption = L.AppDesktop()
 				case "mirror":
@@ -979,7 +976,7 @@ func (a *App) quickModes(p launcherPhone, closePanel func()) {
 				}
 				dir().Style(s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Width(s.Fill)).Children(func() {
 					ui.Image(icon).Style(s.Width(34), s.Height(28))
-					ui.Text(caption).Style(s.FontWeight(s.Bold), s.FontSize(sizeSmall), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					ui.Text(caption).Style(s.FontWeight(s.Bold), s.FontSize(sizeSmall), s.TextAlign(s.Center), s.MinWidth(0))
 				})
 			})
 		}
@@ -1101,7 +1098,7 @@ func (a *App) appGrid(p launcherPhone, apps []adb.AppEntry, list, shelf, reorder
 		width, height, iconSize = homeMaxW, appListHeight, tileSize
 	}
 	if closePanel != nil {
-		width, height, iconSize = 74, 76, tileSize
+		width, height, iconSize = 74, panelShelfRowH, tileSize
 	}
 	grid := ui.GridView(apps, func(ap adb.AppEntry) string { return ap.Package }, func(ap adb.AppEntry, row ui.ListRow) {
 		favorite := slices.Contains(stars, ap.Package)

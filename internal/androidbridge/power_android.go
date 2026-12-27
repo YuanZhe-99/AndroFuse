@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"github.com/egoist/mygo"
 )
 
@@ -78,7 +79,7 @@ func SetStandby(on bool, title, text string) error {
 	if !on {
 		return callPower("stopStandby", nil)
 	}
-	return callPower("startStandby", map[string]string{"title": title, "text": text})
+	return callPower("startStandby", map[string]string{"title": title, "text": text, "channel": L.StandbyChannel()})
 }
 
 // WatchNetwork calls fn with "wifi", "cellular", "ethernet", "other" or "none" whenever the
@@ -394,7 +395,7 @@ func ListDaemonApps(knownCSV string) (string, error) {
 // an incoming pairing request in the Companion UI.
 // Side effects: posts notification ID 0x4147 under channel `androfuse_pair` (best-effort).
 func ShowPairNotification(title, body string) {
-	_ = callPower("showPairNotification", map[string]string{"title": title, "body": body})
+	_ = callPower("showPairNotification", map[string]string{"title": title, "body": body, "channel": L.PairChannel()})
 }
 
 // CancelPairNotification dismisses any active pairing confirmation notification.

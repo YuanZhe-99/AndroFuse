@@ -2,7 +2,9 @@
 
 ## 1. Scope
 
-`doc/en-us/` is the authoritative English documentation tree and `doc/zh-cn/` is its complete Simplified Chinese mirror. User-interface strings live separately in the ARB localization catalogs (`locales/en.json` and `locales/zh-Hans.json`, compiled into `locales/catalog_gen.go`).
+`doc/en-us/` is the authoritative English documentation tree and `doc/zh-cn/` is its complete Simplified Chinese mirror. User-interface strings live separately in the ARB localization catalogs (`locales/en.json`, `locales/zh-Hans.json`, `locales/zh-Hant.json` and `locales/ja.json`, compiled into `locales/catalog_gen.go`).
+
+The same `Languages()` order drives the desktop and Companion pickers. Keep the system choice separate from the resolved display language. Localize notification channels in the catalogs and the optional Android service and widget labels in `packaging/android/res`.
 
 ## 2. Structural parity
 

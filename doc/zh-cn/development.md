@@ -45,7 +45,7 @@ go build -tags mygo_nowebview -ldflags=-H=windowsgui -o build/androfuse.exe ./cm
 go run ./cmd/androfuse-svc check --json
 go run ./cmd/androfuse-svc probe --json
 
-# Render all desktop and mobile views across en / zh-Hans and light / dark themes into PNG snapshots
+# Render all desktop and mobile views across en / zh-Hans / zh-Hant / ja and light / dark themes into PNG snapshots
 $env:CGO_ENABLED="0"; $env:SCREENSHOT_DIR="$PWD\.dev\shots"; go test -run TestViewsRender ./internal/gui
 
 # Run gated live integration tests (PowerShell examples; requires an emulator or authorized test phone)

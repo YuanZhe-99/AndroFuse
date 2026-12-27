@@ -70,7 +70,7 @@ func (h *Host) JoinMesh(req companion.MeshJoinRequest) (companion.MeshJoinRespon
 		cur = strings.TrimSpace(h.cfg.Mesh.NetworkName)
 	}
 	if cur != "" && target != "" && !strings.EqualFold(cur, target) {
-		h.appendAuditLocked("refused mesh switch by paired computer")
+		h.appendAuditLocked(L.NetRouteFailed, "refused mesh switch by paired computer")
 		h.mu.Unlock()
 		h.notify()
 		return companion.MeshJoinResponse{Running: false, Message: L.MeshPhoneAlreadyJoined(cur)}, nil
@@ -101,7 +101,7 @@ func (h *Host) joinMesh(req companion.MeshJoinRequest, from string) (companion.M
 	full := h.cfg.Mesh != nil && h.cfg.Mesh.FullSpeed
 	h.cfg.Mesh = &MeshSettings{NetworkName: name, Label: strings.TrimSpace(req.Label), Peers: req.Peers, SealedSecret: sealed, FullSpeed: full}
 	s := h.cfg.Mesh
-	h.appendAuditLocked("joined mesh " + from)
+	h.appendAuditLocked(L.ActivityNetwork, "joined mesh "+from)
 	h.saveConfigLocked()
 	h.installMeshLocked(mesh.PublicNetID(name, req.NetworkSecret))
 	for h.cfg.Mesh == s && h.running && h.mesh.changed != nil {
@@ -313,7 +313,7 @@ func (h *Host) networkChanged(ctx context.Context, kind string) {
 				fn()
 			}
 		})
-		h.appendAuditLocked(fmt.Sprintf("network switched (%s -> %s), refreshing mesh", prev, kind))
+		h.appendAuditLocked(L.ActivityNetwork, fmt.Sprintf("network switched (%s -> %s), refreshing mesh", prev, kind))
 	} else {
 		h.applyMeshLocked()
 	}
@@ -339,7 +339,7 @@ func (h *Host) LeaveMesh() {
 	h.applyMeshLocked()
 	h.meshDelegated = false
 	h.mesh.err = ""
-	h.appendAuditLocked("left mesh")
+	h.appendAuditLocked(L.ActivityNetwork, "left mesh")
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	h.notify()
@@ -471,7 +471,12 @@ func (h *Host) askPair(req companion.PairRequest) bool {
 	if h.pair == p {
 		h.pair = nil
 	}
-	h.appendAuditLocked(fmt.Sprintf("pairing with %q: allowed=%v", req.ClientName, ok))
+	client := req.ClientName
+	summary := func() string { return client + " · " + L.ActivityPairDecline() }
+	if ok {
+		summary = func() string { return L.AuditAllowed(client) }
+	}
+	h.appendAuditLocked(summary, fmt.Sprintf("pairing with %q: allowed=%v", req.ClientName, ok))
 	h.mu.Unlock()
 	h.notify()
 	return ok
@@ -603,6 +608,7 @@ func (h *Host) meshID() string {
 // it, its servers (one per line) and secret, and why the last save failed.
 type meshForm struct {
 	Name, Label, Servers, Secret, Err string
+	Saving                            bool
 }
 
 // editMesh opens the network editor with the remembered network's name and servers (the secret
@@ -635,6 +641,7 @@ func (h *Host) saveMeshForm(f meshForm) {
 	h.mu.Lock()
 	if err != nil {
 		f.Err = err.Error()
+		f.Saving = false
 		h.meshForm = &f
 	} else {
 		h.meshForm = nil

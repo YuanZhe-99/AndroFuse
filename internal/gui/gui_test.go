@@ -215,14 +215,14 @@ func TestEncoderHeadroom(t *testing.T) {
 }
 
 // TestViewsRender builds every view — Home, each Settings page, search, the + picker, one pane
-// and a split — in both languages, both appearances, at the default size, the minimum size (the
+// and a split — in all four languages, both appearances, at the default size, the minimum size (the
 // rail) and a narrow window. With SCREENSHOT_DIR set it writes each frame there as a PNG.
 func TestViewsRender(t *testing.T) {
 	views := []string{
 		"home", "home-adb-dl", "devices", "first", "files", "alerts", "clips", "search", "picker", "pane", "split",
 		"wizard-usb", "wizard-wifi", "wizard-mesh", "activate-wifi", "activate-cell", "pair-adb",
 	}
-	for _, p := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout} {
+	for _, p := range []string{setGeneral, setPhones, setCamera, setNetwork, setVM, setSecurity, setAbout, setDiagnostics} {
 		views = append(views, "settings-"+p)
 	}
 	sizes := []struct {
@@ -234,7 +234,7 @@ func TestViewsRender(t *testing.T) {
 		{"narrow", 600, 800},
 	}
 	dir := os.Getenv("SCREENSHOT_DIR")
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, sz := range sizes {
 			for _, dark := range []bool{false, true} {
@@ -379,7 +379,7 @@ func TestSessionWindowRenderAndInputMapping(t *testing.T) {
 		t.Fatalf("expected Ctrl+Alt+Esc focus release, got %+v", esc)
 	}
 
-	// Render SessionWindow UI across en / zh-Hans and light / dark with an uploaded NV12 frame.
+	// Render SessionWindow UI across all languages and light / dark with an uploaded NV12 frame.
 	sw := newSessionWindow(testApp(t), SessionSpec{
 		ID:           "sess-test",
 		Title:        "Galaxy Fold · Samsung DeX (TLS Wi-Fi)",
@@ -405,7 +405,7 @@ func TestSessionWindowRenderAndInputMapping(t *testing.T) {
 	}, 59.8, 2400)
 
 	sw.scrcpySess = &scrcpy.Session{}
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(sw.view, float32(960), float32(640))
@@ -469,7 +469,7 @@ func TestSessionWindowRenderAndInputMapping(t *testing.T) {
 	// App window exposes Bounded Back only (never Home/Recents) at both portrait and desktop widths.
 	appWin.pressKey("home")
 	appWin.pressKey("recents")
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			for _, sz := range [][2]int{{appWinPortraitW, appWinPortraitH}, {960, 640}} {
@@ -688,7 +688,7 @@ func TestOfflineAppsPickerAndStatusStripRender(t *testing.T) {
 	sw.reconnecting = true
 	sw.reconnectMsg = L.SessionReconnecting()
 
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			ttHome := ui.NewTester(a.view, float32(mainDefW), float32(mainDefH))
@@ -760,7 +760,7 @@ func TestPhoneNeedsActionAndOfflineAppsLoadingRender(t *testing.T) {
 		DaemonTrustedDisplay: true,
 	}
 	a.picker = pickerState{Open: true, Kind: openAsApp, Device: "0123456789abcdef"}
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(a.view, float32(mainDefW), float32(mainDefH))

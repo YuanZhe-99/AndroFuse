@@ -1050,7 +1050,7 @@ func (sw *SessionWindow) attemptDeXGraceHandoff(failedSess *scrcpy.Session) {
 		time.Sleep(1500 * time.Millisecond)
 	}
 	if err := failedSess.Err(); err != nil {
-		sw.setStatusNote(err.Error())
+		sw.setStatusNote(sw.app.failed(L.SessionEnded(), err))
 		return
 	}
 	sw.setStatusNote(L.SessionEnded())
@@ -1178,7 +1178,7 @@ func (sw *SessionWindow) Screenshot() {
 		outPath := filepath.Join(home, "Pictures", "AndroFuse",
 			fmt.Sprintf("AndroFuse-%s.png", time.Now().Format("20060102-150405")))
 		if err := SaveNV12AsPNG(outPath, sl.w, sl.h, sl.yStride, sl.uvStride, cp[:sl.yLen], cp[sl.yLen:]); err != nil {
-			sw.flashNote(err.Error())
+			sw.flashNote(sw.app.failed(L.ScreenshotFailed(), err))
 			return
 		}
 		sw.flashNote(L.ScreenshotSaved(filepath.Base(outPath)))
@@ -1202,7 +1202,7 @@ func (sw *SessionWindow) ToggleRecording() {
 		sw.mu.Unlock()
 		go func() {
 			if err := s.StopRecording(); err != nil {
-				sw.flashNote(err.Error())
+				sw.flashNote(sw.app.failed(L.RecordingFailed(), err))
 				return
 			}
 			sw.flashNote(L.RecordingSaved(filepath.Base(recPath)))
@@ -1225,7 +1225,7 @@ func (sw *SessionWindow) ToggleRecording() {
 			sw.recording = false
 			sw.recordPath = ""
 			sw.mu.Unlock()
-			sw.flashNote(err.Error())
+			sw.flashNote(sw.app.failed(L.RecordingFailed(), err))
 			return
 		}
 		sw.flashNote(L.RecordingStarted())
@@ -1778,6 +1778,7 @@ func (sw *SessionWindow) FocusWindow() {
 // window's buttons), then the picture.
 func (sw *SessionWindow) view() {
 	c := ui.Current()
+	desktopThemes(c)
 	c.Root().Style(style.Background(style.Hex(stageBgHex)))
 
 	ui.Column().Key("sess-own").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
@@ -1834,7 +1835,7 @@ func (sw *SessionWindow) content(embedded bool) {
 	sw.updateQueued.Store(false)
 	sw.present()
 	rev := sw.stageViews.mount()
-	stage := ui.Box().Key("video-stage").Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Hex(stageBgHex))).Focusable().AutoFocus()
+	stage := ui.Box().Key("video-stage").Label(sw.kindWord()).Style(style.Grow(1), style.Width(style.Fill), style.MinHeight(0), style.Background(style.Hex(stageBgHex))).Focusable().AutoFocus()
 	stage.TextClient(sw).OnPointer(func(e ui.PointerEvent) {
 		switch e.Kind {
 		case ui.PointerPress:
@@ -1850,6 +1851,11 @@ func (sw *SessionWindow) content(embedded bool) {
 			sw.handleMotion(x, y, 0, 0, false)
 		}
 	}).OnScroll(func(e ui.ScrollEvent) bool { return sw.handleMotion(e.X, e.Y, e.DX, e.DY, true) }).OnKey(func(e ui.KeyEvent) bool {
+		if e.Key == ui.KeyEscape && e.Mods&(ui.Ctrl|ui.Alt) == ui.Ctrl|ui.Alt {
+			c.Blur()
+			c.Toast(L.FocusReleasedHint())
+			return true
+		}
 		return sw.handleInput(ui.InputEvent{Kind: ui.InputKeyDown, Key: e.Key, Mods: e.Mods})
 	}).OnKeyUp(func(e ui.KeyEvent) bool {
 		return sw.handleInput(ui.InputEvent{Kind: ui.InputKeyUp, Key: e.Key, Mods: e.Mods})
@@ -1864,6 +1870,9 @@ func (sw *SessionWindow) content(embedded bool) {
 		sw.mu.Lock()
 		sw.services = c
 		sw.mu.Unlock()
+		if embedded {
+			ui.Box().Key("input-target").PassThrough(true).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Right(0), style.When(stage.Focused, style.BorderWidth(focusFrameWidth), style.BorderColor(style.Palette.Accent)))
+		}
 		sw.paintVideo = picture.Repaint
 		sw.focusVideo = func() { stage.Focus() }
 		ui.OnCleanup(func() {

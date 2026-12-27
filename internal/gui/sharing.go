@@ -28,23 +28,23 @@ const batchUpload = "upload"
 
 // sharingState is device-scoped, volatile data. No notification, clipboard or file path enters preferences.
 type sharingState struct {
-	SyncNotices              bool
-	Trail                    []companion.InboxEntry
-	Files                    []companion.InboxEntry
-	Notices                  []companion.NotificationEvent
-	Read                     map[string]bool
-	History, Paths           []string
-	Completed                int
-	Acknowledged, TotalBytes int
-	Busy, Paused, Failed     bool
-	Generation               uint64
-	Revision                 uint64
-	operation                string
-	cancel                   context.CancelFunc
-	Message                  string
-	Drafts                   map[string]string
-	Preview                  *ui.Bitmap
-	PreviewName              string
+	SyncNotices, alertsDenied bool
+	Trail                     []companion.InboxEntry
+	Files                     []companion.InboxEntry
+	Notices                   []companion.NotificationEvent
+	Read                      map[string]bool
+	History, Paths            []string
+	Completed                 int
+	Acknowledged, TotalBytes  int
+	Busy, Paused, Failed      bool
+	Generation                uint64
+	Revision                  uint64
+	operation                 string
+	cancel                    context.CancelFunc
+	Message                   string
+	Drafts                    map[string]string
+	Preview                   *ui.Bitmap
+	PreviewName               string
 }
 
 // stopRequest invalidates delayed results and interrupts the operation's dedicated TLS connection.
@@ -110,6 +110,10 @@ func (a *App) applySharingPermissionsLocked(hash string, perms companion.Permiss
 	st, ok := a.sharing[hash]
 	changed := false
 	if ok {
+		if st.alertsDenied == perms.Notifications {
+			st.alertsDenied = !perms.Notifications
+			changed = true
+		}
 		if st.operation == pageAlerts && !perms.Notifications || st.operation == pageClips && !perms.Clipboard ||
 			(st.operation == pageFiles || st.operation == batchUpload) && !perms.FileTransfer {
 			st.stopRequest()
@@ -155,7 +159,7 @@ func (a *App) changeShare(hash string, change func(*sharingState)) {
 
 // stageFiles pins a dropped batch to the selected phone until explicitly confirmed.
 func (a *App) stageFiles(paths []string) {
-	if p, ok := a.currentPhone(); ok {
+	if p, ok := a.currentSelectedPhone(); ok {
 		a.stageFor(p.hash, paths)
 	}
 }
@@ -354,8 +358,12 @@ func (a *App) sharingHeader(page string, p launcherPhone) {
 		ui.Button(L.HomeMyPhones()).OnClick(func() { a.choosePage(pagePhones) })
 		return
 	}
-	if st.Busy {
+	if !p.online && page == pageFiles && !st.Busy && len(st.Paths) == 0 {
+		ui.Text(L.NoConnection()).Style(s.TextColor(k.warnText))
+	} else if st.Busy {
 		ui.Text(L.ShareUpdating())
+	} else if page == pageAlerts && st.alertsDenied {
+		ui.Text(L.AlertsPermission()).Style(s.TextColor(k.warnText))
 	} else if st.Message != "" {
 		color := k.goodText
 		if st.Failed {
@@ -460,10 +468,12 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 	case pageClips:
 		ui.Text(L.ShareClipsNote()).Style(s.TextColor(k.text2))
 		ui.Row().Style(s.Gap(gap), s.Wrap(true)).Children(func() {
-			ui.PrimaryButton(L.ActionSendClipboard()).Disabled(st.Busy).OnClick(func() {
+			ui.PrimaryButton(L.ClipSend()).Disabled(st.Busy).OnClick(func() {
 				text := ui.Current().Clipboard().Text()
 				if text != "" {
 					a.sendTextTo(hash, text)
+				} else {
+					ui.Current().Toast(L.ClipBlank())
 				}
 			})
 			ui.Button(L.ShareRead()).Disabled(st.Busy).OnClick(func() {
@@ -472,6 +482,13 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 					return rememberClip(text), err
 				})
 			})
+		})
+		if len(st.History) == 0 {
+			ui.Text(L.ClipEmpty()).Style(s.TextColor(k.text2))
+			return
+		}
+		ui.Divider()
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
 			ui.Button(L.ShareClear()).OnClick(func() {
 				a.changeShare(hash, func(v *sharingState) {
 					if v.operation == pageClips {
@@ -488,6 +505,13 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 			})
 		}
 	case pageAlerts:
+		if !st.alertsDenied && !st.Busy && !st.Failed {
+			if !st.SyncNotices {
+				ui.Text(L.AlertsOff()).Style(s.TextColor(k.text2))
+			} else if len(st.Notices) == 0 {
+				ui.Text(L.AlertsEmpty()).Style(s.TextColor(k.text2))
+			}
+		}
 		ui.Row().Key("notification-actions").Style(s.Gap(gap), s.Wrap(true), s.Width(s.Fill)).Children(func() {
 			label := L.SyncAlerts()
 			if st.SyncNotices {
@@ -499,9 +523,7 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 					return func(v *sharingState) {
 						v.SyncNotices = true
 						v.setNotices(items)
-						if len(items) == 0 {
-							v.Message = L.ShareEmpty()
-						}
+						v.Message = ""
 					}, err
 				})
 			})

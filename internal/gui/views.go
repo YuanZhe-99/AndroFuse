@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"github.com/egoist/mygo/i18n"
 	"sync/atomic"
 
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
@@ -8,20 +9,19 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// overlayState tracks modal visibility, theme, locale, and window geometry so unrelated
+// overlayState tracks modal visibility, theme and locale so unrelated
 // background refreshes never remount open dialogs or reset their scroll positions.
 type overlayState struct {
 	settings, search, wizard, activation bool
 	lang                                 string
 	dark                                 bool
-	width, height                        float32
 }
 
 // overlayKey keeps open sheets and wizards mounted while devices or networks are polled.
 func (a *App) overlayKey(rev *ui.Signal[uint64]) overlayState {
 	rev.Get()
 	ctx := ui.Current()
-	size := ctx.Size().Get()
+
 	dark := ctx.Theme().Dark
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -30,9 +30,7 @@ func (a *App) overlayKey(rev *ui.Signal[uint64]) overlayState {
 		search:     a.searchOpen,
 		wizard:     a.addWizard.Open,
 		activation: a.activate.Open,
-		lang:       a.prefs.Language,
-		width:      size.Width,
-		height:     size.Height,
+		lang:       i18n.Locale(),
 		dark:       dark,
 	}
 }

@@ -12,72 +12,83 @@ const (
 	sizeSmall   float32 = 12
 	sizeBody    float32 = 14
 	sizeHeading float32 = 16
-	sizeTitle   float32 = 22
+	sizeTitle   float32 = 20
 
-	sidebarW       float32 = 240
-	railW          float32 = 60  // icon rail the sidebar folds into below railBreak
-	railBreak      float32 = 960 // window width below which the sidebar is an icon rail
-	topBarH        float32 = 48  // height of TopTabs frameless bar
-	topBarCompactW float32 = 1080
-	topTabMaxW     float32 = 188
-	subRailW       float32 = 2
-	mainDefW       int     = 1180
-	mainDefH       int     = 760
-	mainMinW       int     = 520
-	mainMinH       int     = 560
-	paneFoldW      float32 = 560 // narrower panes fold their header tools into ⋯
-	splitMinW      float32 = 360 // each half of a split stays at least 360×280
-	splitMinH      float32 = 280
-	tileSize       float32 = 32 // icon container of a list row
-	navBadgeMax            = 99 // badge counters cap at "99+"
-	paneMargin     float32 = 8
-	paneRadius     float32 = 14
-	paneHeaderH    float32 = 44
-	cardRadius     float32 = 12
-	cardPad        float32 = 16
-	gap            float32 = 12
-	navIconSize    float32 = 16
-	winButtonW     float32 = 40
-	winButtonH     float32 = 30
-	winGlyph       float32 = 10
-	mobileBreak    float32 = 640
+	sidebarW         float32 = 248
+	railW            float32 = 56  // icon rail the sidebar folds into below railBreak
+	railBreak        float32 = 960 // window width below which the sidebar is an icon rail
+	topBarH          float32 = 40  // height of TopTabs frameless bar
+	topBarCompactW   float32 = 1080
+	topBarTinyW      float32 = 740
+	topPhoneCompactW float32 = 112
+	focusFrameWidth  float32 = 2
+	topTabMaxW       float32 = 188
+	subRailW         float32 = 2
+	mainDefW         int     = 1180
+	mainDefH         int     = 760
+	mainMinW         int     = 520
+	mainMinH         int     = 560
+	paneFoldW        float32 = 560 // narrower panes fold their header tools into ⋯
+	splitMinW        float32 = 360 // each half of a split stays at least 360×280
+	splitMinH        float32 = 280
+	tileSize         float32 = 32 // icon container of a list row
+	navBadgeMax              = 99 // badge counters cap at "99+"
+	paneMargin       float32 = 8
+	paneRadius       float32 = 14
+	paneHeaderH      float32 = 44
+	cardRadius       float32 = 12
+	cardPad          float32 = 16
+	gap              float32 = 12
+	navIconSize      float32 = 16
+	fieldBasis       float32 = 180
+	captionInset     float32 = 4
+	captionWidth     float32 = 3*winButtonW + 2*4 + 13
+	winButtonW       float32 = 40
+	winButtonH       float32 = 30
+	mobileBreak      float32 = 640
 
-	hudHeight        float32 = 42
-	stageBgHex       string  = "#0B0F12"
-	hudBgDark        string  = "#161E24"
-	pillRadius       float32 = 999
-	badgePadV        float32 = 3
-	badgePadH        float32 = 8
-	sessionDefW      int     = 1180
-	sessionDefH      int     = 720
-	mirrorDefW       int     = 460
-	mirrorDefH       int     = 840
-	appWinDefW       int     = 960
-	appWinDefH       int     = 680
-	appWinPortraitW  int     = 420
-	appWinPortraitH  int     = 780
-	appWinInitW      int     = 640
-	appWinInitH      int     = 1120
-	appWinInitDPI    int     = 220
-	appWinPixelScale float32 = 1.5
-	appTileW         float32 = 96
-	appTileIconSz    float32 = 44
-	appCellHeight    float32 = 92
-	appListHeight    float32 = 56
-	panelWidth               = 376
-	panelHeight              = 532
-	panelInset               = 10
-	quickHeight      float32 = 64
-	appTilePadV      float32 = 10
-	appTilePadH      float32 = 6
-	appTileRadius    float32 = 10
-	appTitleBarH     float32 = 38
-	appTitleIconSz   float32 = 18
-	appMinResizePx   int     = 320
-	sessionMinW      int     = 360
-	sessionMinH      int     = 320
-	resizeSnapPx     int     = 16
-	resizeMinDiff    float32 = 24
+	hudHeight         float32 = 42
+	stageBgHex        string  = "#0B0F12"
+	hudBgDark         string  = "#161E24"
+	pillRadius        float32 = 999
+	badgePadV         float32 = 3
+	badgePadH         float32 = 8
+	sessionDefW       int     = 1180
+	sessionDefH       int     = 720
+	mirrorDefW        int     = 460
+	mirrorDefH        int     = 840
+	appWinDefW        int     = 960
+	appWinDefH        int     = 680
+	appWinPortraitW   int     = 420
+	appWinPortraitH   int     = 780
+	appWinInitW       int     = 640
+	appWinInitH       int     = 1120
+	appWinInitDPI     int     = 220
+	appWinPixelScale  float32 = 1.5
+	appTileW          float32 = 96
+	appTileIconSz     float32 = 44
+	appCellHeight     float32 = 92
+	appListHeight     float32 = 56
+	panelWidth                = 376
+	panelHeight               = 532
+	panelBaseH                = 166
+	panelModesH               = 76
+	panelShelfHeaderH         = 34
+	panelTransferH            = 60
+	panelRowH                 = 44
+	panelShelfRowH    float32 = 76
+	panelInset                = 10
+	quickHeight       float32 = 64
+	appTilePadV       float32 = 10
+	appTilePadH       float32 = 6
+	appTileRadius     float32 = 10
+	appTitleBarH      float32 = 38
+	appTitleIconSz    float32 = 18
+	appMinResizePx    int     = 320
+	sessionMinW       int     = 360
+	sessionMinH       int     = 320
+	resizeSnapPx      int     = 16
+	resizeMinDiff     float32 = 24
 )
 
 // V2.1 design tokens (design/README.md § Token hand-off, topinspo vocabulary audit).
@@ -109,6 +120,7 @@ var (
 // accent (Kyokai: one accent per area); text2/text3 are the secondary and tertiary text tiers
 // (≥ 7:1 and ≥ 4.5:1 on the pane); status colors as words are a shade deeper than as dots.
 type tokens struct {
+	setting         *ui.Signal[string] // current settings search hit, owned by the panel
 	brand, onBrand  s.Color
 	brandSoft       s.Color // accent tint surface
 	brandSoftText   s.Color // accent as words
@@ -196,16 +208,11 @@ const (
 	avatarSize     float32 = 36
 	avatarSmall    float32 = 22
 	avatarLarge    float32 = 44
-	sheetMarginX   float32 = 64 // the Settings sheet's distance from the window's sides
-	sheetMarginT   float32 = 48
-	sheetMarginB   float32 = 32
-	sheetNavW      float32 = 232
 	paletteW       float32 = 620
 	paletteTop     float32 = 72
 	pickerW        float32 = 420
-	rowMinH        float32 = 60
 	subRowIndent   float32 = 58
-	iconButton     float32 = 32
+	iconButton     float32 = 28
 	telemetryPopW  float32 = 340
 	noticeEdge     float32 = 3
 )
@@ -222,4 +229,12 @@ var modeShade = map[string]s.Color{
 func dialogSize(width float32) s.Attr {
 	size := ui.Current().Size()
 	return s.Of(s.Width(func() float32 { return min(width, size.Get().Width-2*gap) }), s.MaxHeight(func() float32 { return min(680, size.Get().Height-2*gap) }))
+}
+
+// desktopThemes applies the same neutral surfaces and brand accent to native controls and host views.
+func desktopThemes(c *ui.Context) {
+	colors := func(dark bool) *ui.Theme {
+		return theme.Desktop(runtime.GOOS, dark, theme.AccentSpec{Light: s.Hex("#087762"), Dark: s.Hex("#64DFC2")}).Theme(dark)
+	}
+	c.SetThemes(colors(false), colors(true))
 }

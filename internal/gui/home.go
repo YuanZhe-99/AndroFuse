@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/YuanZhe-99/MyGo-Network/peerdisc"
+	"github.com/YuanZhe-99/MyGo-UI/forms"
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -51,6 +52,12 @@ func (a *App) homePane(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) 
 					k := tok()
 					a.homeHero(k)
 					a.adbBanner(k)
+				})
+				a.renameSlot(rev, "")
+				ui.Dynamic(func() {
+					rev.Get()
+					ui.Current().Size().Get()
+					k := tok()
 					a.phonesSection(k)
 				})
 			})
@@ -87,6 +94,7 @@ func (a *App) homeHero(k tokens) {
 	a.mu.Unlock()
 	offline := a.offlineRemembered(devs)
 	if onlineOnly {
+		devs = slices.DeleteFunc(devs, func(d DiscoveredDevice) bool { return d.Target.State != "device" })
 		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool {
 			_, inNet := a.networkWay(r)
 			return !a.compHashConnected(r.HardwareHash) && !inNet
@@ -344,7 +352,7 @@ func (a *App) connectAdvancedBody(k tokens, rev *ui.Signal[uint64]) {
 		})
 		ui.Row().Key("conn-row").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 			in := ui.TextInput(address)
-			in.Placeholder(L.ConnectPlaceholder()).Key("conn-input").Style(style.Grow(1), style.MinWidth(0))
+			in.Label(L.ConnectPlaceholder()).Placeholder(L.ConnectPlaceholder()).Key("conn-input").Style(style.Grow(1), style.MinWidth(0))
 			in.OnSubmit(func() {
 				a.ConnectByAddress()
 			})
@@ -368,7 +376,7 @@ func (a *App) connectAdvancedBody(k tokens, rev *ui.Signal[uint64]) {
 		})
 		ui.Row().Key("conn-as").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
 			ui.Text(L.ConnectOpenAs()).Style(style.FontSize(sizeSmall), style.TextColor(k.text3))
-			ui.Segmented(a.selection(&a.connect.OpenAs), L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera()).Key("conn-as-seg")
+			forms.Choices("conn-as-seg", L.ConnectOpenAs(), a.selection(&a.connect.OpenAs), []string{L.KindDeX(), L.KindScreen(), L.KindApp(), L.KindCamera()}, func(int) {})
 		})
 
 		type connectPhaseKey struct {
@@ -407,7 +415,7 @@ func (a *App) connectAdvancedBody(k tokens, rev *ui.Signal[uint64]) {
 				manual := a.draft(&a.connect.ManualPort)
 				ui.Row().Key("conn-manual").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 					ui.Text(f.Host+" :").Style(style.FontSize(sizeBody), style.TextColor(k.text3), style.NoShrink(true))
-					ui.TextInput(manual).Placeholder(L.ConnectPortPlaceholder()).Key("conn-port").Style(style.Width(120))
+					ui.TextInput(manual).Label(L.ConnectPortPlaceholder()).Placeholder(L.ConnectPortPlaceholder()).Key("conn-port").Style(style.Width(120))
 					invalid := func() bool { _, ok := validPort(manual.Get()); return !ok }
 					ui.Button(L.ConnectGo()).Key("conn-port-go").Disabled(invalid).OnClick(func() {
 						a.ConnectManualPort()
@@ -483,11 +491,13 @@ func (a *App) phonesSection(k tokens) {
 	a.mu.Lock()
 	devs := append([]DiscoveredDevice(nil), a.devices...)
 	hideDiscovered, onlineOnly := a.prefs.HideOthersInNetworks, a.prefs.HomeOnlineOnly
-	renaming := a.renaming
 	notice := a.deviceNotice
 	a.mu.Unlock()
 	offline := a.offlineRemembered(devs)
+	a.usbAuthBanner(k, devs)
+	filtered := onlineOnly && (len(offline) > 0 || len(devs) > 0)
 	if onlineOnly {
+		devs = slices.DeleteFunc(devs, func(d DiscoveredDevice) bool { return d.Target.State != "device" })
 		offline = slices.DeleteFunc(offline, func(r RememberedDevice) bool {
 			_, inNet := a.networkWay(r)
 			return !a.compHashConnected(r.HardwareHash) && !inNet
@@ -495,18 +505,19 @@ func (a *App) phonesSection(k tokens) {
 	}
 	count := len(devs) + len(offline)
 
-	a.usbAuthBanner(k, devs)
-
 	if notice != "" {
 		ui.Text(notice).Key("phones-notice").Style(style.FontSize(sizeSmall), style.TextColor(k.warnText))
-	}
-	if renaming != "" {
-		a.renameEditor(k, renaming)
 	}
 
 	if count == 0 {
 		ui.Column().Key("phones-empty").Style(style.Width(style.Fill), style.Padding(28, 20), style.Gap(10), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
 			ui.Icon(iconDevices).Style(style.Width(32), style.Height(32), style.TextColor(k.text3))
+			if filtered {
+				ui.Text(L.NoOnlinePhones()).Style(style.FontSize(sizeHeading), style.FontWeight(style.Bold))
+				ui.Text(L.ShowRemembered())
+				ui.Button(L.HomeAll()).OnClick(func() { a.update(func() { a.prefs.HomeOnlineOnly = false; a.savePrefs() }) })
+				return
+			}
 			ui.Text(L.HomeEmptyTitle()).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading))
 
 			ui.Text(L.HomeEmptySub()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
@@ -599,18 +610,18 @@ func phoneHeader(k tokens, key string, avatar func(), name, detail string, state
 	ui.Row().Key(key).Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
 		avatar()
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-			ui.Text(name).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.SingleLine(true))
+			ui.Text(name).Tooltip(name).Style(style.FontWeight(style.Bold), style.FontSize(sizeHeading), style.Ellipsis("…"), style.SingleLine(true))
 			if detail != "" {
 				ui.Text(detail).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
 			}
 		})
-		if state != nil {
-			state()
-		}
 		if more != nil {
 			more()
 		}
 	})
+	if state != nil {
+		ui.Row().Key(key+"-status").Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true)).Children(state)
+	}
 }
 
 // genuineDeX reports whether d offers real Samsung DeX (`INV-06`).
@@ -747,6 +758,7 @@ func (a *App) phoneCard(k tokens, d DiscoveredDevice) {
 				})
 			}
 		}
+		ui.Box().Style(style.Grow(1))
 		a.phoneActions(k, key, d)
 	})
 }
@@ -792,45 +804,35 @@ func pairAssistBanner(k tokens, key string, icon *ui.SVG, text, btnLabel string,
 	})
 }
 
-// phoneFigures shows the Companion's live status for hash when it is the connected Companion:
-// battery, temperature, network and the app in front.
+// phoneFigures keeps measured phone telemetry together without invented bar scales.
 func (a *App) phoneFigures(k tokens, key, hash string) {
 	st, ok := a.peerStatusFor(hash)
 	if !ok {
 		return
 	}
-	// fig is one figure; frac < 0 draws no bar (unknown values, and words such as the network).
-	fig := func(fkey, label, value string, frac float32, col style.Color) {
-		ui.Column().Key(fkey).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Text(label).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true))
-			ui.Text(value).Style(style.FontWeight(style.Bold), style.FontSize(sizeBody), style.FontFeatures("tnum"), style.SingleLine(true))
-			if frac >= 0 {
-				ui.Box().Style(style.Width(style.Fill), style.Height(3), style.Radius(2), style.Background(k.hairline)).Children(func() {
-					ui.Box().Style(style.Width(style.Percent(min(100, frac*100))), style.Height(style.Fill), style.Radius(2), style.Background(col))
-				})
-			}
-		})
+	battery, temp := "—", "—"
+	if st.BatteryPct >= 0 {
+		battery = fmt.Sprintf("%d%%", st.BatteryPct)
+		if st.Charging {
+			battery += " · " + L.FigCharging()
+		}
 	}
-	ui.Row().Key(key+"-figs").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Start)).Children(func() {
-		batt, battWord, battFrac := k.good, "—", float32(-1)
-		if st.BatteryPct >= 0 {
-			battWord, battFrac = fmt.Sprintf("%d%%", st.BatteryPct), float32(st.BatteryPct)/100
-			if st.Charging {
-				battWord += " · " + L.FigCharging()
-			} else if st.BatteryPct <= 15 {
-				batt = k.warn
+	if st.TempC > 0 {
+		temp = fmt.Sprintf("%.0f°C", st.TempC)
+	}
+	ui.Row().Key(key+"-figs").Style(style.Width(style.Fill), style.Gap(gap), style.Wrap(true)).Children(func() {
+		figure := func(label, value string, warn bool) {
+			ink := k.text2
+			if warn {
+				ink = k.warnText
 			}
+			ui.Text(label+" "+value).Style(style.FontSize(sizeSmall), style.TextColor(ink), style.FontFeatures("tnum"))
 		}
-		fig(key+"-batt", L.FigBattery(), battWord, battFrac, batt)
-		tempWord, tempFrac, tempCol := "—", float32(-1), style.Hex("#E8833A")
-		if st.TempC > 0 {
-			tempWord, tempFrac = fmt.Sprintf("%.0f°C", st.TempC), float32(st.TempC)/60
-			if st.ThermalWarning {
-				tempCol = k.warn
-			}
+		figure(L.FigBattery(), battery, st.BatteryPct >= 0 && st.BatteryPct <= 15 && !st.Charging)
+		figure(L.FigTemperature(), temp, st.ThermalWarning)
+		if st.NetworkType != "" {
+			figure(L.FigNetwork(), networkWord(st.NetworkType), false)
 		}
-		fig(key+"-temp", L.FigTemperature(), tempWord, tempFrac, tempCol)
-		fig(key+"-net", L.FigNetwork(), networkWord(st.NetworkType), -1, k.good)
 	})
 }
 
@@ -1258,7 +1260,7 @@ func (a *App) offlineCard(k tokens, r RememberedDevice) {
 			}
 
 			if !reachable {
-				ui.Button(L.ConnectGo()).Key(key + "-connect").Disabled(busy).OnClick(func() {
+				ui.PrimaryButton(L.ConnectGo()).Key(key + "-connect").Disabled(busy).OnClick(func() {
 					a.mu.Lock()
 					openAs := a.connect.OpenAs
 					a.mu.Unlock()
@@ -1566,15 +1568,16 @@ func (a *App) networkPhoneCard(k tokens, p networkPhone) {
 		}
 		ui.Box().Style(style.Grow(1))
 		ui.Row().Key(key+"-acts").Style(style.Gap(6), style.Wrap(true)).Children(func() {
+			ui.PrimaryButton(L.NetworkPairConnect()).Key(key + "-pair").Disabled(busy).OnClick(func() {
+				a.PairMeshPhone(p)
+			})
 			if formattedID != "" {
 				ui.Button(L.ActionCopyID()).Key(key + "-copy").OnClick(func() {
 					c.WriteClipboard(formattedID)
 					c.Toast(L.Copied())
 				})
 			}
-			ui.PrimaryButton(L.NetworkPairConnect()).Key(key + "-pair").Disabled(busy).OnClick(func() {
-				a.PairMeshPhone(p)
-			})
+
 		})
 	})
 }
@@ -1591,7 +1594,16 @@ func (a *App) startRename(hash string) {
 	})
 }
 
-// renameEditor is Kyokai's Rename card above the phones: the avatar, the field (Enter saves,
+// renameSlot keeps the active editor alive across discovery, telemetry and progress changes.
+func (a *App) renameSlot(rev *ui.Signal[uint64], phone string) {
+	ui.DynamicOn(func() string { rev.Get(); a.mu.Lock(); defer a.mu.Unlock(); return a.renaming }, func(hash string) {
+		if hash != "" && (phone == "" || hash == phone) {
+			a.renameEditor(tok(), hash)
+		}
+	})
+}
+
+// renameEditor is the Rename card above the phones: the avatar, the field (Enter saves,
 // Escape leaves it; empty goes back to the phone's own name), Cancel and Save.
 func (a *App) renameEditor(k tokens, hash string) {
 	r, ok := a.RememberedFor(hash)
@@ -1617,7 +1629,7 @@ func (a *App) renameEditor(k tokens, hash string) {
 			ui.Text(L.RenameLabel()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 
 			in := ui.TextInput(a.draft(&a.renameText))
-			in.Key("rename-input").Style(style.Width(style.Fill)).AutoFocus()
+			in.Key("rename-input").Label(L.ActionRename()).Style(style.Width(style.Fill)).AutoFocus()
 			in.OnSubmit(func() {
 				done(true)
 			})
@@ -1668,7 +1680,7 @@ func (a *App) compHashConnected(hash string) bool {
 
 // revokeDisplay removes only the phone's recorded AndroFuse streaming association.
 func (a *App) revokeDisplay(d DiscoveredDevice) {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.mainWindow(), Title: L.RevokeDisplay(), Message: L.ScreenGrantConfirm(), Buttons: []string{L.RevokeDisplay(), L.ActionCancel()}, CancelButton: 1, DestructiveButtons: []int{0}})
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: a.mainWindow(), Title: L.RevokeDisplay(), Message: L.ScreenGrantConfirm(), Buttons: []string{L.RevokeDisplay(), L.ActionCancel()}, DefaultButton: 1, CancelButton: 1, DestructiveButtons: []int{0}})
 	if err != nil || res.Button != 0 {
 		return
 	}

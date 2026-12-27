@@ -368,8 +368,8 @@ func TestAndroidHostAssistantArbitrationAndModeBInbound(t *testing.T) {
 		t.Fatalf("unexpected status over Mode B ListenInbound: %+v err=%v", st, err)
 	}
 
-	// Render Companion view across en/zh-Hans, light/dark with Assistant + non-VPN + delegated state.
-	for _, lang := range []string{"en", "zh-Hans"} {
+	// Render Companion view across all languages, light/dark with Assistant + non-VPN + delegated state.
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(func() { RenderCompanionView(h) }, 412, 1600)

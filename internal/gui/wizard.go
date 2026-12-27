@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YuanZhe-99/MyGo-UI/forms"
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -134,6 +135,11 @@ func (a *App) PairWifiMDNS(svc adb.MDNSService, rawCode string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	a.mu.Lock()
+	if a.addWizard.Busy {
+		a.mu.Unlock()
+		cancel()
+		return
+	}
 	if a.addWizard.cancel != nil {
 		a.addWizard.cancel()
 	}
@@ -415,6 +421,10 @@ func (a *App) startActivatePoll(ctx context.Context, hash string) {
 // unless PairADBOnly is requested and Enhanced mode is already ready or absent.
 func (a *App) ActivatePairAndBootstrap() {
 	a.mu.Lock()
+	if a.activate.Busy {
+		a.mu.Unlock()
+		return
+	}
 	hash := a.activate.Hash
 	adbOnly := a.activate.PairADBOnly
 	code := strings.ReplaceAll(strings.TrimSpace(a.activate.PairCode), " ", "")
@@ -585,7 +595,7 @@ func (a *App) addWizardModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegi
 	}
 	k := tok()
 
-	ui.DialogBase(a.overlay(&a.addWizard.Open), func(backdrop, panel ui.Element) {
+	forms.FormDialog(ui.NewSignal(true), a.CloseAddWizard, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.28)), style.Align(style.Center), style.Justify(style.Center))
 		panel.Style(dialogSize(580), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 18, Blur: 48, Color: paneShadow}), style.Overflow(style.Clip))
 
@@ -604,7 +614,7 @@ func (a *App) addWizardModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegi
 		scrolls.Track(ui.ScrollView().Key("wiz-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(18, 22)), "wiz-scroll").Children(func() {
 			ui.Column().Key("wiz-body").Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
 				tabSig := a.selection(&a.addWizard.Tab)
-				ui.Segmented(tabSig, L.WizardTabUSB(), L.WizardTabWifi(), L.WizardTabMesh()).Key("wiz-tabs")
+				forms.Choices("wiz-tabs", L.WizardTitle(), tabSig, []string{L.WizardTabUSB(), L.WizardTabWifi(), L.WizardTabMesh()}, func(int) {})
 
 				ui.DynamicOn(tabSig.Get, func(tab int) {
 					switch tab {
@@ -639,7 +649,7 @@ func (a *App) addWizardModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegi
 }
 
 func (a *App) wizardStepRow(k tokens, key string, num int, title, sub string) {
-	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(12, 14), style.Gap(12), style.Radius(radiusMD), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Start)).Children(func() {
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Padding(4, 0), style.Gap(gap), style.Align(style.Start)).Children(func() {
 
 		ui.Box().Style(style.Width(24), style.Height(24), style.Radius(12), style.Background(k.brandSoft), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 
@@ -776,10 +786,11 @@ func (a *App) wizardWifiTab(k tokens, rev *ui.Signal[uint64]) {
 						ui.Text(L.WizardWifiPairFound()).Style(style.FontSize(sizeSmall), style.TextColor(k.text2))
 					})
 				})
+				pin := a.draft(&a.addWizard.WifiPairCode)
 				ui.Row().Key(key+"-in").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-					pin := a.draft(&a.addWizard.WifiPairCode)
+
 					in := ui.TextInput(pin)
-					in.Placeholder(L.PairCodeLabel()).Key(key+"-code").Style(style.Grow(1), style.MinWidth(0))
+					in.Label(L.PairCodeLabel()).Placeholder(L.PairCodeLabel()).Key(key+"-code").Style(style.Grow(1), style.MinWidth(0))
 					valid := func() bool { return validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", "")) }
 					in.OnSubmit(func() {
 						if valid() && !wk.busy {
@@ -790,6 +801,9 @@ func (a *App) wizardWifiTab(k tokens, rev *ui.Signal[uint64]) {
 						a.PairWifiMDNS(s, pin.Peek())
 					})
 				})
+				ui.Show(func() bool {
+					return pin.Get() != "" && !validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", ""))
+				}, func() { ui.Text(L.PairCodeError()).Style(style.TextColor(k.warnText)) })
 			})
 		}
 	})
@@ -889,7 +903,7 @@ func (a *App) activateModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegis
 		title, sub = L.PairADBModalTitle(name), L.PairADBModalSub()
 	}
 
-	ui.DialogBase(a.overlay(&a.activate.Open), func(backdrop, panel ui.Element) {
+	forms.FormDialog(ui.NewSignal(true), a.CloseActivateModal, func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.28)), style.Align(style.Center), style.Justify(style.Center))
 		panel.Style(dialogSize(560), style.Radius(cardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Shadow(style.BoxShadow{Y: 18, Blur: 48, Color: paneShadow}), style.Overflow(style.Clip))
 
@@ -1027,7 +1041,7 @@ func (a *App) activateModal(rev *ui.Signal[uint64], scrolls reactive.ScrollRegis
 							ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 								pin := a.draft(&a.activate.PairCode)
 								in := ui.TextInput(pin)
-								in.Placeholder("123456").Key("act-code").Style(style.Grow(1), style.MinWidth(0))
+								in.Label(L.PairCodeLabel()).Placeholder("123456").Key("act-code").Style(style.Grow(1), style.MinWidth(0))
 								valid := func() bool { return validPairCode(strings.ReplaceAll(strings.TrimSpace(pin.Get()), " ", "")) }
 								in.OnSubmit(func() {
 									if valid() && !bk.busy {

@@ -23,7 +23,7 @@ screens", and nothing may be described as supported before it is verified on rea
 | Home: this computer, connect by address, phone cards; 820×600 dark with Rename and the card menu | [`Home.html`](Home.html) | 1280×800, 820×600 |
 | + picker, address-only connect states, pairing, first USB connection | [`Connect.html`](Connect.html) | 1280×800, cards |
 | Split panes (DeX + app window), telemetry popover, decision card; Companion screen sharing on mobile data (dark) | [`Panes.html`](Panes.html) | 1280×800 |
-| Settings sheet: Network, General, Phones and picture, Camera and microphone, Android on this PC, Security and privacy, About and updates | [`Settings.html`](Settings.html) | 1280×800 |
+| Settings sheet: Network, General, Phones and picture, Camera and microphone, Android on this PC, Security and privacy, About and updates, Diagnostics | [`Settings.html`](Settings.html) | 1280×800 |
 | Tray menu with submenus, notification reply | [`Tray.html`](Tray.html) | 1280×720 |
 | Search (Ctrl K) | [`Search.html`](Search.html) | 1280×800 |
 | Companion on the phone: Home (mobile data, Wi-Fi dark), Permissions, Security, pairing and screen-sharing prompts, Fold unfolded | [`Phone.html`](Phone.html) | 390×820, 860×760 |
@@ -38,7 +38,7 @@ screens", and nothing may be described as supported before it is verified on rea
   the count: a pane alone is a row (the phone's avatar or the kind's icon, the phone's name, the
   kind), a split group is a card titled with the phone's name over its panes' rows; then "Separate
   windows". Bottom: the network state as a dot and words (opens Settings › Network), search,
-  appearance (system, light, dark) and Settings. Below 960 px it folds to a 64 px rail.
+  appearance (system, light, dark) and Settings. Below 960 px it folds to a 56 px rail.
 - **One header per pane (44 px).** Left: icon or avatar, the phone's name and a second line
   (kind · connection). Middle: Back, Home, Recents, then Screenshot, Send clipboard, Fullscreen, and
   ⋯ for the rest (record, sound, screen off, rotate). Then the telemetry chip (measured fps with a
@@ -51,11 +51,14 @@ screens", and nothing may be described as supported before it is verified on rea
   Samsung DeX)", INV-06).
 - **Cards above the panes** are only for decisions: an external assistant's request (Deny / Allow
   once), a pairing to confirm. Status news goes to a toast or a Windows notification.
-- **Settings** is a sheet over the whole window (64 px from the sides, 48 from the top, 32 from the
-  bottom, the window dimmed), closed by Esc, × or a click outside. Left: search, then Preferences
-  (General), Phones (Phones and picture, Camera and microphone), This computer (Network, Android on
-  this PC, Security and privacy), AndroFuse (About and updates). A page is a title, one sentence,
-  then sections of rows; long explanations sit behind ⓘ.
+- **Settings** leaves 48 px above the sheet, 64 on each side and 32 below when space permits.
+  Drag the top strip to move the window. Outside clicks keep the current page and draft.
+  The window buttons keep their positions. Use Close settings or Esc to return.
+  The directory keeps Search above the scrolling groups. A narrow window opens it from the header.
+  Language, appearance and navigation share a control column in General. Choose where streams and
+  apps open in Phones and picture. Diagnostics holds system checks, tools, logs and technical details.
+  About & updates holds the version and updater. English, Simplified Chinese, Traditional Chinese and
+  Japanese follow the system option in both language menus.
 - **Search (Ctrl K)** and the magnifier: groups Open, Phones, Apps, Actions, Settings, six results
   each; every word typed must match the title or the line under it; ↑ ↓, Enter, Esc. While a
   picture has the keyboard, Ctrl K goes to the phone.
@@ -69,8 +72,8 @@ screens", and nothing may be described as supported before it is verified on rea
 - **Phones**: one card per phone (never one per session), at least 300 px wide, one to three per
   row. Header: avatar, name, model · Android version, state pill, ⋯. Route line (opens the route
   menu): "USB · switches to Wi-Fi when unplugged", "Cross-network · relayed · 48 ms" in the warning
-  colour, "Last connected 25 Nov 02:23 · Wi-Fi". Four live figures from the Companion (battery,
-  temperature, free storage, network), each with a thin bar. Actions: the primary split button is
+  colour, "Last connected 25 Nov 02:23 · Wi-Fi". A secondary line shows measured battery,
+  temperature and network status where available. Actions: the primary split button is
   the phone's most used kind (Samsung DeX only on Samsung phones that support it), then icons for
   the other kinds and Send file. Everything else is in ⋯: Android desktop mode,
   App window…, Send clipboard, Send file…, Rename…, Routes…, Reconnect automatically (check),
@@ -158,6 +161,9 @@ Today `internal/mesh` runs one instance; several networks means one EasyTier ins
 network (or one instance with several network identities if EasyTier allows it — to verify).
 
 ## Tray
+
+The Quick panel follows its content up to the available work area. The phone switcher, launch modes,
+transfers, favorites and sessions scroll together. More and Settings stay reachable in the footer.
 
 Menu (MyGo `MenuItem` supports submenus, checkboxes, separators and disabled items):
 

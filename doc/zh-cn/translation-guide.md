@@ -2,7 +2,9 @@
 
 ## 1. 适用范围
 
-`doc/en-us/` 是 AndroFuse 的权威英文文档目录，`doc/zh-cn/` 是其完整的简体中文镜像。软件界面文案独立存放在 ARB 本地化词条目录中（`locales/en.json` 与 `locales/zh-Hans.json`，通过代码生成编译为 `locales/catalog_gen.go`）。
+`doc/en-us/` 是 AndroFuse 的权威英文文档目录，`doc/zh-cn/` 是其完整的简体中文镜像。软件界面文案独立存放在 ARB 本地化词条目录中（`locales/en.json`、`locales/zh-Hans.json`、`locales/zh-Hant.json` 和 `locales/ja.json`，通过代码生成编译为 `locales/catalog_gen.go`）。
+
+桌面端和伴侣均按 `Languages()` 的顺序列出可选语言。请区分「跟随系统」和当前显示的语言。通知渠道名称由词条目录提供，可选 Android 服务和小组件的名称存放在 `packaging/android/res`。
 
 ## 2. 结构一致性要求
 

@@ -36,8 +36,8 @@ func main() {
 
 	app := gui.New(profile, stateDir)
 	gui.ApplyTheme(app.ThemePref())
-	if lang := app.LanguagePref(); lang != "" {
-		mygo.App.SetLocale(lang)
+	if tag := app.LanguagePref(); tag != mygo.App.ChosenLocale() {
+		mygo.App.SetLocale(tag)
 	}
 
 	mygo.App.OnSecondInstance(func(args []string, _ string) { app.Focus(); app.OpenShortcut(args) })
@@ -69,7 +69,6 @@ func main() {
 		})
 		mygo.App.OnLocaleChanged(func(string) {
 			app.RefreshChrome()
-			tray.Refresh()
 		})
 		if runtime.GOOS == "windows" {
 			app.OpenShortcut(os.Args[1:])

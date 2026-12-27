@@ -68,6 +68,9 @@ func (tr *Tray) Refresh() {
 		return
 	}
 	tr.menu = mygo.NewMenu(tr.app.trayItems())
+	if tr.panel != nil {
+		tr.panel.SetTitle(L.QuickPanel())
+	}
 	if runtime.GOOS != "windows" {
 		tr.tray.SetMenu(tr.menu)
 	}
@@ -75,12 +78,56 @@ func (tr *Tray) Refresh() {
 
 // panelBounds anchors the panel to the status icon in the monitor's available DIP rectangle.
 func panelBounds(icon, work mygo.Rectangle) mygo.Rectangle {
-	w, h := min(panelWidth, max(1, work.Width-2*panelInset)), min(panelHeight, max(1, work.Height-2*panelInset))
+	return sizedPanelBounds(icon, work, panelHeight)
+}
+
+// sizedPanelBounds keeps the appropriate edge attached to the icon as the content changes.
+func sizedPanelBounds(icon, work mygo.Rectangle, height int) mygo.Rectangle {
+	w, h := min(panelWidth, max(1, work.Width-2*panelInset)), min(height, max(1, work.Height-2*panelInset))
 	x, y := icon.X+(icon.Width-w)/2, icon.Y-h-panelInset
 	if y < work.Y {
 		y = icon.Y + icon.Height + panelInset
 	}
 	return mygo.Rectangle{X: max(work.X+panelInset, min(x, work.X+work.Width-w-panelInset)), Y: max(work.Y+panelInset, min(y, work.Y+work.Height-h-panelInset)), Width: w, Height: h}
+}
+
+// contentHeight limits the session list to the work area while keeping idle flyouts short.
+func (tr *Tray) contentHeight() int {
+	a := tr.app
+	p, ok := a.currentPhone()
+	rows := len(a.sessionsSorted())
+	height := panelBaseH
+	if ok {
+		height += panelModesH
+		apps := orderedApps(a.appsForDevice(p.hash), a.library(p.hash).Favorites)
+		if len(apps) > 0 {
+			height += panelShelfHeaderH + int(panelShelfHeight(len(apps)))
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ok && len(a.sharing[p.hash].Paths) > 0 {
+		height += panelTransferH
+	}
+	if !ok {
+		for _, r := range a.remembered {
+			if r.Companion != nil {
+				rows++
+			}
+		}
+	}
+	if a.mcpStatus.Enabled {
+		height += panelRowH
+	}
+	return min(panelHeight, height+rows*panelRowH)
+}
+
+// panelShelfHeight fits the two-row favorites grid to its actual item count.
+func panelShelfHeight(count int) float32 {
+	if count <= 4 {
+		return panelShelfRowH
+	}
+	return panelShelfRowH*2 + 4
 }
 
 // showPanel mounts a fresh lightweight native window and leaves the launcher hidden.
@@ -94,7 +141,7 @@ func (tr *Tray) showPanel() {
 		icon.X = work.X + work.Width
 		icon.Y = work.Y + work.Height
 	}
-	r := panelBounds(icon, work)
+	r := sizedPanelBounds(icon, work, tr.contentHeight())
 	w := mygo.NewWindow(mygo.WindowOptions{Title: L.QuickPanel(), Hidden: true, Width: r.Width, Height: r.Height, Frameless: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true, Content: ui.View(tr.panelView)})
 	tr.panel = w
 	tr.app.observeDesktopWindow(w)
@@ -131,66 +178,81 @@ func (tr *Tray) hidePanel() {
 // its session list scroll view mounted across background refreshes.
 func (tr *Tray) panelView() {
 	a := tr.app
+	desktopThemes(ui.Current())
 	rev := a.views.mount()
+	if tr.tray != nil {
+		ui.Watch(func() int { rev.Get(); return tr.contentHeight() }, func(height, previous int) {
+			if height == previous || tr.panel == nil {
+				return
+			}
+			icon := tr.tray.Bounds()
+			if icon.Width == 0 {
+				return
+			}
+			tr.panel.SetBounds(sizedPanelBounds(icon, mygo.Screen.DisplayMatching(icon).WorkArea, height))
+		})
+	}
 	scrolls := reactive.ScrollRegistry{}
 	ui.Shortcut(0, ui.KeyEscape, tr.hidePanel)
 	ui.Column().Key("quick").Style(shared.TrayPanelSurface(false, runtime.GOOS, panelWidth, cardPad, radiusLG), s.Width(s.Fill), s.Height(s.Fill), s.Gap(gap)).Children(func() {
-		ui.Dynamic(func() {
-			rev.Get()
-			p, ok := a.currentPhone()
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				appMark(22)
-				if ok {
-					a.phoneSelector(p, tr.hidePanel)
-				} else {
-					ui.Text(L.AppName()).Style(s.FontWeight(s.Bold))
-				}
-				ui.Box().Style(s.Grow(1))
-				iconBtn("full", iconPopOut, L.TrayShow(), false).OnClick(func() { tr.hidePanel(); a.Focus() })
-			})
-			if ok {
-				a.quickModes(p, tr.hidePanel)
-				a.mu.Lock()
-				batch := a.sharing[p.hash]
-				a.mu.Unlock()
-				if len(batch.Paths) > 0 {
-					ui.Button(fmt.Sprintf("%s  %d / %d", L.FileCenter(), batch.Completed, len(batch.Paths))).OnClick(func() { tr.hidePanel(); a.choosePage(pageFiles); a.Focus() })
-					if batch.TotalBytes > 0 {
-						ui.ProgressBar(float32(batch.Acknowledged) / float32(batch.TotalBytes)).Style(s.Width(s.Fill))
-					}
-				}
-				apps := orderedApps(a.appsForDevice(p.hash), a.library(p.hash).Favorites)
-				if len(apps) > 0 {
-					ui.Text(L.Starred()).Style(s.FontWeight(s.Bold), s.FontSize(sizeSmall))
-					a.appGrid(p, apps[:min(len(apps), 8)], false, true, false, tr.hidePanel).Style(s.Height(158), s.Width(s.Fill), s.NoShrink(true))
-				} else {
-					ui.Button(L.LauncherAll()).OnClick(func() { tr.hidePanel(); a.choosePage(pageHome); a.Focus() })
-				}
-			} else {
-				ui.PrimaryButton(L.NavAddPhone()).OnClick(func() { tr.hidePanel(); a.OpenAddWizard(0) })
-			}
-		})
 		scrolls.Track(ui.ScrollView().Key("tray-scroll").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)), "tray-scroll").Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
 				ui.Dynamic(func() {
 					rev.Get()
-					k := tok()
-					_, ok := a.currentPhone()
-					for _, sw := range a.sessionsSorted() {
-						sw := sw
-						a.navRow(k, "jump-"+sw.spec.ID, false, false, func() { a.sessionIcon(sw, avatarSmall) }, a.paneLabel(sw), a.sessionPhone(sw), func() { tr.hidePanel(); sw.FocusWindow() })
-					}
-					if !ok {
+					p, ok := a.currentPhone()
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+						appMark(22)
+						if ok {
+							a.phoneSelector(p, tr.hidePanel)
+						} else {
+							ui.Text(L.AppName()).Style(s.FontWeight(s.Bold))
+						}
+						ui.Box().Style(s.Grow(1))
+						iconBtn("full", iconPopOut, L.TrayShow(), false).OnClick(func() { tr.hidePanel(); a.Focus() })
+					})
+					if ok {
+						a.quickModes(p, tr.hidePanel)
 						a.mu.Lock()
-						phones := append([]RememberedDevice(nil), a.remembered...)
+						batch := a.sharing[p.hash]
 						a.mu.Unlock()
-						for _, r := range phones {
-							r := r
-							if r.Companion != nil {
-								ui.Button(r.displayName() + " · " + L.ActionReconnectNow()).OnClick(func() { a.ReconnectCompanion(r.HardwareHash) })
+						if len(batch.Paths) > 0 {
+							ui.Button(fmt.Sprintf("%s  %d / %d", L.FileCenter(), batch.Completed, len(batch.Paths))).OnClick(func() { tr.hidePanel(); a.choosePage(pageFiles); a.Focus() })
+							if batch.TotalBytes > 0 {
+								ui.ProgressBar(float32(batch.Acknowledged) / float32(batch.TotalBytes)).Style(s.Width(s.Fill))
 							}
 						}
+						apps := orderedApps(a.appsForDevice(p.hash), a.library(p.hash).Favorites)
+						if len(apps) > 0 {
+							ui.Text(L.Starred()).Style(s.FontWeight(s.Bold), s.FontSize(sizeSmall))
+							a.appGrid(p, apps[:min(len(apps), 8)], false, true, false, tr.hidePanel).Style(s.Height(panelShelfHeight(len(apps))), s.Width(s.Fill), s.NoShrink(true))
+						} else {
+							ui.Button(L.LauncherAll()).OnClick(func() { tr.hidePanel(); a.choosePage(pageHome); a.Focus() })
+						}
+					} else {
+						ui.PrimaryButton(L.NavAddPhone()).OnClick(func() { tr.hidePanel(); a.OpenAddWizard(0) })
 					}
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Dynamic(func() {
+						rev.Get()
+						k := tok()
+						_, ok := a.currentPhone()
+						for _, sw := range a.sessionsSorted() {
+							sw := sw
+							a.navRow(k, "jump-"+sw.spec.ID, false, false, func() { a.sessionIcon(sw, avatarSmall) }, a.paneLabel(sw), a.sessionPhone(sw), func() { tr.hidePanel(); sw.FocusWindow() })
+						}
+						if !ok {
+							a.mu.Lock()
+							phones := append([]RememberedDevice(nil), a.remembered...)
+							a.mu.Unlock()
+							for _, r := range phones {
+								r := r
+								if r.Companion != nil {
+									ui.Button(r.displayName() + " · " + L.ActionReconnectNow()).Style(s.Width(s.Fill)).Tooltip(r.displayName()).OnClick(func() { a.ReconnectCompanion(r.HardwareHash) })
+								}
+							}
+						}
+					})
 				})
 			})
 		})
@@ -203,14 +265,18 @@ func (tr *Tray) panelView() {
 			if on {
 				ui.Button(L.TrayStopAssistant()).OnClick(a.EmergencyStopMCP)
 			}
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				if ok {
 					iconBtn("quick-send", iconSend, L.ActionSendFile(), false).OnClick(func() { tr.hidePanel(); a.chooseFiles(p.hash) })
 				}
-				for _, item := range navigation()[1:] {
-					item := item
-					iconBtn("quick-"+item.id, item.icon, item.name, false).OnClick(func() { tr.hidePanel(); a.choosePage(item.id); a.Focus() })
-				}
+				ui.PopoverMenuButton(L.PaneMore(), func(m *ui.Menu) {
+					for _, item := range navigation() {
+						m.Item(item.name).OnClick(func() { tr.hidePanel(); a.choosePage(item.id); a.Focus() })
+					}
+					m.Separator()
+					m.Item(L.SettingsNetwork()).OnClick(func() { tr.hidePanel(); a.openSettings(setNetwork) })
+				}).Key("quick-more")
+				ui.Box().Style(s.Grow(1))
 				iconBtn("quick-settings", iconSettings, L.NavSettings(), false).OnClick(func() { tr.hidePanel(); a.openSettings("") })
 			})
 		})

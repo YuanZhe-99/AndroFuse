@@ -315,10 +315,10 @@ func TestAssistantTailscaleUserspaceRoutingArbitrationAndUI(t *testing.T) {
 		t.Fatalf("syncCompanionEndpoints = %v, want %v", r.Companion.AdvertisedEndpoints, wantSynced)
 	}
 
-	// Render Settings -> Network across en & zh-Hans, light & dark, desktop & compact widths.
+	// Render Settings -> Network across all languages, light & dark, desktop & compact widths.
 	a.settingsOpen = true
 	a.settingsPage = setNetwork
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			for _, width := range []float32{1120, 680} {
@@ -805,7 +805,7 @@ func TestDesktopSessionActivityLeaseAndPeerDiscDiscovery(t *testing.T) {
 	// 4. Settings -> Network renders discovered phones underneath BOTH networks with [Copy ID] & [Pair & connect].
 	a.settingsOpen = true
 	a.settingsPage = setNetwork
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(a.view, 1120, 1400)
@@ -913,10 +913,10 @@ func TestChannelLANmDNSDiscoveryAndResolveNodeID(t *testing.T) {
 		t.Fatalf("othersInNetworks missing Channel 3 LAN phone: %+v", others)
 	}
 
-	// 3. Render Settings -> Network with discovered Channel 3 LAN phone across en & zh-Hans, light & dark.
+	// 3. Render Settings -> Network with discovered Channel 3 LAN phone across all languages, light & dark.
 	a.settingsOpen = true
 	a.settingsPage = setNetwork
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(a.view, 1120, 1400)

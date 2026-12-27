@@ -204,7 +204,7 @@ func TestNetworkOnlineAndOfflineNeverHijackWorkspace(t *testing.T) {
 		if tt.HasText(L.HomeMyPhonesSub()) {
 			t.Fatalf("page %s was hijacked to My phones homePane!", page)
 		}
-		if !tt.HasText("1122 3344 5566 7788") || !tt.HasText(L.HeroStartDeX()) || !tt.HasText(L.HeroLargeScreen()) || !tt.HasText(L.HeroPhoneScreen()) {
+		if !tt.HasText("1122 3344 5566 7788") || isAppsPage(page) && (!tt.HasText(L.HeroStartDeX()) || !tt.HasText(L.HeroLargeScreen()) || !tt.HasText(L.HeroPhoneScreen())) || !isAppsPage(page) && (!tt.HasText(L.PaneMore()) || tt.HasText(L.HeroStartDeX())) {
 			t.Fatalf("page %s missing Phone Context Hero Strip content, texts=%v", page, tt.Texts())
 		}
 		if isAppsPage(page) && !tt.HasText("Chrome") {

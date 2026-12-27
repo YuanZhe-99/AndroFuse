@@ -154,14 +154,9 @@ func (a *App) ensureAndroidHost() *androidhost.Host {
 		a.rt.androidHost = androidhost.New(a.stateDir, func() {
 			a.update(func() {})
 		})
-		a.rt.androidHost.SetLanguageHooks(a.LanguagePref, func(lang string) {
-			a.mu.Lock()
-			a.prefs.Language = lang
-			a.savePrefs()
-			a.mu.Unlock()
-			mygo.App.SetLocale(lang)
-		})
+		a.rt.androidHost.SetLanguageHooks(a.LanguagePref, a.setLanguage)
 		if runtime.GOOS == "android" {
+			a.rt.androidHost.RefreshLanguage()
 			go a.rt.androidHost.AutoStart()
 			h := a.rt.androidHost
 			mygo.App.OnActivate(func(bool) { h.Resumed() })
@@ -784,7 +779,7 @@ func (a *App) scanDevices(parent context.Context, async bool) {
 		a.rememberDevices(inspected, time.Now())
 		notice := ""
 		if dErr != nil {
-			notice = dErr.Error()
+			notice = a.failed(L.FailDevices(), dErr)
 		}
 		a.update(func() {
 			a.devices = inspected
@@ -1719,21 +1714,14 @@ func (a *App) chooseFiles(hash string) {
 	}()
 }
 
-// toast shows a short message at the foot of the main window.
+// toast posts transient feedback to the main window without displacing focused form rows.
 func (a *App) toast(msg string) {
-	a.update(func() {
-		if a.toastTimer != nil {
-			a.toastTimer.Stop()
-		}
-		a.toastMsg = msg
-		a.toastTimer = time.AfterFunc(4*time.Second, func() {
-			a.update(func() {
-				if a.toastMsg == msg {
-					a.toastMsg = ""
-				}
-			})
-		})
-	})
+	a.mu.Lock()
+	c := a.toastContext
+	a.mu.Unlock()
+	if c != nil {
+		c.Post(func() { c.Toast(msg) })
+	}
 }
 
 // Local assistant tools, as Settings › Security and privacy names them.
@@ -1836,7 +1824,7 @@ func (a *App) ScreenshotPhone(p launcherPhone) {
 		}
 	}
 	if err != nil || len(png) == 0 {
-		a.notify(L.ScreenshotFailed())
+		a.notify(L.CaptureFailed())
 		return
 	}
 	home, _ := os.UserHomeDir()

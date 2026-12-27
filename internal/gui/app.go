@@ -105,13 +105,12 @@ type App struct {
 	launcherQuery  string
 	shortcut       string
 	shortcutExpiry *time.Timer
-	toastTimer     *time.Timer
+	toastContext   *ui.Context // mounted main window only
 	showRecent     bool
 	probing        bool
 	diag           HostDiagnostics
 	diagReady      bool
-	themeIndex     int
-	langIndex      int
+	settingsTarget string
 	quitting       bool
 	networkCancel  context.CancelFunc
 	networkWorkers sync.WaitGroup
@@ -120,7 +119,6 @@ type App struct {
 	routeChanges   sync.Mutex
 	discoverySeq   uint64
 	meshEpoch      map[string]uint64
-	toastMsg       string
 	cardWork       map[string]cardWork // per phone card: what runs, or why it failed (setCardWork)
 	// compInstalled is what the last check found of each phone's Companion (syncCompanion).
 	compInstalled map[string]compInstall
@@ -178,6 +176,7 @@ type App struct {
 	localLANAddrs []string               // proxy-clean local LAN IPv4 addresses from netaddr
 	netForm       *netForm               // Settings › Network's Add / Edit form while open
 	netFormErr    string
+	netSaving     bool
 	renaming      string // HardwareHash whose Rename editor is open
 	renameText    string
 
@@ -188,7 +187,7 @@ type App struct {
 	searchQuery   string
 	picker        pickerState
 	update_       updateState
-	techOpen      bool // About and updates › Technical details
+	techOpen      bool // Diagnostics › Technical details
 	openAtLogin   bool // Windows starts AndroFuse at sign-in (read once at Start; the call waits on the main thread)
 }
 
@@ -237,7 +236,7 @@ func New(profile, stateDir string) *App {
 	a.loadPrefs()
 	a.loadDevices()
 	a.migrateMeshLocked()
-	a.syncControlIndices()
+
 	return a
 }
 
@@ -353,6 +352,15 @@ func (a *App) Focus() {
 
 // RefreshChrome updates window metadata and the tray when the active locale changes.
 func (a *App) RefreshChrome() {
+	if runtime.GOOS == "android" {
+		a.rt.coreMu.Lock()
+		h := a.rt.androidHost
+		a.rt.coreMu.Unlock()
+		if h != nil {
+			h.RefreshLanguage()
+		}
+		return
+	}
 	a.mu.Lock()
 	w := a.window
 	a.mu.Unlock()
@@ -360,6 +368,16 @@ func (a *App) RefreshChrome() {
 		w.SetTitle(L.AppName())
 	}
 	a.refreshTray()
+	a.refreshViews()
+	for _, sw := range a.sessionsSorted() {
+		sw.stageViews.refresh()
+		sw.mu.Lock()
+		win, mode := sw.win, sw.spec.Mode
+		sw.mu.Unlock()
+		if win != nil && mode != SessionModeApp {
+			win.SetTitle(a.sessionPhone(sw) + " · " + sw.kindWord() + " · " + sw.transportWord())
+		}
+	}
 }
 
 // Quit tears down active streaming sessions and tunnels and exits cleanly (INV-03).
@@ -374,9 +392,6 @@ func (a *App) Quit() {
 		st.stopRequest()
 	}
 	clear(a.sharing)
-	if a.toastTimer != nil {
-		a.toastTimer.Stop()
-	}
 	if a.shortcutExpiry != nil {
 		a.shortcutExpiry.Stop()
 	}
@@ -504,25 +519,6 @@ func (a *App) savePrefs() {
 		return
 	}
 	_ = fsutil.WriteFileAtomic(filepath.Join(a.stateDir, "gui.json"), raw, 0600)
-}
-
-func (a *App) syncControlIndices() {
-	switch a.prefs.Theme {
-	case "light":
-		a.themeIndex = 1
-	case "dark":
-		a.themeIndex = 2
-	default:
-		a.themeIndex = 0
-	}
-	switch a.prefs.Language {
-	case "zh-Hans":
-		a.langIndex = 1
-	case "en":
-		a.langIndex = 2
-	default:
-		a.langIndex = 0
-	}
 }
 
 func (a *App) appIconFor(iconPath string) *ui.Bitmap {

@@ -3,6 +3,7 @@ package androidhost
 import (
 	"context"
 	"fmt"
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"net"
 	"reflect"
 	"slices"
@@ -54,7 +55,7 @@ func (h *Host) SetUseAppAssistant(on bool) {
 		h.arb.Reset()
 		h.reconsiderMeshLocked()
 	}
-	h.appendAuditLocked(fmt.Sprintf("app network assistant=%v", on))
+	h.appendAuditLocked(L.NetAssistantSection, fmt.Sprintf("app network assistant=%v", on))
 	h.saveConfigLocked()
 	mgr := h.bridgeMgr
 	h.mu.Unlock()
@@ -256,7 +257,7 @@ func (h *Host) OnNodeIDConverged(newID nodeid.NodeID) {
 	}
 	h.convergedNodeID = hexID
 	h.cfg.MeshID = hexID
-	h.appendAuditLocked("unified NodeID converged")
+	h.appendAuditLocked(L.NetNodeIDLabel, "unified NodeID converged")
 	h.saveConfigLocked()
 	h.mesh.pending = true
 	h.applyMeshLocked()
@@ -424,6 +425,7 @@ func (h *Host) streamActivity(expected context.Context) func() {
 	}
 	ctx := h.srvCtx
 	h.mesh.active++
+	first := h.mesh.active == 1
 	if h.mesh.active == 1 {
 		parent := ctx
 		if parent == nil {
@@ -444,6 +446,9 @@ func (h *Host) streamActivity(expected context.Context) func() {
 	if mgr != nil {
 		release = mgr.AcquireActivity("androfuse-stream")
 	}
+	if first {
+		h.views.refresh()
+	}
 	h.touchActive(lease)
 	return sync.OnceFunc(func() {
 		if release != nil {
@@ -456,6 +461,7 @@ func (h *Host) streamActivity(expected context.Context) func() {
 		if h.running && h.srvCtx == ctx && h.streamCtx == lease {
 			h.mesh.active--
 			if h.mesh.active == 0 {
+				defer h.views.refresh()
 				h.endRenewalLocked()
 			}
 			h.updateGraceLocked()

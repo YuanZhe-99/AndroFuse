@@ -224,6 +224,9 @@ func (a *App) sessionHeader(sw *SessionWindow, partner *SessionWindow, docked, w
 		title, sub = sw.spec.Title, a.sessionPhone(sw)+" · "+L.KindApp()
 	}
 
+	if partner != nil && sw.spec.Mode != SessionModeApp {
+		title, sub = sw.kindWord(), a.sessionPhone(sw)+" · "+sw.transportWord()
+	}
 	ui.Row().Key("sess-head").Style(style.Height(paneHeaderH), style.NoShrink(true), style.Width(style.Fill), style.Padding(0, 4, 0, 12), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Background)).Children(func() {
 		a.sessionIcon(sw, avatarSmall)
 		ui.Column().Key("sess-title").Style(style.Shrink(1), style.MinWidth(96), style.MaxWidth(260), style.Gap(1)).DragWindow().Children(func() {
@@ -312,19 +315,18 @@ func (a *App) sessionHeader(sw *SessionWindow, partner *SessionWindow, docked, w
 			})
 		}
 		if docked || !winButtons {
-			iconBtn("sess-close", winClose, L.PaneClose(), false).OnClick(func() {
+			iconBtn("sess-close", winClose, L.CloseSession(), false).OnClick(func() {
 				sw.Close()
 			})
 		}
 		if winButtons {
-			ui.Box().Style(style.Width(1), style.Height(20), style.Background(style.Palette.Border), style.Margin(0, 4))
 			if docked {
 				a.windowButtons()
 			} else {
 				sw.mu.Lock()
 				win := sw.win
 				sw.mu.Unlock()
-				drawWindowButtons(win)
+				captionButtons("caption", win, false)
 			}
 		}
 	})
@@ -718,9 +720,9 @@ func (sw *SessionWindow) telemetryChip(k tokens) {
 
 }
 
-// drawWindowButtons uses the window's normal close event for both docked and independent views.
-func drawWindowButtons(win *mygo.Window) {
-	chrome.WindowButtons("caption", win, false, chrome.Caption[string]{Minimize: L.WinMinimize(), Maximize: L.WinMaximize(), Restore: L.WinRestore(), Close: L.PaneClose()}, chrome.Caption[*ui.SVG]{Minimize: winMinimize, Maximize: winMaximize, Restore: winRestore, Close: winClose})
+// captionButtons uses the window's normal close event for both docked and independent views.
+func captionButtons(key string, win *mygo.Window, scrim bool) {
+	chrome.WindowButtons(key, win, scrim, chrome.Caption[string]{Minimize: L.WinMinimize(), Maximize: L.WinMaximize(), Restore: L.WinRestore(), Close: L.WindowClose()}, chrome.Caption[*ui.SVG]{Minimize: winMinimize, Maximize: winMaximize, Restore: winRestore, Close: captionClose})
 }
 
 // pressKey presses Back, Home or Recents ("back", "home", "recents") on the session's phone:

@@ -2,7 +2,12 @@ package androidhost
 
 import (
 	"fmt"
+	"github.com/YuanZhe-99/MyGo-UI/forms"
+	"github.com/YuanZhe-99/MyGo-UI/mobile"
+	"github.com/YuanZhe-99/MyGo-UI/theme"
+	"github.com/egoist/mygo/i18n"
 	"net"
+	"runtime"
 	"strings"
 	"time"
 
@@ -29,7 +34,8 @@ const (
 	phoneCardPad      = 14
 	phoneGap          = 12
 	phoneTileSize     = 38 // icon tile of a permission row
-	phoneTabBarH      = 60
+	phoneTouch        = 48
+	phonePad          = 16
 )
 
 // RenderCompanionView renders the Android Companion: a pairing prompt above three tabs, Home,
@@ -42,28 +48,99 @@ func RenderCompanionView(h *Host) {
 	}
 	rev := h.views.mount()
 	scrolls := reactive.ScrollRegistry{}
-	type phoneLayout struct {
-		wide bool
-		tab  string
-		lang string
-	}
-	layout := func() phoneLayout {
-		rev.Get()
-		wide := ui.Current().Size().Get().Width >= phoneTwoColumnMin
-		h.mu.Lock()
-		tab := h.tab
-		h.mu.Unlock()
-		if tab == "" {
-			tab = tabHome
+	c := ui.Current()
+	posture := ui.NewSignal(mobile.Posture{})
+	colors := mobile.ObserveDisplay(posture)
+	c.SetThemes(phoneTheme(colors, false), phoneTheme(colors, true))
+	size, safe := c.Size(), c.SafeArea()
+	wide := func() bool {
+		frame, insets, p := size.Get(), safe.Get(), posture.Get()
+		w, h := frame.Width-insets.Left-insets.Right, frame.Height-insets.Top
+		if !mobile.KeyboardVisible(insets.Bottom) {
+			h -= insets.Bottom
 		}
-		return phoneLayout{wide: wide, tab: tab, lang: h.language()}
+		return (w >= phoneTwoColumnMin || p.HalfOpened && p.Vertical) && mobile.CanSplit(w, h, p)
 	}
-	ui.DynamicOn(layout, func(l phoneLayout) { renderPhone(h, l.wide, l.tab, rev, scrolls) })
+	current := func() string {
+		rev.Get()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.tab == "" {
+			return tabHome
+		}
+		return h.tab
+	}
+	render := func(tab string) {
+		type appearance struct {
+			wide bool
+			lang string
+		}
+		ui.DynamicOn(func() appearance { rev.Get(); return appearance{wide(), i18n.Locale()} }, func(l appearance) { renderPhone(h, l.wide, tab, rev, scrolls) })
+	}
+	if runtime.GOOS == "android" {
+		mobile.BackRouter{func() bool {
+			if ui.Untrack(current) == tabHome {
+				return false
+			}
+			h.selectTab(tabHome)
+			return true
+		}}.FollowStack(func() []string {
+			if tab := current(); tab != tabHome {
+				return []string{"/", "/" + tab}
+			}
+			return nil
+		}, nil, func(route *ui.Route) {
+			tab := strings.TrimPrefix(route.Path(), "/")
+			if tab == "" {
+				tab = tabHome
+			}
+			render(tab)
+		})
+	} else {
+		ui.DynamicOn(current, render)
+	}
+}
+
+// phoneTheme uses Android color roles only when the resolved text and surfaces remain readable.
+func phoneTheme(colors theme.MaterialPalette, dark bool) *ui.Theme {
+	m := colors.Resolve(theme.StaticMaterial(dark))
+	base := ui.LightTheme()
+	if dark {
+		base = ui.DarkTheme()
+	}
+	t := *base
+	t.Background, t.Surface, t.Border = m.Surface, m.SurfaceContainer, m.OutlineVariant
+	t.Text, t.TextMuted = m.OnSurface, m.OnSurfaceVariant
+	t.Accent, t.AccentText = m.Primary, m.OnPrimary
+	t.AccentHover, t.AccentPressed = m.Primary.Mix(m.OnPrimary, .08), m.Primary.Mix(m.OnPrimary, .16)
+	t.Success, t.Warning, t.Danger = m.Success, m.Warning, m.Error
+	return &t
+}
+
+// selectTab retains the chosen section when the phone folds or the keyboard appears.
+func (h *Host) selectTab(tab string) { h.mu.Lock(); h.tab = tab; h.mu.Unlock(); h.notify() }
+
+// RefreshLanguage updates visible text and existing notifications without restarting the listener.
+func (h *Host) RefreshLanguage() {
+	h.views.refresh()
+	if runtime.GOOS != "android" {
+		return
+	}
+	go func() {
+		h.languageMu.Lock()
+		defer h.languageMu.Unlock()
+		pairText := ""
+		if req, ok := h.PendingPair(); ok {
+			pairText = L.PairNotifPrompt(req.ClientName)
+		}
+		_ = androidbridge.SharedContent("notificationLanguage", map[string]string{"pairChannel": L.PairChannel(), "standbyChannel": L.StandbyChannel(), "pairTitle": L.PairNotifTitle(), "pairText": pairText, "standbyTitle": L.StandbyNotifTitle(), "standbyText": L.StandbyNotifText()}, nil)
+	}()
 }
 
 // phoneBodyState keeps active mobile text editors mounted across background status updates.
 type phoneBodyState struct {
 	editing bool
+	saving  bool
 	form    *meshForm
 	formErr string
 	rename  string
@@ -78,54 +155,74 @@ func renderPhone(h *Host, wide bool, tab string, rev *ui.Signal[uint64], scrolls
 	}
 	scrollKey := "tab-" + tab
 	if wide {
-		scrollKey = "wide"
+		scrollKey = "wide-" + tab
 	}
 	bodyKey := func() phoneBodyState {
 		current := rev.Get()
 		h.mu.Lock()
 		form := h.meshForm
+		if tab != tabHome {
+			form = nil
+		}
 		formErr := ""
+		saving := false
 		if form != nil {
 			formErr = form.Err
+			saving = form.Saving
 		}
 		renaming := h.renaming
+		if !wide && tab != tabHome {
+			renaming = ""
+		}
 		h.mu.Unlock()
-		st := phoneBodyState{editing: form != nil || renaming != "", form: form, formErr: formErr, rename: renaming}
+		st := phoneBodyState{editing: form != nil || renaming != "", form: form, formErr: formErr, rename: renaming, saving: saving}
 		if !st.editing {
 			st.refresh = current
 		}
 		return st
 	}
 
+	safe := ui.Current().SafeArea()
+	keyboard := func() bool { return mobile.KeyboardVisible(safe.Get().Bottom) }
+	column := func(key string, body func()) {
+		scrolls.Track(ui.ScrollView().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill), style.Padding(phonePad), style.PaddingBottom(func() float32 { return mobile.NavInset(false, safe.Get().Bottom) })), scrollKey+"-"+key).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(phoneGap)).Children(body)
+		})
+	}
 	ui.Column().Key("companion-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
-		scrolls.Track(ui.ScrollView().Key("companion-scroll").Style(style.Grow(1), style.Width(style.Fill), style.Padding(16)), scrollKey).Children(func() {
-			ui.Column().Key("companion-body").Style(style.Width(style.Fill), style.Gap(phoneGap)).Children(func() {
+		ui.Row().Key("companion-cols").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			column("companion-scroll", func() {
+				ui.DynamicOn(func() *pairPrompt { rev.Get(); h.mu.Lock(); defer h.mu.Unlock(); return h.pair }, func(_ *pairPrompt) { h.pairPrompt() })
 				ui.DynamicOn(bodyKey, func(_ phoneBodyState) {
-					h.pairPrompt()
-
-					switch {
-					case wide:
-						// Unfolded: Home beside Permissions, Security below.
-						ui.Row().Key("companion-cols").Style(style.Width(style.Fill), style.Gap(phoneGap), style.Align(style.Start)).Children(func() {
-							ui.Column().Key("col-a").Style(style.Grow(1), style.Basis(0), style.Gap(phoneGap)).Children(func() { h.homeTab(true) })
-							ui.Column().Key("col-b").Style(style.Grow(1), style.Basis(0), style.Gap(phoneGap)).Children(func() {
-								h.permissionsTab()
-								h.securityTab()
-							})
-						})
-					case tab == tabPermissions:
+					if wide || tab == tabHome {
+						h.homeTab(wide)
+					} else if tab == tabPermissions {
 						h.permissionsTab()
-					case tab == tabSecurity:
+					} else {
 						h.securityTab()
-					default:
-						h.homeTab(false)
 					}
 				})
 			})
+			if wide {
+				column("companion-detail", func() {
+					if tab != tabHome {
+						ui.Dynamic(func() {
+							rev.Get()
+							if tab == tabPermissions {
+								h.permissionsTab()
+							} else {
+								h.securityTab()
+							}
+						})
+						return
+					}
+					ui.DynamicOn(bodyKey, func(_ phoneBodyState) {
+						h.connectionDetails()
+					})
+				})
+			}
 		})
-		if !wide {
-			h.tabBar(tab)
-		}
+		ui.Show(func() bool { return !keyboard() }, func() { h.tabBar(tab) })
 	})
 }
 
@@ -153,13 +250,13 @@ func (h *Host) pairPrompt() {
 			ui.Text(L.PairScreenOff()).Style(style.FontSize(13))
 		}
 		ui.Text(L.PairPromptChoose(req.ClientName)).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
-		ui.Row().Key("comp-pair-choices").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		ui.Row().Key("comp-pair-choices").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8)).Children(func() {
 
 			for i, ch := range choices {
 				ch := ch
-				b := ui.ButtonBase().Key(fmt.Sprintf("comp-pair-choice-%d", i)).Style(style.Grow(1), style.Basis(0), style.Height(44), style.Radius(10), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Justify(style.Center)).Label(spaced(ch))
+				b := ui.ButtonBase().Key(fmt.Sprintf("comp-pair-choice-%d", i)).Style(style.Grow(1), style.Basis(84), style.MinHeight(phoneTouch), style.Radius(10), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center), style.Justify(style.Center)).Label(spaced(ch))
 				b.Children(func() {
-					ui.Text(spaced(ch)).Style(style.FontWeight(style.Bold), style.FontSize(18), style.FontFeatures("tnum"))
+					ui.Text(spaced(ch)).Style(style.FontWeight(style.Bold), style.FontSize(16), style.FontFeatures("tnum"))
 				})
 				b.OnClick(func() {
 					go h.answerPrompt(req, ch)
@@ -167,38 +264,40 @@ func (h *Host) pairPrompt() {
 			}
 		})
 		ui.Row().Key("comp-pair-actions").Style(style.Gap(8)).Children(func() {
-			ui.Button(L.PairDecline()).Key("comp-pair-decline").OnClick(func() {
+			ui.Button(L.PairDecline()).Key("comp-pair-decline").Style(style.MinHeight(phoneTouch)).OnClick(func() {
 				go h.answerPrompt(req, "")
 			})
 		})
 	})
 }
 
-// homeTab is the Companion's main page in sections: the app's name, Connection (the service and
-// Wireless debugging), Paired computers, Network, Settings (standby, language, notifications,
-// and, unless they show beside it on an unfolded phone, permissions and security) and More.
+// homeTab puts the service and paired computers before setup and network details.
 func (h *Host) homeTab(wide bool) {
 	h.mu.Lock()
-	running, cfg, lastErr := h.running, h.cfg, h.lastErr
+	running, cfg, lastErr, active := h.running, h.cfg, h.lastErr, h.mesh.active > 0
 	h.mu.Unlock()
 
 	ui.Column().Key("comp-head").Style(style.Width(style.Fill), style.Gap(4), style.Padding(8, 4, 4, 4)).Children(func() {
-		ui.Text("AndroFuse").Style(style.FontWeight(style.Bold), style.FontSize(28))
+		ui.Text(L.AppName()).Style(style.FontWeight(style.Bold), style.FontSize(28))
 		ui.Text(L.PhoneTagline()).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
 	})
 
-	h.batteryReminder()
 	sectionTitle(L.PhoneSectionConnection())
 
 	card().Children(func() {
-		ui.Row().Key("comp-service-row").Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("comp-service-row").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(10), style.Align(style.Center)).Children(func() {
 			dot := style.Palette.TextMuted
 			title, sub := L.PhoneServiceOff(), L.PhoneServiceOffSub()
 			if running {
 				dot, title, sub = style.Palette.Accent, L.PhoneServiceOn(), L.PhoneServiceOnSub()
+				if active {
+					sub = L.PhoneActive()
+				} else if len(cfg.Computers) == 0 {
+					sub = L.PhoneWaiting()
+				}
 			}
 			ui.Box().Key("comp-service-dot").Style(style.Width(10), style.Height(10), style.Radius(5), style.Background(dot))
-			ui.Column().Key("comp-service-text").Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Column().Key("comp-service-text").Style(style.Basis(140), style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 				ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(15))
 				ui.Text(sub).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
@@ -215,29 +314,18 @@ func (h *Host) homeTab(wide bool) {
 		})
 
 		if lastErr != "" {
-			ui.Text(lastErr).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+			ui.Text(L.PhoneServiceIssue()).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		}
 	})
-	h.daemonCard()
-	h.adbCard()
-
 	sectionTitle(L.PhoneComputersTitle())
 	h.computersCard()
-
-	sectionTitle(L.NetThisDevice())
-	h.nodeIDCard()
-
-	sectionTitle(L.MeshPhoneTitle())
-	h.assistantCard()
-	h.meshCard()
-	h.directLANCard()
-
-	sectionTitle(L.PhoneSectionSettings())
-	h.settingsCard()
+	h.batteryReminder()
+	h.daemonCard()
+	h.adbCard()
 	if !wide {
 		on := 0
 		for _, v := range []bool{cfg.Permissions.Telemetry, cfg.Permissions.Clipboard, cfg.Permissions.Notifications, cfg.Permissions.FileTransfer,
-			cfg.Permissions.AppContinuity, cfg.Permissions.DisplayGuard, cfg.Permissions.ADBBeacon, cfg.Permissions.MediaBridge} {
+			cfg.Permissions.AppContinuity, cfg.Permissions.DisplayGuard, cfg.Permissions.ScreenShare, cfg.Permissions.ADBBeacon, cfg.Permissions.MediaBridge} {
 			if v {
 				on++
 			}
@@ -246,6 +334,19 @@ func (h *Host) homeTab(wide bool) {
 		h.linkRow("home-security", iconLock, L.PhoneSecuritySummary(), L.PhoneSecuritySub(), tabSecurity)
 	}
 
+	if !wide {
+		h.connectionDetails()
+	}
+}
+
+// connectionDetails keeps network controls together and places diagnostic addresses last.
+func (h *Host) connectionDetails() {
+	sectionTitle(L.MeshPhoneTitle())
+	h.assistantCard()
+	h.meshCard()
+	sectionTitle(L.PhoneConnections())
+	h.nodeIDCard()
+	h.directLANCard()
 	sectionTitle(L.PhoneSectionMore())
 	h.aboutCard()
 }
@@ -418,9 +519,9 @@ func (h *Host) meshCard() {
 	h.mu.Unlock()
 
 	card().Children(func() {
-		ui.Row().Key("comp-mesh-head").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("comp-mesh-head").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(12), style.Align(style.Center)).Children(func() {
 			tile(iconGlobe)
-			ui.Column().Key("comp-mesh-text").Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Column().Key("comp-mesh-text").Style(style.Basis(152), style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 				title := L.MeshPhoneNotJoined()
 				if name != "" {
 					title = shown
@@ -455,7 +556,7 @@ func (h *Host) meshCard() {
 				})
 			}
 
-			if name != "" {
+			if name != "" && !editing {
 				ui.Button(L.MeshPhoneLeave()).Key("comp-mesh-leave").OnClick(func() {
 					go h.LeaveMesh()
 				})
@@ -468,7 +569,7 @@ func (h *Host) meshCard() {
 		}
 
 		if errMsg != "" {
-			ui.Text(errMsg).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+			ui.Text(L.NetRouteFailed()).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		}
 	})
 }
@@ -481,26 +582,15 @@ func (h *Host) settingsCard() {
 	h.mu.Unlock()
 
 	card().Children(func() {
-		switchRow("standby", L.StandbyTitle(), L.StandbyDesc(), &standby, func() { go h.SetStandby(standby) })
-		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
 		ui.Column().Key("comp-lang").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 			ui.Text(L.SettingsLanguage()).Style(style.FontWeight(style.Bold), style.FontSize(14))
-			if h.langIndex < 0 {
-				h.langIndex = langIndexOf(h.language())
-			}
-
-			{
-				choice := ui.NewSignal(h.langIndex)
-				ui.Segmented(choice, L.LangSystem(), L.LangZhHans(), L.LangEnglish()).Key("comp-lang-seg").Style(style.Width(style.Fill)).OnChange(func() {
-					h.langIndex = choice.Peek()
-
-					h.setLanguage(phoneLangs[h.langIndex])
-					h.notify()
-				})
-			}
+			choice := ui.NewSignal(h.language())
+			forms.LanguageSelect("comp-language", L.SettingsLanguage(), L.PrefSystemLanguage(), L.Languages(), choice.Get, func(tag string) { choice.Set(tag); h.setLanguage(tag); h.notify() }).Style(style.MinHeight(phoneTouch))
 		})
+		ui.Divider()
+		switchRow("standby", L.StandbyTitle(), L.StandbyDesc(), &standby, func() { go h.SetStandby(standby) })
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border))
-		b := ui.ButtonBase().Key("comp-notif").Style(style.Width(style.Fill)).Label(L.PhoneNotifTitle())
+		b := ui.ButtonBase().Key("comp-notif").Style(style.Width(style.Fill), style.MinHeight(phoneTouch)).Label(L.PhoneNotifTitle())
 		b.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
@@ -518,7 +608,7 @@ func (h *Host) settingsCard() {
 		if h.batteryRestricted() {
 			batterySub = L.PhoneBatteryOff()
 		}
-		bb := ui.ButtonBase().Key("comp-battery").Style(style.Width(style.Fill)).Label(L.PhoneBatteryTitle())
+		bb := ui.ButtonBase().Key("comp-battery").Style(style.Width(style.Fill), style.MinHeight(phoneTouch)).Label(L.PhoneBatteryTitle())
 		bb.Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
@@ -534,19 +624,6 @@ func (h *Host) settingsCard() {
 	})
 }
 
-// phoneLangs are the language choices in Settings, in the segmented control's order: the
-// system's, Simplified Chinese, English.
-var phoneLangs = []string{"", "zh-Hans", "en"}
-
-func langIndexOf(lang string) int {
-	for i, l := range phoneLangs {
-		if l == lang {
-			return i
-		}
-	}
-	return 0
-}
-
 // language and setLanguage reach the app's saved language (SetLanguageHooks); without hooks the
 // choice is not kept.
 func (h *Host) language() string {
@@ -556,6 +633,7 @@ func (h *Host) language() string {
 	return h.getLang()
 }
 
+// setLanguage asks the app to persist the tag chosen in the Companion.
 func (h *Host) setLanguage(lang string) {
 	if h.setLang != nil {
 		h.setLang(lang)
@@ -628,16 +706,18 @@ func (h *Host) securityTab() {
 	c := ui.Current()
 	h.mu.Lock()
 	fp := h.FingerprintLocked()
-	audit := append([]string(nil), h.audit...)
+	audit := append([]auditEntry(nil), h.audit...)
 	h.mu.Unlock()
 
+	sectionTitle(L.PhoneSectionSettings())
+	h.settingsCard()
 	sectionTitle(L.CompanionFingerprintLabel())
 
 	card().Children(func() {
 		ui.Text(fp).Style(style.FontSize(12), style.FontFeatures("tnum"))
 		ui.Text(L.PhoneFingerprintSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		ui.Row().Key("comp-fp-actions").Children(func() {
-			ui.Button(L.ActionCopy()).Key("comp-fp-copy").OnClick(func() {
+			ui.Button(L.ActionCopy()).Key("comp-fp-copy").Disabled(fp == "").OnClick(func() {
 				c.WriteClipboard(fp)
 				c.Toast(L.Copied())
 			})
@@ -649,51 +729,24 @@ func (h *Host) securityTab() {
 
 		card().Children(func() {
 			for i := len(audit) - 1; i >= 0; i-- {
-				ui.Text(audit[i]).Key(fmt.Sprintf("audit-%d", i)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.FontFeatures("tnum"))
+				ui.Text(audit[i].stamp+" · "+audit[i].summary()).Key(fmt.Sprintf("audit-%d", i)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.FontFeatures("tnum"))
 			}
 		})
 	}
 }
 
-// tabBar is the bottom navigation between the three tabs on phones and folded foldables.
-func (h *Host) tabBar(cur string) {
-	items := []struct {
-		id    string
-		icon  *ui.SVG
-		label string
-	}{
-		{tabHome, iconHomeTab, L.PhoneTabHome()},
-		{tabPermissions, iconShield, L.PhoneTabPermissions()},
-		{tabSecurity, iconLock, L.PhoneTabSecurity()},
-	}
-	ui.Row().Key("companion-tabs").Style(style.Width(style.Fill), style.Height(phoneTabBarH), style.NoShrink(true), style.Padding(6, 12), style.Gap(6), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Align(style.Center)).Children(func() {
-
-		for _, it := range items {
-			fg := style.Palette.TextMuted
-			b := ui.ButtonBase().Key("tab-"+it.id).Style(style.Grow(1), style.Height(style.Fill), style.Radius(10), style.Align(style.Center), style.Justify(style.Center)).Label(it.label)
-			if cur == it.id {
-				fg = style.Palette.Accent
-			}
-			b.Children(func() {
-				ui.Column().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
-					ui.Icon(it.icon).Style(style.Width(18), style.Height(18), style.TextColor(fg))
-					ui.Text(it.label).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true))
-				})
-			})
-
-			b.OnClick(func() {
-				h.mu.Lock()
-				h.tab = it.id
-				defer h.notify()
-				h.mu.Unlock()
-			})
-		}
-	})
+// tabBar keeps three named destinations available on both phone and unfolded layouts.
+func (h *Host) tabBar(tab string) {
+	tabs := []string{tabHome, tabPermissions, tabSecurity}
+	items := []mobile.Destination{{Label: L.PhoneTabHome(), Icon: iconHomeTab}, {Label: L.PhoneTabPermissions(), Icon: iconShield}, {Label: L.PhoneTabSecurity(), Icon: iconLock}}
+	selected := ui.NewSignal(map[string]int{tabHome: 0, tabPermissions: 1, tabSecurity: 2}[tab])
+	colors := mobile.IslandColors{SurfaceContainer: style.Palette.Surface, SecondaryContainer: style.Palette.Accent, OnSecondaryContainer: style.Palette.AccentText, OnSurfaceVariant: style.Palette.TextMuted, Outline: style.Palette.Border}
+	mobile.FloatingIsland("companion", colors, phoneGap, items, selected.Get, func(i int) { selected.Set(i); h.selectTab(tabs[i]) }, func() float32 { return 0 })
 }
 
 // switchRow is a title, a muted line and a switch that runs onChange after the user flips it.
 func switchRow(key, title, sub string, v *bool, onChange func()) {
-	ui.Row().Key(key+"-row").Style(style.Grow(1), style.MinWidth(0), style.Gap(10), style.Align(style.Center)).Children(func() {
+	ui.Row().Key(key+"-row").Style(style.Grow(1), style.MinHeight(phoneTouch), style.MinWidth(0), style.Gap(10), style.Align(style.Center)).Children(func() {
 		ui.Column().Key(key+"-text").Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			ui.Text(title).Style(style.FontSize(14))
 			if sub != "" {
@@ -813,33 +866,43 @@ func (h *Host) meshEditor() {
 		ui.Text(L.NetFormName()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 
 		name := phoneDraft(&f.Name)
-		ui.TextInput(name).Key("comp-mesh-name").Style(style.Width(style.Fill))
+		ui.TextInput(name).Label(L.NetFormName()).Key("comp-mesh-name").Disabled(f.Saving).Style(style.Width(style.Fill))
 		ui.Text(L.NetFormLabel()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 
-		ui.TextInput(phoneDraft(&f.Label)).Key("comp-mesh-label").Style(style.Width(style.Fill))
+		ui.TextInput(phoneDraft(&f.Label)).Label(L.NetFormLabel()).Key("comp-mesh-label").Disabled(f.Saving).Style(style.Width(style.Fill))
 		ui.Text(L.NetFormServers()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 
-		ui.TextArea(phoneDraft(&f.Servers)).Lines(2, 5).Key("comp-mesh-servers").Style(style.Width(style.Fill), style.Font("monospace"))
+		ui.TextArea(phoneDraft(&f.Servers)).Lines(2, 5).Label(L.NetFormServers()).Key("comp-mesh-servers").Disabled(f.Saving).Style(style.Width(style.Fill), style.Font("monospace"))
 		ui.Text(L.NetFormServersHint()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		ui.Text(L.NetFormSecret()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 
 		secret := phoneDraft(&f.Secret)
-		ui.TextInput(secret).Password(true).Key("comp-mesh-secret").Style(style.Width(style.Fill))
+		ui.TextInput(secret).Password(true).Label(L.NetFormSecret()).Key("comp-mesh-secret").Disabled(f.Saving).Style(style.Width(style.Fill))
 
 		if f.Err != "" {
-			ui.Text(f.Err).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+			ui.Text(L.NetRouteFailed()).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		}
-		ui.Row().Key("comp-mesh-btns").Style(style.Width(style.Fill), style.Gap(8), style.Justify(style.End)).Children(func() {
+		ui.Row().Key("comp-mesh-btns").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8), style.Justify(style.End)).Children(func() {
 
-			ui.Button(L.ActionCancel()).Key("comp-mesh-cancel").OnClick(func() {
+			ui.Button(L.ActionCancel()).Key("comp-mesh-cancel").Disabled(f.Saving).OnClick(func() {
 				h.mu.Lock()
-				defer h.notify()
-				h.meshForm = nil
+				if h.meshForm == f && !f.Saving {
+					h.meshForm = nil
+				}
 				h.mu.Unlock()
+				h.notify()
 			})
-			invalid := func() bool { return strings.TrimSpace(name.Get()) == "" || secret.Get() == "" }
+			invalid := func() bool { return strings.TrimSpace(name.Get()) == "" || secret.Get() == "" || f.Saving }
 			ui.PrimaryButton(L.ActionSave()).Key("comp-mesh-save").Disabled(invalid).OnClick(func() {
+				h.mu.Lock()
+				if f.Saving || h.meshForm != f {
+					h.mu.Unlock()
+					return
+				}
+				f.Saving = true
 				snapshot := *f
+				h.mu.Unlock()
+				h.notify()
 				go h.saveMeshForm(snapshot)
 			})
 		})
@@ -866,7 +929,7 @@ func (h *Host) computersCard() {
 			if renaming == pc.ID {
 				ui.Row().Key(key+"-edit").Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 
-					ui.TextInput(phoneDraft(&h.renameText)).Key(key+"-name").Style(style.Grow(1), style.MinWidth(0))
+					ui.TextInput(phoneDraft(&h.renameText)).Label(L.ActionRename()).Key(key+"-name").Style(style.Grow(1), style.MinWidth(0))
 
 					ui.Button(L.ActionCancel()).Key(key + "-cancel").OnClick(func() {
 						h.mu.Lock()
@@ -895,10 +958,12 @@ func (h *Host) computersCard() {
 					}
 					ui.Text(L.PhoneComputerLastSeen(when)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				})
-				more := ui.ButtonBase().Key(key+"-more").Style(style.Width(40), style.Height(40), style.NoShrink(true), style.Radius(20), style.Align(style.Center), style.Justify(style.Center)).Label(L.PhoneComputerMore())
+				more := ui.ButtonBase().Key(key+"-more").Style(style.Width(phoneTouch), style.Height(phoneTouch), style.NoShrink(true), style.Radius(20), style.Align(style.Center), style.Justify(style.Center)).Label(L.PhoneComputerMore())
 				more.Children(func() {
 					ui.Icon(iconMore).Style(style.Width(20), style.Height(20), style.TextColor(style.Palette.TextMuted))
 				})
+				forget := ui.NewSignal(false)
+				ui.AlertDialog(forget, L.PhoneForgetTitle(pc.shownName()), L.PhoneForgetBody(), ui.AlertButton{Label: L.ActionCancel()}, ui.AlertButton{Label: L.PhoneComputerForget(), Destructive: true, OnClick: func() { go h.ForgetComputer(pc.ID) }})
 				more.PopoverMenuButton(func(m *ui.Menu) {
 
 					m.Item(L.ActionRename()).OnClick(func() {
@@ -908,7 +973,7 @@ func (h *Host) computersCard() {
 						h.notify()
 					})
 					m.Item(L.PhoneComputerForget()).Danger().OnClick(func() {
-						go h.ForgetComputer(pc.ID)
+						forget.Set(true)
 					})
 				})
 			})

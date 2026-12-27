@@ -63,7 +63,7 @@ func TestHostLifecycleAndPermissions(t *testing.T) {
 	_, _ = h.issueToken(companion.PairRequest{ComputerID: "pc1", ClientName: "STUDIO-PC"})
 	_, _ = h.issueToken(companion.PairRequest{ComputerID: "pc2", ClientName: "LAPTOP"})
 	h.RenameComputer("pc2", "Travel laptop")
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(func() {
@@ -88,7 +88,7 @@ func TestHostLifecycleAndPermissions(t *testing.T) {
 
 // TestSharingControlsAcrossFold checks that only file permission reveals the folder controls.
 func TestSharingControlsAcrossFold(t *testing.T) {
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			var refresh func()
@@ -317,7 +317,7 @@ func TestDaemonStatusAndView(t *testing.T) {
 	if !st.DaemonReady || st.DaemonPID != 4321 || !st.DaemonTrustedDisplay || !st.DaemonFDVerified {
 		t.Fatalf("unexpected daemon status fields: %+v", st)
 	}
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			for _, sz := range [][2]int{{360, 780}, {760, 780}} {
@@ -553,7 +553,7 @@ func TestPairPromptChoicesAndMeshOverwriteGuard(t *testing.T) {
 	if !ok || !slices.Contains(choices[:], "428193") {
 		t.Fatalf("PendingPairChoices missing real code: ok=%v choices=%v", ok, choices)
 	}
-	for _, lang := range []string{"en", "zh-Hans"} {
+	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
 			tt := ui.NewTester(func() {

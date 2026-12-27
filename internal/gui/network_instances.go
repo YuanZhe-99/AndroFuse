@@ -347,7 +347,7 @@ func (a *App) SaveNetwork(f netForm) error {
 	if f.Secret != "" {
 		s, err := sealSecret([]byte(f.Secret))
 		if err != nil {
-			return err
+			return errors.New(L.NetworkSaveFailed())
 		}
 		sealed = s
 	}

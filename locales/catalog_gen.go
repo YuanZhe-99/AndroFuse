@@ -8,14 +8,17 @@ import (
 	"github.com/egoist/mygo/i18n"
 
 	// MyGo's own strings in the app's languages.
+	_ "github.com/egoist/mygo/locales/ja"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
+	_ "github.com/egoist/mygo/locales/zh-Hant"
 )
 
 //go:embed *.json
 var files embed.FS
 
-// Catalog holds the messages in en, the source language, and zh-Hans. It is
-// registered with package i18n, which makes its languages the app's.
+// Catalog holds the messages in en, the source language, and ja, zh-Hans
+// and zh-Hant. It is registered with package i18n, which makes its
+// languages the app's.
 var Catalog *i18n.Catalog
 
 func init() {
@@ -814,13 +817,13 @@ func (msgs Messages) ModeMirrorTitle() string {
 	return Catalog.Format(msgs.locale, "ModeMirrorTitle", nil)
 }
 
-// DevicesRefresh says "Refresh Devices"
+// DevicesRefresh says "Refresh devices"
 // in the language the app shows.
 func DevicesRefresh() string {
 	return Catalog.Say("DevicesRefresh", nil)
 }
 
-// DevicesRefresh says "Refresh Devices"
+// DevicesRefresh says "Refresh devices"
 // in the language of msgs.
 func (msgs Messages) DevicesRefresh() string {
 	return Catalog.Format(msgs.locale, "DevicesRefresh", nil)
@@ -958,13 +961,13 @@ func (msgs Messages) VMActionStop() string {
 	return Catalog.Format(msgs.locale, "VMActionStop", nil)
 }
 
-// EncoderLimitReached says "Hardware encoder stream limit reached ({used}/{limit}). Close an open window before launching another."
+// EncoderLimitReached says "This phone is sharing {used} of {limit} screens. Close one and try again."
 // in the language the app shows.
 func EncoderLimitReached(used int, limit int) string {
 	return Catalog.Say("EncoderLimitReached", map[string]any{"used": used, "limit": limit})
 }
 
-// EncoderLimitReached says "Hardware encoder stream limit reached ({used}/{limit}). Close an open window before launching another."
+// EncoderLimitReached says "This phone is sharing {used} of {limit} screens. Close one and try again."
 // in the language of msgs.
 func (msgs Messages) EncoderLimitReached(used int, limit int) string {
 	return Catalog.Format(msgs.locale, "EncoderLimitReached", map[string]any{"used": used, "limit": limit})
@@ -1126,13 +1129,13 @@ func (msgs Messages) ActionFullscreen() string {
 	return Catalog.Format(msgs.locale, "ActionFullscreen", nil)
 }
 
-// ActionScreenshot says "Save PNG Screenshot"
+// ActionScreenshot says "Save screenshot as PNG"
 // in the language the app shows.
 func ActionScreenshot() string {
 	return Catalog.Say("ActionScreenshot", nil)
 }
 
-// ActionScreenshot says "Save PNG Screenshot"
+// ActionScreenshot says "Save screenshot as PNG"
 // in the language of msgs.
 func (msgs Messages) ActionScreenshot() string {
 	return Catalog.Format(msgs.locale, "ActionScreenshot", nil)
@@ -1150,13 +1153,13 @@ func (msgs Messages) ActionRecordStart() string {
 	return Catalog.Format(msgs.locale, "ActionRecordStart", nil)
 }
 
-// ActionRecordStop says "Stop Recording"
+// ActionRecordStop says "Stop recording"
 // in the language the app shows.
 func ActionRecordStop() string {
 	return Catalog.Say("ActionRecordStop", nil)
 }
 
-// ActionRecordStop says "Stop Recording"
+// ActionRecordStop says "Stop recording"
 // in the language of msgs.
 func (msgs Messages) ActionRecordStop() string {
 	return Catalog.Format(msgs.locale, "ActionRecordStop", nil)
@@ -1282,13 +1285,13 @@ func (msgs Messages) SettingsAppearance() string {
 	return Catalog.Format(msgs.locale, "SettingsAppearance", nil)
 }
 
-// ThemeSystem says "Follow System"
+// ThemeSystem says "System"
 // in the language the app shows.
 func ThemeSystem() string {
 	return Catalog.Say("ThemeSystem", nil)
 }
 
-// ThemeSystem says "Follow System"
+// ThemeSystem says "System"
 // in the language of msgs.
 func (msgs Messages) ThemeSystem() string {
 	return Catalog.Format(msgs.locale, "ThemeSystem", nil)
@@ -1366,13 +1369,13 @@ func (msgs Messages) LangZhHans() string {
 	return Catalog.Format(msgs.locale, "LangZhHans", nil)
 }
 
-// TrayShow says "Show AndroFuse"
+// TrayShow says "Show main window"
 // in the language the app shows.
 func TrayShow() string {
 	return Catalog.Say("TrayShow", nil)
 }
 
-// TrayShow says "Show AndroFuse"
+// TrayShow says "Show main window"
 // in the language of msgs.
 func (msgs Messages) TrayShow() string {
 	return Catalog.Format(msgs.locale, "TrayShow", nil)
@@ -1390,25 +1393,25 @@ func (msgs Messages) TrayQuit() string {
 	return Catalog.Format(msgs.locale, "TrayQuit", nil)
 }
 
-// CompanionActionStart says "Start Companion Service"
+// CompanionActionStart says "Start Companion"
 // in the language the app shows.
 func CompanionActionStart() string {
 	return Catalog.Say("CompanionActionStart", nil)
 }
 
-// CompanionActionStart says "Start Companion Service"
+// CompanionActionStart says "Start Companion"
 // in the language of msgs.
 func (msgs Messages) CompanionActionStart() string {
 	return Catalog.Format(msgs.locale, "CompanionActionStart", nil)
 }
 
-// CompanionActionStop says "Stop Service"
+// CompanionActionStop says "Stop service"
 // in the language the app shows.
 func CompanionActionStop() string {
 	return Catalog.Say("CompanionActionStop", nil)
 }
 
-// CompanionActionStop says "Stop Service"
+// CompanionActionStop says "Stop service"
 // in the language of msgs.
 func (msgs Messages) CompanionActionStop() string {
 	return Catalog.Format(msgs.locale, "CompanionActionStop", nil)
@@ -1918,13 +1921,13 @@ func (msgs Messages) PhoneServiceOn() string {
 	return Catalog.Format(msgs.locale, "PhoneServiceOn", nil)
 }
 
-// PhoneServiceOnSub says "Encrypted · waiting for your computer"
+// PhoneServiceOnSub says "Ready for a computer to connect"
 // in the language the app shows.
 func PhoneServiceOnSub() string {
 	return Catalog.Say("PhoneServiceOnSub", nil)
 }
 
-// PhoneServiceOnSub says "Encrypted · waiting for your computer"
+// PhoneServiceOnSub says "Ready for a computer to connect"
 // in the language of msgs.
 func (msgs Messages) PhoneServiceOnSub() string {
 	return Catalog.Format(msgs.locale, "PhoneServiceOnSub", nil)
@@ -2002,25 +2005,25 @@ func (msgs Messages) PhonePermsOn(count int) string {
 	return Catalog.Format(msgs.locale, "PhonePermsOn", map[string]any{"count": count})
 }
 
-// PhoneSecuritySummary says "Cross-network & activity"
+// PhoneSecuritySummary says "Settings and security"
 // in the language the app shows.
 func PhoneSecuritySummary() string {
 	return Catalog.Say("PhoneSecuritySummary", nil)
 }
 
-// PhoneSecuritySummary says "Cross-network & activity"
+// PhoneSecuritySummary says "Settings and security"
 // in the language of msgs.
 func (msgs Messages) PhoneSecuritySummary() string {
 	return Catalog.Format(msgs.locale, "PhoneSecuritySummary", nil)
 }
 
-// PhoneSecuritySub says "Wireless port · fingerprint"
+// PhoneSecuritySub says "Language, standby, fingerprint and recent activity"
 // in the language the app shows.
 func PhoneSecuritySub() string {
 	return Catalog.Say("PhoneSecuritySub", nil)
 }
 
-// PhoneSecuritySub says "Wireless port · fingerprint"
+// PhoneSecuritySub says "Language, standby, fingerprint and recent activity"
 // in the language of msgs.
 func (msgs Messages) PhoneSecuritySub() string {
 	return Catalog.Format(msgs.locale, "PhoneSecuritySub", nil)
@@ -2422,13 +2425,13 @@ func (msgs Messages) ReadyOK() string {
 	return Catalog.Format(msgs.locale, "ReadyOK", nil)
 }
 
-// RememberedAuto says "Reconnect"
+// RememberedAuto says "Reconnect automatically"
 // in the language the app shows.
 func RememberedAuto() string {
 	return Catalog.Say("RememberedAuto", nil)
 }
 
-// RememberedAuto says "Reconnect"
+// RememberedAuto says "Reconnect automatically"
 // in the language of msgs.
 func (msgs Messages) RememberedAuto() string {
 	return Catalog.Format(msgs.locale, "RememberedAuto", nil)
@@ -2446,13 +2449,13 @@ func (msgs Messages) RememberedForgotten(name string) string {
 	return Catalog.Format(msgs.locale, "RememberedForgotten", map[string]any{"name": name})
 }
 
-// SettingsAppearanceSub says "Light, dark or follow the system"
+// SettingsAppearanceSub says "Choose light, dark, or the system appearance."
 // in the language the app shows.
 func SettingsAppearanceSub() string {
 	return Catalog.Say("SettingsAppearanceSub", nil)
 }
 
-// SettingsAppearanceSub says "Light, dark or follow the system"
+// SettingsAppearanceSub says "Choose light, dark, or the system appearance."
 // in the language of msgs.
 func (msgs Messages) SettingsAppearanceSub() string {
 	return Catalog.Format(msgs.locale, "SettingsAppearanceSub", nil)
@@ -2494,13 +2497,13 @@ func (msgs Messages) SettingsGeneral() string {
 	return Catalog.Format(msgs.locale, "SettingsGeneral", nil)
 }
 
-// SettingsLanguageSub says "Applies at once"
+// SettingsLanguageSub says "This only changes the language of this app."
 // in the language the app shows.
 func SettingsLanguageSub() string {
 	return Catalog.Say("SettingsLanguageSub", nil)
 }
 
-// SettingsLanguageSub says "Applies at once"
+// SettingsLanguageSub says "This only changes the language of this app."
 // in the language of msgs.
 func (msgs Messages) SettingsLanguageSub() string {
 	return Catalog.Format(msgs.locale, "SettingsLanguageSub", nil)
@@ -2710,13 +2713,13 @@ func (msgs Messages) ActionSave() string {
 	return Catalog.Format(msgs.locale, "ActionSave", nil)
 }
 
-// ActionSendClipboard says "Send clipboard"
+// ActionSendClipboard says "Send clipboard to phone"
 // in the language the app shows.
 func ActionSendClipboard() string {
 	return Catalog.Say("ActionSendClipboard", nil)
 }
 
-// ActionSendClipboard says "Send clipboard"
+// ActionSendClipboard says "Send clipboard to phone"
 // in the language of msgs.
 func (msgs Messages) ActionSendClipboard() string {
 	return Catalog.Format(msgs.locale, "ActionSendClipboard", nil)
@@ -3730,13 +3733,13 @@ func (msgs Messages) NetJoin() string {
 	return Catalog.Format(msgs.locale, "NetJoin", nil)
 }
 
-// NetLead says "Lets phones connect when they are not on the same Wi-Fi. Built on EasyTier; it installs no virtual network adapter an…"
+// NetLead says "Connect phones on other networks with built-in EasyTier. No virtual adapter is installed, and the phone can keep usin…"
 // in the language the app shows.
 func NetLead() string {
 	return Catalog.Say("NetLead", nil)
 }
 
-// NetLead says "Lets phones connect when they are not on the same Wi-Fi. Built on EasyTier; it installs no virtual network adapter an…"
+// NetLead says "Connect phones on other networks with built-in EasyTier. No virtual adapter is installed, and the phone can keep usin…"
 // in the language of msgs.
 func (msgs Messages) NetLead() string {
 	return Catalog.Format(msgs.locale, "NetLead", nil)
@@ -4402,13 +4405,25 @@ func (msgs Messages) RouteWiFi() string {
 	return Catalog.Format(msgs.locale, "RouteWiFi", nil)
 }
 
-// ScreenshotFailed says "The phone didn't give a screenshot"
+// CaptureFailed says "Couldn’t capture the phone screen. Check the connection and try again."
+// in the language the app shows.
+func CaptureFailed() string {
+	return Catalog.Say("CaptureFailed", nil)
+}
+
+// CaptureFailed says "Couldn’t capture the phone screen. Check the connection and try again."
+// in the language of msgs.
+func (msgs Messages) CaptureFailed() string {
+	return Catalog.Format(msgs.locale, "CaptureFailed", nil)
+}
+
+// ScreenshotFailed says "Couldn’t save the screenshot. Check that you can write to Pictures."
 // in the language the app shows.
 func ScreenshotFailed() string {
 	return Catalog.Say("ScreenshotFailed", nil)
 }
 
-// ScreenshotFailed says "The phone didn't give a screenshot"
+// ScreenshotFailed says "Couldn’t save the screenshot. Check that you can write to Pictures."
 // in the language of msgs.
 func (msgs Messages) ScreenshotFailed() string {
 	return Catalog.Format(msgs.locale, "ScreenshotFailed", nil)
@@ -4450,13 +4465,13 @@ func (msgs Messages) SearchNothing() string {
 	return Catalog.Format(msgs.locale, "SearchNothing", nil)
 }
 
-// SearchOpen says "Search (Ctrl+K)"
+// SearchOpen says "Search everything (Ctrl+K)"
 // in the language the app shows.
 func SearchOpen() string {
 	return Catalog.Say("SearchOpen", nil)
 }
 
-// SearchOpen says "Search (Ctrl+K)"
+// SearchOpen says "Search everything (Ctrl+K)"
 // in the language of msgs.
 func (msgs Messages) SearchOpen() string {
 	return Catalog.Format(msgs.locale, "SearchOpen", nil)
@@ -4486,25 +4501,25 @@ func (msgs Messages) SearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "SearchPlaceholder", nil)
 }
 
-// SetAbout says "About and updates"
+// SetAbout says "About & updates"
 // in the language the app shows.
 func SetAbout() string {
 	return Catalog.Say("SetAbout", nil)
 }
 
-// SetAbout says "About and updates"
+// SetAbout says "About & updates"
 // in the language of msgs.
 func (msgs Messages) SetAbout() string {
 	return Catalog.Format(msgs.locale, "SetAbout", nil)
 }
 
-// SetAboutLead says "The version, updates and this computer's checks."
+// SetAboutLead says "Check your version and look for updates."
 // in the language the app shows.
 func SetAboutLead() string {
 	return Catalog.Say("SetAboutLead", nil)
 }
 
-// SetAboutLead says "The version, updates and this computer's checks."
+// SetAboutLead says "Check your version and look for updates."
 // in the language of msgs.
 func (msgs Messages) SetAboutLead() string {
 	return Catalog.Format(msgs.locale, "SetAboutLead", nil)
@@ -4714,13 +4729,13 @@ func (msgs Messages) SetCloseQuit() string {
 	return Catalog.Format(msgs.locale, "SetCloseQuit", nil)
 }
 
-// SetCloseTray says "Stay in the tray"
+// SetCloseTray says "Stay in tray"
 // in the language the app shows.
 func SetCloseTray() string {
 	return Catalog.Say("SetCloseTray", nil)
 }
 
-// SetCloseTray says "Stay in the tray"
+// SetCloseTray says "Stay in tray"
 // in the language of msgs.
 func (msgs Messages) SetCloseTray() string {
 	return Catalog.Format(msgs.locale, "SetCloseTray", nil)
@@ -4810,13 +4825,13 @@ func (msgs Messages) SetFollowPhone() string {
 	return Catalog.Format(msgs.locale, "SetFollowPhone", nil)
 }
 
-// SetGeneralLead says "Language, appearance, and how AndroFuse starts and closes."
+// SetGeneralLead says "Choose a language, change the appearance, and set how the app starts and closes."
 // in the language the app shows.
 func SetGeneralLead() string {
 	return Catalog.Say("SetGeneralLead", nil)
 }
 
-// SetGeneralLead says "Language, appearance, and how AndroFuse starts and closes."
+// SetGeneralLead says "Choose a language, change the appearance, and set how the app starts and closes."
 // in the language of msgs.
 func (msgs Messages) SetGeneralLead() string {
 	return Catalog.Format(msgs.locale, "SetGeneralLead", nil)
@@ -4858,25 +4873,25 @@ func (msgs Messages) SetHandoffSub() string {
 	return Catalog.Format(msgs.locale, "SetHandoffSub", nil)
 }
 
-// SetLatencyFirst says "Prefer the lowest-latency route"
+// SetLatencyFirst says "Prefer lower latency"
 // in the language the app shows.
 func SetLatencyFirst() string {
 	return Catalog.Say("SetLatencyFirst", nil)
 }
 
-// SetLatencyFirst says "Prefer the lowest-latency route"
+// SetLatencyFirst says "Prefer lower latency"
 // in the language of msgs.
 func (msgs Messages) SetLatencyFirst() string {
 	return Catalog.Format(msgs.locale, "SetLatencyFirst", nil)
 }
 
-// SetLatencyFirstSub says "With several routes, use the fastest instead of the shortest"
+// SetLatencyFirstSub says "When several routes are available, favor the one with the fastest response."
 // in the language the app shows.
 func SetLatencyFirstSub() string {
 	return Catalog.Say("SetLatencyFirstSub", nil)
 }
 
-// SetLatencyFirstSub says "With several routes, use the fastest instead of the shortest"
+// SetLatencyFirstSub says "When several routes are available, favor the one with the fastest response."
 // in the language of msgs.
 func (msgs Messages) SetLatencyFirstSub() string {
 	return Catalog.Format(msgs.locale, "SetLatencyFirstSub", nil)
@@ -4918,13 +4933,13 @@ func (msgs Messages) SetLogsSaved() string {
 	return Catalog.Format(msgs.locale, "SetLogsSaved", nil)
 }
 
-// SetLookTitle says "Language and look"
+// SetLookTitle says "Language and appearance"
 // in the language the app shows.
 func SetLookTitle() string {
 	return Catalog.Say("SetLookTitle", nil)
 }
 
-// SetLookTitle says "Language and look"
+// SetLookTitle says "Language and appearance"
 // in the language of msgs.
 func (msgs Messages) SetLookTitle() string {
 	return Catalog.Format(msgs.locale, "SetLookTitle", nil)
@@ -5050,25 +5065,25 @@ func (msgs Messages) SetOfferCompanionSub() string {
 	return Catalog.Format(msgs.locale, "SetOfferCompanionSub", nil)
 }
 
-// SetOnClose says "When the main window closes"
+// SetOnClose says "When closing the main window"
 // in the language the app shows.
 func SetOnClose() string {
 	return Catalog.Say("SetOnClose", nil)
 }
 
-// SetOnClose says "When the main window closes"
+// SetOnClose says "When closing the main window"
 // in the language of msgs.
 func (msgs Messages) SetOnClose() string {
 	return Catalog.Format(msgs.locale, "SetOnClose", nil)
 }
 
-// SetOnCloseSub says "The first time it stays in the tray, AndroFuse says so"
+// SetOnCloseSub says "Staying in the tray keeps phones connected. Quitting also stops desktop networking."
 // in the language the app shows.
 func SetOnCloseSub() string {
 	return Catalog.Say("SetOnCloseSub", nil)
 }
 
-// SetOnCloseSub says "The first time it stays in the tray, AndroFuse says so"
+// SetOnCloseSub says "Staying in the tray keeps phones connected. Quitting also stops desktop networking."
 // in the language of msgs.
 func (msgs Messages) SetOnCloseSub() string {
 	return Catalog.Format(msgs.locale, "SetOnCloseSub", nil)
@@ -5122,13 +5137,13 @@ func (msgs Messages) SetPhones() string {
 	return Catalog.Format(msgs.locale, "SetPhones", nil)
 }
 
-// SetPhonesLead says "Remembered phones, picture quality and connections."
+// SetPhonesLead says "Manage saved phones, where windows open, picture quality and connections."
 // in the language the app shows.
 func SetPhonesLead() string {
 	return Catalog.Say("SetPhonesLead", nil)
 }
 
-// SetPhonesLead says "Remembered phones, picture quality and connections."
+// SetPhonesLead says "Manage saved phones, where windows open, picture quality and connections."
 // in the language of msgs.
 func (msgs Messages) SetPhonesLead() string {
 	return Catalog.Format(msgs.locale, "SetPhonesLead", nil)
@@ -5266,13 +5281,13 @@ func (msgs Messages) SetSourceCode() string {
 	return Catalog.Format(msgs.locale, "SetSourceCode", nil)
 }
 
-// SetStartAtLogin says "Start when you sign in to Windows"
+// SetStartAtLogin says "Open at login"
 // in the language the app shows.
 func SetStartAtLogin() string {
 	return Catalog.Say("SetStartAtLogin", nil)
 }
 
-// SetStartAtLogin says "Start when you sign in to Windows"
+// SetStartAtLogin says "Open at login"
 // in the language of msgs.
 func (msgs Messages) SetStartAtLogin() string {
 	return Catalog.Format(msgs.locale, "SetStartAtLogin", nil)
@@ -5290,13 +5305,13 @@ func (msgs Messages) SetStartAtLoginSub() string {
 	return Catalog.Format(msgs.locale, "SetStartAtLoginSub", nil)
 }
 
-// SetStartTitle says "Start and close"
+// SetStartTitle says "Startup and closing"
 // in the language the app shows.
 func SetStartTitle() string {
 	return Catalog.Say("SetStartTitle", nil)
 }
 
-// SetStartTitle says "Start and close"
+// SetStartTitle says "Startup and closing"
 // in the language of msgs.
 func (msgs Messages) SetStartTitle() string {
 	return Catalog.Format(msgs.locale, "SetStartTitle", nil)
@@ -5770,13 +5785,13 @@ func (msgs Messages) UpdateChecking() string {
 	return Catalog.Format(msgs.locale, "UpdateChecking", nil)
 }
 
-// UpdateDaily says "Check every day"
+// UpdateDaily says "Check for updates daily"
 // in the language the app shows.
 func UpdateDaily() string {
 	return Catalog.Say("UpdateDaily", nil)
 }
 
-// UpdateDaily says "Check every day"
+// UpdateDaily says "Check for updates daily"
 // in the language of msgs.
 func (msgs Messages) UpdateDaily() string {
 	return Catalog.Format(msgs.locale, "UpdateDaily", nil)
@@ -5938,13 +5953,13 @@ func (msgs Messages) VMDeleteBtn() string {
 	return Catalog.Format(msgs.locale, "VMDeleteBtn", nil)
 }
 
-// VMDeleteSub says "Frees the space; you can download it again"
+// VMDeleteSub says "Deletes the virtual machine, including its apps and data."
 // in the language the app shows.
 func VMDeleteSub() string {
 	return Catalog.Say("VMDeleteSub", nil)
 }
 
-// VMDeleteSub says "Frees the space; you can download it again"
+// VMDeleteSub says "Deletes the virtual machine, including its apps and data."
 // in the language of msgs.
 func (msgs Messages) VMDeleteSub() string {
 	return Catalog.Format(msgs.locale, "VMDeleteSub", nil)
@@ -6250,13 +6265,13 @@ func (msgs Messages) ShareScreen() string {
 	return Catalog.Format(msgs.locale, "ShareScreen", nil)
 }
 
-// FailSeeLogs says "Settings › About and updates › Save logs has the details."
+// FailSeeLogs says "For details, choose Settings › Diagnostics › Save logs."
 // in the language the app shows.
 func FailSeeLogs() string {
 	return Catalog.Say("FailSeeLogs", nil)
 }
 
-// FailSeeLogs says "Settings › About and updates › Save logs has the details."
+// FailSeeLogs says "For details, choose Settings › Diagnostics › Save logs."
 // in the language of msgs.
 func (msgs Messages) FailSeeLogs() string {
 	return Catalog.Format(msgs.locale, "FailSeeLogs", nil)
@@ -6670,13 +6685,13 @@ func (msgs Messages) VMBootingAndroid() string {
 	return Catalog.Format(msgs.locale, "VMBootingAndroid", nil)
 }
 
-// PhoneTagline says "Use this phone with AndroFuse on your Windows PC"
+// PhoneTagline says "Connect this phone to AndroFuse on your Windows PC."
 // in the language the app shows.
 func PhoneTagline() string {
 	return Catalog.Say("PhoneTagline", nil)
 }
 
-// PhoneTagline says "Use this phone with AndroFuse on your Windows PC"
+// PhoneTagline says "Connect this phone to AndroFuse on your Windows PC."
 // in the language of msgs.
 func (msgs Messages) PhoneTagline() string {
 	return Catalog.Format(msgs.locale, "PhoneTagline", nil)
@@ -7042,13 +7057,13 @@ func (msgs Messages) AppsLoadFailed() string {
 	return Catalog.Format(msgs.locale, "AppsLoadFailed", nil)
 }
 
-// NetworkPairConnect says "Pair & connect"
+// NetworkPairConnect says "Pair and connect"
 // in the language the app shows.
 func NetworkPairConnect() string {
 	return Catalog.Say("NetworkPairConnect", nil)
 }
 
-// NetworkPairConnect says "Pair & connect"
+// NetworkPairConnect says "Pair and connect"
 // in the language of msgs.
 func (msgs Messages) NetworkPairConnect() string {
 	return Catalog.Format(msgs.locale, "NetworkPairConnect", nil)
@@ -8206,25 +8221,25 @@ func (msgs Messages) NetThisDevice() string {
 	return Catalog.Format(msgs.locale, "NetThisDevice", nil)
 }
 
-// NetNodeIDLabel says "Unified NodeID"
+// NetNodeIDLabel says "Node ID"
 // in the language the app shows.
 func NetNodeIDLabel() string {
 	return Catalog.Say("NetNodeIDLabel", nil)
 }
 
-// NetNodeIDLabel says "Unified NodeID"
+// NetNodeIDLabel says "Node ID"
 // in the language of msgs.
 func (msgs Messages) NetNodeIDLabel() string {
 	return Catalog.Format(msgs.locale, "NetNodeIDLabel", nil)
 }
 
-// NetNodeIDSub says "Shared 4x4 device ID used across EasyTier MyGo, Tailscale, and AndroFuse networks."
+// NetNodeIDSub says "This device uses the same node ID across its networks."
 // in the language the app shows.
 func NetNodeIDSub() string {
 	return Catalog.Say("NetNodeIDSub", nil)
 }
 
-// NetNodeIDSub says "Shared 4x4 device ID used across EasyTier MyGo, Tailscale, and AndroFuse networks."
+// NetNodeIDSub says "This device uses the same node ID across its networks."
 // in the language of msgs.
 func (msgs Messages) NetNodeIDSub() string {
 	return Catalog.Format(msgs.locale, "NetNodeIDSub", nil)
@@ -8266,37 +8281,37 @@ func (msgs Messages) NetAssistantToggle() string {
 	return Catalog.Format(msgs.locale, "NetAssistantToggle", nil)
 }
 
-// NetAssistantToggleSub says "Reuse EasyTier MyGo's shared EasyTier and Tailscale networks without running duplicate P2P tunnels."
+// NetAssistantToggleSub says "Use shared EasyTier and Tailscale connections without joining twice."
 // in the language the app shows.
 func NetAssistantToggleSub() string {
 	return Catalog.Say("NetAssistantToggleSub", nil)
 }
 
-// NetAssistantToggleSub says "Reuse EasyTier MyGo's shared EasyTier and Tailscale networks without running duplicate P2P tunnels."
+// NetAssistantToggleSub says "Use shared EasyTier and Tailscale connections without joining twice."
 // in the language of msgs.
 func (msgs Messages) NetAssistantToggleSub() string {
 	return Catalog.Format(msgs.locale, "NetAssistantToggleSub", nil)
 }
 
-// NetAssistantConnected says "Connected · {n} shared networks"
+// NetAssistantConnected says "{n, plural, one{Connected · 1 shared network} other{Connected · {n} shared networks}}"
 // in the language the app shows.
 func NetAssistantConnected(n int) string {
 	return Catalog.Say("NetAssistantConnected", map[string]any{"n": n})
 }
 
-// NetAssistantConnected says "Connected · {n} shared networks"
+// NetAssistantConnected says "{n, plural, one{Connected · 1 shared network} other{Connected · {n} shared networks}}"
 // in the language of msgs.
 func (msgs Messages) NetAssistantConnected(n int) string {
 	return Catalog.Format(msgs.locale, "NetAssistantConnected", map[string]any{"n": n})
 }
 
-// NetAssistantConnectedIdle says "Connected · no active networks"
+// NetAssistantConnectedIdle says "Connected · no shared networks"
 // in the language the app shows.
 func NetAssistantConnectedIdle() string {
 	return Catalog.Say("NetAssistantConnectedIdle", nil)
 }
 
-// NetAssistantConnectedIdle says "Connected · no active networks"
+// NetAssistantConnectedIdle says "Connected · no shared networks"
 // in the language of msgs.
 func (msgs Messages) NetAssistantConnectedIdle() string {
 	return Catalog.Format(msgs.locale, "NetAssistantConnectedIdle", nil)
@@ -8314,13 +8329,13 @@ func (msgs Messages) NetAssistantStandalone() string {
 	return Catalog.Format(msgs.locale, "NetAssistantStandalone", nil)
 }
 
-// NetAssistantStandaloneSub says "EasyTier MyGo is not running. Using built-in EasyTier and direct LAN."
+// NetAssistantStandaloneSub says "App Network Assistant wasn’t detected. You can still use built-in networks and direct LAN connections."
 // in the language the app shows.
 func NetAssistantStandaloneSub() string {
 	return Catalog.Say("NetAssistantStandaloneSub", nil)
 }
 
-// NetAssistantStandaloneSub says "EasyTier MyGo is not running. Using built-in EasyTier and direct LAN."
+// NetAssistantStandaloneSub says "App Network Assistant wasn’t detected. You can still use built-in networks and direct LAN connections."
 // in the language of msgs.
 func (msgs Messages) NetAssistantStandaloneSub() string {
 	return Catalog.Format(msgs.locale, "NetAssistantStandaloneSub", nil)
@@ -8338,37 +8353,37 @@ func (msgs Messages) NetAssistantOff() string {
 	return Catalog.Format(msgs.locale, "NetAssistantOff", nil)
 }
 
-// NetAssistantNonVPN says "Non-VPN coexistence mode"
+// NetAssistantNonVPN says "You can keep using your current VPN."
 // in the language the app shows.
 func NetAssistantNonVPN() string {
 	return Catalog.Say("NetAssistantNonVPN", nil)
 }
 
-// NetAssistantNonVPN says "Non-VPN coexistence mode"
+// NetAssistantNonVPN says "You can keep using your current VPN."
 // in the language of msgs.
 func (msgs Messages) NetAssistantNonVPN() string {
 	return Catalog.Format(msgs.locale, "NetAssistantNonVPN", nil)
 }
 
-// NetAssistantNonVPNSub says "Routing over EasyTier MyGo userspace hub without occupying Android's VPN slot."
+// NetAssistantNonVPNSub says "The Assistant handles these connections for AndroFuse."
 // in the language the app shows.
 func NetAssistantNonVPNSub() string {
 	return Catalog.Say("NetAssistantNonVPNSub", nil)
 }
 
-// NetAssistantNonVPNSub says "Routing over EasyTier MyGo userspace hub without occupying Android's VPN slot."
+// NetAssistantNonVPNSub says "The Assistant handles these connections for AndroFuse."
 // in the language of msgs.
 func (msgs Messages) NetAssistantNonVPNSub() string {
 	return Catalog.Format(msgs.locale, "NetAssistantNonVPNSub", nil)
 }
 
-// NetAssistantUserspaceSub says "Routing via EasyTier MyGo userspace SOCKS5 bridge."
+// NetAssistantUserspaceSub says "Shared networks are available through the Assistant."
 // in the language the app shows.
 func NetAssistantUserspaceSub() string {
 	return Catalog.Say("NetAssistantUserspaceSub", nil)
 }
 
-// NetAssistantUserspaceSub says "Routing via EasyTier MyGo userspace SOCKS5 bridge."
+// NetAssistantUserspaceSub says "Shared networks are available through the Assistant."
 // in the language of msgs.
 func (msgs Messages) NetAssistantUserspaceSub() string {
 	return Catalog.Format(msgs.locale, "NetAssistantUserspaceSub", nil)
@@ -8386,37 +8401,37 @@ func (msgs Messages) NetAssistantSharedTitle() string {
 	return Catalog.Format(msgs.locale, "NetAssistantSharedTitle", nil)
 }
 
-// NetAssistantSharedNone says "No active shared networks reported by EasyTier MyGo."
+// NetAssistantSharedNone says "There are no active shared networks."
 // in the language the app shows.
 func NetAssistantSharedNone() string {
 	return Catalog.Say("NetAssistantSharedNone", nil)
 }
 
-// NetAssistantSharedNone says "No active shared networks reported by EasyTier MyGo."
+// NetAssistantSharedNone says "There are no active shared networks."
 // in the language of msgs.
 func (msgs Messages) NetAssistantSharedNone() string {
 	return Catalog.Format(msgs.locale, "NetAssistantSharedNone", nil)
 }
 
-// NetAssistantSharedMeta says "{kind} · {addr} · {peers} peers"
+// NetAssistantSharedMeta says "{kind} · {addr} · {peers, plural, one{1 peer} other{{peers} peers}}"
 // in the language the app shows.
 func NetAssistantSharedMeta(kind string, addr string, peers int) string {
 	return Catalog.Say("NetAssistantSharedMeta", map[string]any{"kind": kind, "addr": addr, "peers": peers})
 }
 
-// NetAssistantSharedMeta says "{kind} · {addr} · {peers} peers"
+// NetAssistantSharedMeta says "{kind} · {addr} · {peers, plural, one{1 peer} other{{peers} peers}}"
 // in the language of msgs.
 func (msgs Messages) NetAssistantSharedMeta(kind string, addr string, peers int) string {
 	return Catalog.Format(msgs.locale, "NetAssistantSharedMeta", map[string]any{"kind": kind, "addr": addr, "peers": peers})
 }
 
-// NetAssistantSharedMetaNoAddr says "{kind} · {peers} peers"
+// NetAssistantSharedMetaNoAddr says "{kind} · {peers, plural, one{1 peer} other{{peers} peers}}"
 // in the language the app shows.
 func NetAssistantSharedMetaNoAddr(kind string, peers int) string {
 	return Catalog.Say("NetAssistantSharedMetaNoAddr", map[string]any{"kind": kind, "peers": peers})
 }
 
-// NetAssistantSharedMetaNoAddr says "{kind} · {peers} peers"
+// NetAssistantSharedMetaNoAddr says "{kind} · {peers, plural, one{1 peer} other{{peers} peers}}"
 // in the language of msgs.
 func (msgs Messages) NetAssistantSharedMetaNoAddr(kind string, peers int) string {
 	return Catalog.Format(msgs.locale, "NetAssistantSharedMetaNoAddr", map[string]any{"kind": kind, "peers": peers})
@@ -8458,13 +8473,13 @@ func (msgs Messages) NetDirectLANTitle() string {
 	return Catalog.Format(msgs.locale, "NetDirectLANTitle", nil)
 }
 
-// NetDirectLANSub says "Filtered against proxy Fake-IP TUNs, cellular CGNAT, and internal sentinel addresses."
+// NetDirectLANSub says "Addresses available for a direct connection on this local network."
 // in the language the app shows.
 func NetDirectLANSub() string {
 	return Catalog.Say("NetDirectLANSub", nil)
 }
 
-// NetDirectLANSub says "Filtered against proxy Fake-IP TUNs, cellular CGNAT, and internal sentinel addresses."
+// NetDirectLANSub says "Addresses available for a direct connection on this local network."
 // in the language of msgs.
 func (msgs Messages) NetDirectLANSub() string {
 	return Catalog.Format(msgs.locale, "NetDirectLANSub", nil)
@@ -8530,13 +8545,13 @@ func (msgs Messages) NavLayoutLabel() string {
 	return Catalog.Format(msgs.locale, "NavLayoutLabel", nil)
 }
 
-// NavLayoutSub says "Choose a left sidebar or a compact top bar for navigation and active streams."
+// NavLayoutSub says "Show the sidebar or use tabs at the top."
 // in the language the app shows.
 func NavLayoutSub() string {
 	return Catalog.Say("NavLayoutSub", nil)
 }
 
-// NavLayoutSub says "Choose a left sidebar or a compact top bar for navigation and active streams."
+// NavLayoutSub says "Show the sidebar or use tabs at the top."
 // in the language of msgs.
 func (msgs Messages) NavLayoutSub() string {
 	return Catalog.Format(msgs.locale, "NavLayoutSub", nil)
@@ -8554,25 +8569,25 @@ func (msgs Messages) NavLayoutSidebar() string {
 	return Catalog.Format(msgs.locale, "NavLayoutSidebar", nil)
 }
 
-// NavLayoutTop says "Top bar"
+// NavLayoutTop says "Top tabs"
 // in the language the app shows.
 func NavLayoutTop() string {
 	return Catalog.Say("NavLayoutTop", nil)
 }
 
-// NavLayoutTop says "Top bar"
+// NavLayoutTop says "Top tabs"
 // in the language of msgs.
 func (msgs Messages) NavLayoutTop() string {
 	return Catalog.Format(msgs.locale, "NavLayoutTop", nil)
 }
 
-// NavSwitchTopBar says "Switch to top bar"
+// NavSwitchTopBar says "Switch to top tabs"
 // in the language the app shows.
 func NavSwitchTopBar() string {
 	return Catalog.Say("NavSwitchTopBar", nil)
 }
 
-// NavSwitchTopBar says "Switch to top bar"
+// NavSwitchTopBar says "Switch to top tabs"
 // in the language of msgs.
 func (msgs Messages) NavSwitchTopBar() string {
 	return Catalog.Format(msgs.locale, "NavSwitchTopBar", nil)
@@ -8792,4 +8807,628 @@ func TopTabsOverflow() string {
 // in the language of msgs.
 func (msgs Messages) TopTabsOverflow() string {
 	return Catalog.Format(msgs.locale, "TopTabsOverflow", nil)
+}
+
+// WindowClose says "Close window"
+// in the language the app shows.
+func WindowClose() string {
+	return Catalog.Say("WindowClose", nil)
+}
+
+// WindowClose says "Close window"
+// in the language of msgs.
+func (msgs Messages) WindowClose() string {
+	return Catalog.Format(msgs.locale, "WindowClose", nil)
+}
+
+// CloseSettings says "Close settings"
+// in the language the app shows.
+func CloseSettings() string {
+	return Catalog.Say("CloseSettings", nil)
+}
+
+// CloseSettings says "Close settings"
+// in the language of msgs.
+func (msgs Messages) CloseSettings() string {
+	return Catalog.Format(msgs.locale, "CloseSettings", nil)
+}
+
+// AppearanceSystemHint says "Using system appearance. Switch to light."
+// in the language the app shows.
+func AppearanceSystemHint() string {
+	return Catalog.Say("AppearanceSystemHint", nil)
+}
+
+// AppearanceSystemHint says "Using system appearance. Switch to light."
+// in the language of msgs.
+func (msgs Messages) AppearanceSystemHint() string {
+	return Catalog.Format(msgs.locale, "AppearanceSystemHint", nil)
+}
+
+// AppearanceLightHint says "Using light mode. Switch to dark."
+// in the language the app shows.
+func AppearanceLightHint() string {
+	return Catalog.Say("AppearanceLightHint", nil)
+}
+
+// AppearanceLightHint says "Using light mode. Switch to dark."
+// in the language of msgs.
+func (msgs Messages) AppearanceLightHint() string {
+	return Catalog.Format(msgs.locale, "AppearanceLightHint", nil)
+}
+
+// AppearanceDarkHint says "Using dark mode. Use system appearance."
+// in the language the app shows.
+func AppearanceDarkHint() string {
+	return Catalog.Say("AppearanceDarkHint", nil)
+}
+
+// AppearanceDarkHint says "Using dark mode. Use system appearance."
+// in the language of msgs.
+func (msgs Messages) AppearanceDarkHint() string {
+	return Catalog.Format(msgs.locale, "AppearanceDarkHint", nil)
+}
+
+// PrefSystemLanguage says "Use system language"
+// in the language the app shows.
+func PrefSystemLanguage() string {
+	return Catalog.Say("PrefSystemLanguage", nil)
+}
+
+// PrefSystemLanguage says "Use system language"
+// in the language of msgs.
+func (msgs Messages) PrefSystemLanguage() string {
+	return Catalog.Format(msgs.locale, "PrefSystemLanguage", nil)
+}
+
+// SetNoMatches says "No matching settings. Try another word."
+// in the language the app shows.
+func SetNoMatches() string {
+	return Catalog.Say("SetNoMatches", nil)
+}
+
+// SetNoMatches says "No matching settings. Try another word."
+// in the language of msgs.
+func (msgs Messages) SetNoMatches() string {
+	return Catalog.Format(msgs.locale, "SetNoMatches", nil)
+}
+
+// SettingsDiagnostics says "Diagnostics"
+// in the language the app shows.
+func SettingsDiagnostics() string {
+	return Catalog.Say("SettingsDiagnostics", nil)
+}
+
+// SettingsDiagnostics says "Diagnostics"
+// in the language of msgs.
+func (msgs Messages) SettingsDiagnostics() string {
+	return Catalog.Format(msgs.locale, "SettingsDiagnostics", nil)
+}
+
+// DiagnosticsIntro says "Check this computer and save a copy of the logs."
+// in the language the app shows.
+func DiagnosticsIntro() string {
+	return Catalog.Say("DiagnosticsIntro", nil)
+}
+
+// DiagnosticsIntro says "Check this computer and save a copy of the logs."
+// in the language of msgs.
+func (msgs Messages) DiagnosticsIntro() string {
+	return Catalog.Format(msgs.locale, "DiagnosticsIntro", nil)
+}
+
+// SearchKeys says "↑ ↓ Select · Enter Open · Esc Close"
+// in the language the app shows.
+func SearchKeys() string {
+	return Catalog.Say("SearchKeys", nil)
+}
+
+// SearchKeys says "↑ ↓ Select · Enter Open · Esc Close"
+// in the language of msgs.
+func (msgs Messages) SearchKeys() string {
+	return Catalog.Format(msgs.locale, "SearchKeys", nil)
+}
+
+// AlertsOff says "Notification sync is off for this session."
+// in the language the app shows.
+func AlertsOff() string {
+	return Catalog.Say("AlertsOff", nil)
+}
+
+// AlertsOff says "Notification sync is off for this session."
+// in the language of msgs.
+func (msgs Messages) AlertsOff() string {
+	return Catalog.Format(msgs.locale, "AlertsOff", nil)
+}
+
+// AlertsEmpty says "No notifications to show."
+// in the language the app shows.
+func AlertsEmpty() string {
+	return Catalog.Say("AlertsEmpty", nil)
+}
+
+// AlertsEmpty says "No notifications to show."
+// in the language of msgs.
+func (msgs Messages) AlertsEmpty() string {
+	return Catalog.Format(msgs.locale, "AlertsEmpty", nil)
+}
+
+// AlertsPermission says "Allow notifications and replies in the Companion on your phone."
+// in the language the app shows.
+func AlertsPermission() string {
+	return Catalog.Say("AlertsPermission", nil)
+}
+
+// AlertsPermission says "Allow notifications and replies in the Companion on your phone."
+// in the language of msgs.
+func (msgs Messages) AlertsPermission() string {
+	return Catalog.Format(msgs.locale, "AlertsPermission", nil)
+}
+
+// ClipEmpty says "No clipboard history for this phone."
+// in the language the app shows.
+func ClipEmpty() string {
+	return Catalog.Say("ClipEmpty", nil)
+}
+
+// ClipEmpty says "No clipboard history for this phone."
+// in the language of msgs.
+func (msgs Messages) ClipEmpty() string {
+	return Catalog.Format(msgs.locale, "ClipEmpty", nil)
+}
+
+// ClipBlank says "Copy some text on this computer first."
+// in the language the app shows.
+func ClipBlank() string {
+	return Catalog.Say("ClipBlank", nil)
+}
+
+// ClipBlank says "Copy some text on this computer first."
+// in the language of msgs.
+func (msgs Messages) ClipBlank() string {
+	return Catalog.Format(msgs.locale, "ClipBlank", nil)
+}
+
+// CloseSession says "Close session"
+// in the language the app shows.
+func CloseSession() string {
+	return Catalog.Say("CloseSession", nil)
+}
+
+// CloseSession says "Close session"
+// in the language of msgs.
+func (msgs Messages) CloseSession() string {
+	return Catalog.Format(msgs.locale, "CloseSession", nil)
+}
+
+// UpdateUnknown says "Updates haven’t been checked yet."
+// in the language the app shows.
+func UpdateUnknown() string {
+	return Catalog.Say("UpdateUnknown", nil)
+}
+
+// UpdateUnknown says "Updates haven’t been checked yet."
+// in the language of msgs.
+func (msgs Messages) UpdateUnknown() string {
+	return Catalog.Format(msgs.locale, "UpdateUnknown", nil)
+}
+
+// UpdateFailed says "Couldn’t check for updates. Check your connection and try again."
+// in the language the app shows.
+func UpdateFailed() string {
+	return Catalog.Say("UpdateFailed", nil)
+}
+
+// UpdateFailed says "Couldn’t check for updates. Check your connection and try again."
+// in the language of msgs.
+func (msgs Messages) UpdateFailed() string {
+	return Catalog.Format(msgs.locale, "UpdateFailed", nil)
+}
+
+// InstallFailed says "Couldn’t install the update. Close any open sessions and try again."
+// in the language the app shows.
+func InstallFailed() string {
+	return Catalog.Say("InstallFailed", nil)
+}
+
+// InstallFailed says "Couldn’t install the update. Close any open sessions and try again."
+// in the language of msgs.
+func (msgs Messages) InstallFailed() string {
+	return Catalog.Format(msgs.locale, "InstallFailed", nil)
+}
+
+// LogSaveFailed says "Couldn’t save the logs. Choose another folder and try again."
+// in the language the app shows.
+func LogSaveFailed() string {
+	return Catalog.Say("LogSaveFailed", nil)
+}
+
+// LogSaveFailed says "Couldn’t save the logs. Choose another folder and try again."
+// in the language of msgs.
+func (msgs Messages) LogSaveFailed() string {
+	return Catalog.Format(msgs.locale, "LogSaveFailed", nil)
+}
+
+// NetworkSaveFailed says "Couldn’t protect the network secret. The network was not saved."
+// in the language the app shows.
+func NetworkSaveFailed() string {
+	return Catalog.Say("NetworkSaveFailed", nil)
+}
+
+// NetworkSaveFailed says "Couldn’t protect the network secret. The network was not saved."
+// in the language of msgs.
+func (msgs Messages) NetworkSaveFailed() string {
+	return Catalog.Format(msgs.locale, "NetworkSaveFailed", nil)
+}
+
+// VMDeleteTitle says "Delete Android from this computer?"
+// in the language the app shows.
+func VMDeleteTitle() string {
+	return Catalog.Say("VMDeleteTitle", nil)
+}
+
+// VMDeleteTitle says "Delete Android from this computer?"
+// in the language of msgs.
+func (msgs Messages) VMDeleteTitle() string {
+	return Catalog.Format(msgs.locale, "VMDeleteTitle", nil)
+}
+
+// VMDeleteBody says "This stops the virtual machine and deletes its apps and data. Downloading Android again won’t restore them."
+// in the language the app shows.
+func VMDeleteBody() string {
+	return Catalog.Say("VMDeleteBody", nil)
+}
+
+// VMDeleteBody says "This stops the virtual machine and deletes its apps and data. Downloading Android again won’t restore them."
+// in the language of msgs.
+func (msgs Messages) VMDeleteBody() string {
+	return Catalog.Format(msgs.locale, "VMDeleteBody", nil)
+}
+
+// PhoneWaiting says "Open AndroFuse on your computer to pair this phone."
+// in the language the app shows.
+func PhoneWaiting() string {
+	return Catalog.Say("PhoneWaiting", nil)
+}
+
+// PhoneWaiting says "Open AndroFuse on your computer to pair this phone."
+// in the language of msgs.
+func (msgs Messages) PhoneWaiting() string {
+	return Catalog.Format(msgs.locale, "PhoneWaiting", nil)
+}
+
+// PhoneConnections says "Connection details"
+// in the language the app shows.
+func PhoneConnections() string {
+	return Catalog.Say("PhoneConnections", nil)
+}
+
+// PhoneConnections says "Connection details"
+// in the language of msgs.
+func (msgs Messages) PhoneConnections() string {
+	return Catalog.Format(msgs.locale, "PhoneConnections", nil)
+}
+
+// NetRouteFailed says "Couldn’t connect. Check the network settings and try again."
+// in the language the app shows.
+func NetRouteFailed() string {
+	return Catalog.Say("NetRouteFailed", nil)
+}
+
+// NetRouteFailed says "Couldn’t connect. Check the network settings and try again."
+// in the language of msgs.
+func (msgs Messages) NetRouteFailed() string {
+	return Catalog.Format(msgs.locale, "NetRouteFailed", nil)
+}
+
+// PairChannel says "Pairing requests"
+// in the language the app shows.
+func PairChannel() string {
+	return Catalog.Say("PairChannel", nil)
+}
+
+// PairChannel says "Pairing requests"
+// in the language of msgs.
+func (msgs Messages) PairChannel() string {
+	return Catalog.Format(msgs.locale, "PairChannel", nil)
+}
+
+// StandbyChannel says "AndroFuse standby"
+// in the language the app shows.
+func StandbyChannel() string {
+	return Catalog.Say("StandbyChannel", nil)
+}
+
+// StandbyChannel says "AndroFuse standby"
+// in the language of msgs.
+func (msgs Messages) StandbyChannel() string {
+	return Catalog.Format(msgs.locale, "StandbyChannel", nil)
+}
+
+// PhoneServiceIssue says "The Companion needs attention. Check its notification and battery settings."
+// in the language the app shows.
+func PhoneServiceIssue() string {
+	return Catalog.Say("PhoneServiceIssue", nil)
+}
+
+// PhoneServiceIssue says "The Companion needs attention. Check its notification and battery settings."
+// in the language of msgs.
+func (msgs Messages) PhoneServiceIssue() string {
+	return Catalog.Format(msgs.locale, "PhoneServiceIssue", nil)
+}
+
+// PhoneActive says "A computer is using this phone."
+// in the language the app shows.
+func PhoneActive() string {
+	return Catalog.Say("PhoneActive", nil)
+}
+
+// PhoneActive says "A computer is using this phone."
+// in the language of msgs.
+func (msgs Messages) PhoneActive() string {
+	return Catalog.Format(msgs.locale, "PhoneActive", nil)
+}
+
+// NoOnlinePhones says "No phones online"
+// in the language the app shows.
+func NoOnlinePhones() string {
+	return Catalog.Say("NoOnlinePhones", nil)
+}
+
+// NoOnlinePhones says "No phones online"
+// in the language of msgs.
+func (msgs Messages) NoOnlinePhones() string {
+	return Catalog.Format(msgs.locale, "NoOnlinePhones", nil)
+}
+
+// ShowRemembered says "Choose All to see your saved phones."
+// in the language the app shows.
+func ShowRemembered() string {
+	return Catalog.Say("ShowRemembered", nil)
+}
+
+// ShowRemembered says "Choose All to see your saved phones."
+// in the language of msgs.
+func (msgs Messages) ShowRemembered() string {
+	return Catalog.Format(msgs.locale, "ShowRemembered", nil)
+}
+
+// PhoneForgetTitle says "Forget {name}?"
+// in the language the app shows.
+func PhoneForgetTitle(name string) string {
+	return Catalog.Say("PhoneForgetTitle", map[string]any{"name": name})
+}
+
+// PhoneForgetTitle says "Forget {name}?"
+// in the language of msgs.
+func (msgs Messages) PhoneForgetTitle(name string) string {
+	return Catalog.Format(msgs.locale, "PhoneForgetTitle", map[string]any{"name": name})
+}
+
+// PhoneForgetBody says "This computer will need to pair again to use the Companion."
+// in the language the app shows.
+func PhoneForgetBody() string {
+	return Catalog.Say("PhoneForgetBody", nil)
+}
+
+// PhoneForgetBody says "This computer will need to pair again to use the Companion."
+// in the language of msgs.
+func (msgs Messages) PhoneForgetBody() string {
+	return Catalog.Format(msgs.locale, "PhoneForgetBody", nil)
+}
+
+// ActivityPermission says "Permission changed"
+// in the language the app shows.
+func ActivityPermission() string {
+	return Catalog.Say("ActivityPermission", nil)
+}
+
+// ActivityPermission says "Permission changed"
+// in the language of msgs.
+func (msgs Messages) ActivityPermission() string {
+	return Catalog.Format(msgs.locale, "ActivityPermission", nil)
+}
+
+// ActivityComputer says "Paired with a computer"
+// in the language the app shows.
+func ActivityComputer() string {
+	return Catalog.Say("ActivityComputer", nil)
+}
+
+// ActivityComputer says "Paired with a computer"
+// in the language of msgs.
+func (msgs Messages) ActivityComputer() string {
+	return Catalog.Format(msgs.locale, "ActivityComputer", nil)
+}
+
+// ActivityForgot says "Computer removed"
+// in the language the app shows.
+func ActivityForgot() string {
+	return Catalog.Say("ActivityForgot", nil)
+}
+
+// ActivityForgot says "Computer removed"
+// in the language of msgs.
+func (msgs Messages) ActivityForgot() string {
+	return Catalog.Format(msgs.locale, "ActivityForgot", nil)
+}
+
+// ActivityKey says "Pairing key renewed"
+// in the language the app shows.
+func ActivityKey() string {
+	return Catalog.Say("ActivityKey", nil)
+}
+
+// ActivityKey says "Pairing key renewed"
+// in the language of msgs.
+func (msgs Messages) ActivityKey() string {
+	return Catalog.Format(msgs.locale, "ActivityKey", nil)
+}
+
+// ActivityScreenOff says "Screen-off access setup"
+// in the language the app shows.
+func ActivityScreenOff() string {
+	return Catalog.Say("ActivityScreenOff", nil)
+}
+
+// ActivityScreenOff says "Screen-off access setup"
+// in the language of msgs.
+func (msgs Messages) ActivityScreenOff() string {
+	return Catalog.Format(msgs.locale, "ActivityScreenOff", nil)
+}
+
+// ActivityGuard says "Checked for unused displays"
+// in the language the app shows.
+func ActivityGuard() string {
+	return Catalog.Say("ActivityGuard", nil)
+}
+
+// ActivityGuard says "Checked for unused displays"
+// in the language of msgs.
+func (msgs Messages) ActivityGuard() string {
+	return Catalog.Format(msgs.locale, "ActivityGuard", nil)
+}
+
+// ActivityFile says "File received"
+// in the language the app shows.
+func ActivityFile() string {
+	return Catalog.Say("ActivityFile", nil)
+}
+
+// ActivityFile says "File received"
+// in the language of msgs.
+func (msgs Messages) ActivityFile() string {
+	return Catalog.Format(msgs.locale, "ActivityFile", nil)
+}
+
+// ActivityNotification says "Notification reply submitted"
+// in the language the app shows.
+func ActivityNotification() string {
+	return Catalog.Say("ActivityNotification", nil)
+}
+
+// ActivityNotification says "Notification reply submitted"
+// in the language of msgs.
+func (msgs Messages) ActivityNotification() string {
+	return Catalog.Format(msgs.locale, "ActivityNotification", nil)
+}
+
+// ActivityClipboard says "Clipboard synchronized"
+// in the language the app shows.
+func ActivityClipboard() string {
+	return Catalog.Say("ActivityClipboard", nil)
+}
+
+// ActivityClipboard says "Clipboard synchronized"
+// in the language of msgs.
+func (msgs Messages) ActivityClipboard() string {
+	return Catalog.Format(msgs.locale, "ActivityClipboard", nil)
+}
+
+// ActivityPairDecline says "Pairing not completed"
+// in the language the app shows.
+func ActivityPairDecline() string {
+	return Catalog.Say("ActivityPairDecline", nil)
+}
+
+// ActivityPairDecline says "Pairing not completed"
+// in the language of msgs.
+func (msgs Messages) ActivityPairDecline() string {
+	return Catalog.Format(msgs.locale, "ActivityPairDecline", nil)
+}
+
+// ActivityNetwork says "Network connection changed"
+// in the language the app shows.
+func ActivityNetwork() string {
+	return Catalog.Say("ActivityNetwork", nil)
+}
+
+// ActivityNetwork says "Network connection changed"
+// in the language of msgs.
+func (msgs Messages) ActivityNetwork() string {
+	return Catalog.Format(msgs.locale, "ActivityNetwork", nil)
+}
+
+// ActivityDebugOff says "Wireless debugging turned off"
+// in the language the app shows.
+func ActivityDebugOff() string {
+	return Catalog.Say("ActivityDebugOff", nil)
+}
+
+// ActivityDebugOff says "Wireless debugging turned off"
+// in the language of msgs.
+func (msgs Messages) ActivityDebugOff() string {
+	return Catalog.Format(msgs.locale, "ActivityDebugOff", nil)
+}
+
+// ActivitySession says "Screen sharing started"
+// in the language the app shows.
+func ActivitySession() string {
+	return Catalog.Say("ActivitySession", nil)
+}
+
+// ActivitySession says "Screen sharing started"
+// in the language of msgs.
+func (msgs Messages) ActivitySession() string {
+	return Catalog.Format(msgs.locale, "ActivitySession", nil)
+}
+
+// ActivityLink says "Enhanced mode connection checked"
+// in the language the app shows.
+func ActivityLink() string {
+	return Catalog.Say("ActivityLink", nil)
+}
+
+// ActivityLink says "Enhanced mode connection checked"
+// in the language of msgs.
+func (msgs Messages) ActivityLink() string {
+	return Catalog.Format(msgs.locale, "ActivityLink", nil)
+}
+
+// ActivityMedia says "Media received"
+// in the language the app shows.
+func ActivityMedia() string {
+	return Catalog.Say("ActivityMedia", nil)
+}
+
+// ActivityMedia says "Media received"
+// in the language of msgs.
+func (msgs Messages) ActivityMedia() string {
+	return Catalog.Format(msgs.locale, "ActivityMedia", nil)
+}
+
+// RecordingFailed says "Couldn’t save the recording. Check the video folder and available space."
+// in the language the app shows.
+func RecordingFailed() string {
+	return Catalog.Say("RecordingFailed", nil)
+}
+
+// RecordingFailed says "Couldn’t save the recording. Check the video folder and available space."
+// in the language of msgs.
+func (msgs Messages) RecordingFailed() string {
+	return Catalog.Format(msgs.locale, "RecordingFailed", nil)
+}
+
+// ClipSend says "Send to phone"
+// in the language the app shows.
+func ClipSend() string {
+	return Catalog.Say("ClipSend", nil)
+}
+
+// ClipSend says "Send to phone"
+// in the language of msgs.
+func (msgs Messages) ClipSend() string {
+	return Catalog.Format(msgs.locale, "ClipSend", nil)
+}
+
+// NoConnection says "The phone is offline. Reconnect before sending files."
+// in the language the app shows.
+func NoConnection() string {
+	return Catalog.Say("NoConnection", nil)
+}
+
+// NoConnection says "The phone is offline. Reconnect before sending files."
+// in the language of msgs.
+func (msgs Messages) NoConnection() string {
+	return Catalog.Format(msgs.locale, "NoConnection", nil)
 }

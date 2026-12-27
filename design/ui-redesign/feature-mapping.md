@@ -51,8 +51,8 @@
 | 窗口双向剪贴板、设备菜单和托盘发送 | 高频 | 剪贴板、窗口更多、托盘和搜索。默认不读取真实剪贴板 | `OnDeviceClipboard`、`SyncClipboardToDevice` 有窗口同步路径，伴侣 `OnClipboard` 当前只记审计。历史列表是提案 |
 | 通知授权、查看、标记、打开来源和回复 | 提案 | 通知页与计数，打开来源应用或模拟回复；保护敏感正文 | `OnNotificationReply` 当前只记审计，未验证系统送达。正式客户端不得提前报成功 |
 | 继续手机前台应用 | 上下文 | 跨设备协同 → 接力，或全局搜索 | `ContinueCompanionApp`。实际前台包识别及跨设备任务还原需单独验证 |
-| 语言、外观、登录启动、仅托盘、关闭行为 | 普通 | 设置 → 常规。登录未开启时仅托盘选项禁用 | `Language`、`Theme`、`OpenAtLogin`、`TrayOnLogin`、`CloseQuits`。`TrayToldOnce` 为内部标记 |
-| 镜像、桌面与应用的默认打开位置 | 普通 | 常规 → 窗口，新增位置记忆和最近使用 | `StreamsInWindow`、`AppsInWindow`，原型默认应用独立打开 |
+| 语言、外观、登录启动、仅托盘、关闭行为 | 普通 | 设置 → 常规。跟随系统、英语、简体中文、繁体中文和日语共用下拉框 | `Language`、`Theme`、`OpenAtLogin`、`TrayOnLogin`、`CloseQuits`。`TrayToldOnce` 为内部标记 |
+| 镜像、桌面与应用的默认打开位置 | 普通 | 手机与画面 → 打开位置 | `StreamsInWindow`、`AppsInWindow`，原型默认应用独立打开 |
 | 尺寸上限、最大帧率、格式、声音 | 普通 / 高级 | 画面与声音提供自动、流畅、清晰、自定义。高级设置直达同一组详细参数 | `MaxSize`、`MaxFPS`、`Codec`、`MuteSound`，预设为提案 |
 | USB 接续、首次安装提示 | 普通 | 跨设备协同 → 手机 | `NoUSBHandoff`、`NoCompanionOffer` 仍为反向持久化字段 |
 | 默认前后摄、电脑麦克风上行、虚拟摄像头 | 普通 | 画面与声音 → 音频与摄像头，权限不足时禁用上行 | `FrontCamera`、`StartCompanionMicUplink`。虚拟摄像头组件维持未安装标记 |
@@ -61,8 +61,8 @@
 | 新手机加入、允许直连、监听端口、优先低延迟、尝试 P2P、引擎 | 高级 | 远程连接 → 连接偏好，端口和引擎仅在详细设置出现 | `MeshPrefs.PairNetwork`、`Accept`、`NoDirect`、`LatencyFirst`，旧单网配置自动迁移 |
 | 本机 Android 的下载、进度、启停、错误、占用与删除 | 高级 | 我的设备 → 在本机运行 Android 或设置 → 高级设置，托盘保留启停入口 | `ProvisionVM`、`StartVM`、`StopVM`、`DeleteManagedVM`。下载与删除仅模拟 |
 | 本地助手、地址与时限、免询问范围、逐次批准、审计、急停 | 开发者 / 诊断 | 安全与隐私，开启后才显示白名单。侧栏、托盘与面板提供急停 | `EnableMCP`、`AssistantAllow`、`EmergencyStopMCP`。仅查看状态、诊断、打开应用三项。原型不生成凭据或监听地址 |
-| 日志脱敏、版本、源码、许可、检查更新、签名、自动安装 | 普通 / 诊断 | 关于与诊断 → 更新。保留每天检查、空闲或凌晨安装；安全页说明脱敏 | `NoDailyCheck`、`AutoInstall`。更新按钮只演示操作流程 |
-| 自检、处理器、硬解、连接工具下载或重试、Miracast 状态、日志、目录和版本细节 | 诊断 | 关于与诊断 → 本机环境、技术详情，故障恢复保留在相关任务旁 | `probe.go`、`SaveLogs`、`InstallADB`。Miracast 保持停用，无启动入口 |
+| 日志脱敏、版本、源码、许可、检查更新、签名、自动安装 | 普通 / 诊断 | 关于与更新。保留每天检查、空闲或凌晨安装；安全页说明脱敏 | `NoDailyCheck`、`AutoInstall`。更新按钮只演示操作流程 |
+| 自检、处理器、硬解、连接工具下载或重试、Miracast 状态、日志、目录和版本细节 | 诊断 | 诊断 → 本机、技术详情，故障恢复保留在相关任务旁 | `probe.go`、`SaveLogs`、`InstallADB`。Miracast 保持停用，无启动入口 |
 | 托盘状态、设备、连接、打开应用、截图、断开、网络、虚拟机、窗口、设置、退出 | 高频 / 上下文 | 单击为新增快捷面板，双击显示主窗口，右击保留菜单和子菜单。可用更新在关于页 | `tray.go:trayItems`、`phoneTrayItems`，原生更新提示和网络操作沿用已有入口 |
 | 伴侣首页、服务、待机、电池、增强协同、无线调试、权限、指纹与活动 | 手机端系统 | 手机保留首页、权限、安全三页。桌面设备详情给出权限摘要和模拟授权，不能远程批准自己 | `internal/androidhost/view.go`。手机语言、通知设置、指纹复制、离开网络、移除电脑和系统电池设置仍归手机 |
 

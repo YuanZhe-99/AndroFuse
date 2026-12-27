@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/YuanZhe-99/MyGo-UI/chrome"
+	"github.com/YuanZhe-99/MyGo-UI/forms"
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -24,6 +26,17 @@ func (a *App) view() {
 		return
 	}
 	c := ui.Current()
+	desktopThemes(c)
+	a.mu.Lock()
+	a.toastContext = c
+	a.mu.Unlock()
+	ui.OnCleanup(func() {
+		a.mu.Lock()
+		if a.toastContext == c {
+			a.toastContext = nil
+		}
+		a.mu.Unlock()
+	})
 	rev := a.views.mount()
 	scrolls := reactive.ScrollRegistry{}
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.toggleSearch)
@@ -34,34 +47,56 @@ func (a *App) view() {
 		}
 	})
 	c.Root().Style(style.Background(func() style.Color { rev.Get(); return tok().canvas }))
-	sidebar := func(rail bool) { a.sidebar(rail, rev, scrolls) }
-	chrome.DesktopShell(chrome.Shell{
-		Margin: paneMargin,
-		Layout: func() chrome.Layout {
-			rev.Get()
-			return a.effectiveNavLayout(c.Size().Get().Width)
-		},
-		Sidebar: func() { sidebar(false) },
-		Rail:    func() { sidebar(true) },
-		TopTabs: func() { a.topTabs(rev, scrolls) },
-		Page: func() {
-			ui.Dynamic(func() { rev.Get(); a.noticeCards(tok()) })
-			type destination struct {
-				page    string
-				split   *paneSplit
-				topTabs bool
-			}
-			ui.DynamicOn(func() destination {
+	ui.DynamicOn(func() string { rev.Get(); return i18n.Locale() }, func(string) {
+		sidebar := func(rail bool) { a.sidebar(rail, rev, scrolls) }
+		chrome.DesktopShell(chrome.Shell{
+			Margin: paneMargin,
+			Layout: func() chrome.Layout {
+				rev.Get()
+				return a.effectiveNavLayout(c.Size().Get().Width)
+			},
+			Sidebar: func() { sidebar(false) },
+			Rail:    func() { sidebar(true) },
+			TopTabs: func() { a.topTabs(rev, scrolls) },
+			Page: func() {
+				ui.Dynamic(func() {
+					rev.Get()
+					if !a.isTopTabs() && chrome.OwnWindowButtons {
+						ui.Column().Style(style.Width(style.Fill), style.PaddingRight(captionWidth+gap)).Children(func() { a.noticeCards(tok()) })
+					} else {
+						a.noticeCards(tok())
+					}
+				})
+				type destination struct {
+					page    string
+					split   *paneSplit
+					topTabs bool
+				}
+				ui.DynamicOn(func() destination {
+					rev.Get()
+					a.mu.Lock()
+					defer a.mu.Unlock()
+					return destination{a.page, a.split, a.prefs.NavLayout == "top"}
+				}, func(dst destination) {
+					if !a.paneArea() {
+						a.workspace(dst.page, rev, scrolls)
+					}
+				})
+			},
+		})
+		if chrome.OwnWindowButtons {
+			covered := func() bool {
 				rev.Get()
 				a.mu.Lock()
 				defer a.mu.Unlock()
-				return destination{a.page, a.split, a.prefs.NavLayout == "top"}
-			}, func(dst destination) {
-				if !a.paneArea() {
-					a.workspace(dst.page, rev, scrolls)
-				}
-			})
-		},
+				return a.settingsOpen
+			}
+			ui.Row().Key("main-caption").AccessHidden(covered).IgnoreInput(covered).Style(style.Position(style.Absolute), style.Align(style.Center),
+				style.Top(func() float32 { rev.Get(); y, _ := a.captionPosition(); return y }),
+				style.Right(func() float32 { rev.Get(); _, x := a.captionPosition(); return x }),
+				style.When(covered, style.Opacity(0)),
+			).Children(func() { captionButtons("caption", a.mainWindow(), false) })
+		}
 	})
 	ui.DynamicOn(func() overlayState { return a.overlayKey(rev) }, func(_ overlayState) {
 		k := tok()
@@ -190,7 +225,7 @@ func (a *App) sidebar(rail bool, rev *ui.Signal[uint64], scrolls reactive.Scroll
 		// Tier 4: Fixed footer (Network status pill, Settings, Quick Search, optional MCP stop).
 		ui.Dynamic(func() {
 			rev.Get()
-			a.sidebarFoot(tok(), rail)
+			a.sidebarFoot(tok(), rail, rev)
 		})
 	})
 }
@@ -249,7 +284,7 @@ func (a *App) railPhoneBadge(k tokens, p launcherPhone) {
 		glyph = iconVM
 	}
 	btn := ui.ButtonBase().Key("rail-phone").Label(L.NavSwitchPhone()).Tooltip(p.name+" · "+p.route).Style(
-		style.Width(touchTargetMin+4),
+		style.Width(touchTargetMin),
 		style.Height(touchTargetMin),
 		style.Radius(radiusMD),
 		style.Align(style.Center),
@@ -267,7 +302,7 @@ func (a *App) railPhoneBadge(k tokens, p launcherPhone) {
 	})
 }
 
-// topTabs renders Layout 3 (Top Bar mode, chrome.TopTabs): a 48-DIP frameless draggable bar with
+// topTabs renders Layout 3 (Top Bar mode, chrome.TopTabs): a 40-DIP frameless draggable bar with
 // My phones, grouped Current Phone Switcher + capabilities (collapsing text labels on narrow widths),
 // Active Stream Tabs strip with close/unsplit & overflow, + picker, network pill, search, theme,
 // layout toggle, Settings, and the window's single set of caption buttons.
@@ -278,7 +313,11 @@ func (a *App) topTabs(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 			rev.Get()
 			winW := ui.Current().Size().Get().Width
 			k := tok()
-			a.topBarLeft(k, winW < topBarCompactW)
+			if winW < topBarTinyW {
+				a.compactDestinations(k)
+			} else {
+				a.topBarLeft(k, winW < topBarCompactW)
+			}
 			a.topBarStreams(k, winW)
 		})
 		a.plusButton("top-plus", rev, scrolls)
@@ -286,13 +325,35 @@ func (a *App) topTabs(rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
 		ui.Dynamic(func() {
 			rev.Get()
 			winW := ui.Current().Size().Get().Width
-			dark := ui.Current().Theme().Dark
-			a.topBarRight(tok(), winW < topBarCompactW, dark)
+			a.topBarRight(tok(), winW < topBarCompactW, winW < topBarTinyW, rev)
 		})
 		a.windowButtons()
 	})
 }
 
+// compactDestinations preserves all capability tabs and the phone switcher on short title bars.
+func (a *App) compactDestinations(k tokens) {
+	a.mu.Lock()
+	page := a.page
+	a.mu.Unlock()
+	if p, ok := a.currentSelectedPhone(); ok {
+		a.railPhoneBadge(k, p)
+	}
+	for _, item := range navigation() {
+		on := page == item.id || item.id == pageHome && isAppsPage(page)
+		if !on && page != pageSplit && !strings.HasPrefix(page, panePrefix) {
+			continue
+		}
+		iconBtn("top-destinations", item.icon, item.name, true).PopoverMenuButton(func(m *ui.Menu) {
+			for _, d := range navigation() {
+				m.Item(d.name).Checked(page == d.id || d.id == pageHome && isAppsPage(page)).OnClick(func() { a.choosePage(d.id) })
+			}
+		})
+		break
+	}
+}
+
+// topBarLeft keeps phone identity next to its capabilities.
 func (a *App) topBarLeft(k tokens, compact bool) {
 	a.mu.Lock()
 	page := a.page
@@ -348,10 +409,14 @@ func (a *App) topBarLeft(k tokens, compact bool) {
 			if !compact && p.online && p.batteryPct >= 0 {
 				label += " " + strconv.Itoa(p.batteryPct) + "%"
 			}
+			phoneWidth := float32(196)
+			if compact {
+				phoneWidth = topPhoneCompactW
+			}
 			swBtn := ui.ButtonBase().Key("top-phone-choice").Label(L.NavSwitchPhone()).Tooltip(p.name+" · "+p.route).Style(
 				style.Height(28),
 				style.Padding(0, 8),
-				style.MaxWidth(196),
+				style.MaxWidth(phoneWidth),
 				style.Radius(radiusSM),
 				style.Hover(style.Background(k.brandSoft)),
 			)
@@ -469,7 +534,7 @@ func (a *App) topBarStreams(k tokens, winW float32) {
 			selected: page == panePrefix+sw.spec.ID,
 			icon:     func() { a.sessionIcon(sw, 16) },
 			onClose:  sw.Close,
-			closeTip: L.PaneClose(),
+			closeTip: L.CloseSession(),
 		})
 	}
 	if len(tabs) == 0 && len(popped) == 0 {
@@ -478,15 +543,23 @@ func (a *App) topBarStreams(k tokens, winW float32) {
 
 	maxVisible := 3
 	switch {
-	case winW < 780:
+	case winW < 920:
 		maxVisible = 0
-	case winW < 1020:
+	case winW < 1350:
 		maxVisible = 1
-	case winW < 1260:
+	case winW < 1540:
 		maxVisible = 2
 	}
 	visible := tabs
 	var overflow []streamTab
+	if len(tabs) > maxVisible && maxVisible > 0 {
+		for i, tab := range tabs {
+			if tab.selected && i >= maxVisible {
+				tabs[i], tabs[maxVisible-1] = tabs[maxVisible-1], tabs[i]
+				break
+			}
+		}
+	}
 	if len(tabs) > maxVisible {
 		visible = tabs[:maxVisible]
 		overflow = tabs[maxVisible:]
@@ -561,30 +634,35 @@ func (a *App) topBarStreams(k tokens, winW float32) {
 	})
 }
 
-func (a *App) topBarRight(k tokens, compact, dark bool) {
+func (a *App) topBarRight(k tokens, compact, tiny bool, rev *ui.Signal[uint64]) {
 	dot, words := a.networkSummary(k)
 	ui.Row().Key("top-right").Style(style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-		nb := ui.ButtonBase().Key("top-net").Label(L.NetSidebar(words)).Tooltip(L.SettingsNetwork()).Style(
-			style.Height(28), style.Padding(0, 8), style.Radius(pillRadius),
-			style.Hover(style.Background(style.Palette.SurfaceHover)), style.NoShrink(true),
-		)
-		nb.Children(func() {
-			ui.Row().Style(style.Height(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-				statusDot(dot)
-				if !compact {
-					ui.Text(words).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true))
-				}
+		if !tiny {
+			nb := ui.ButtonBase().Key("top-net").Label(L.NetSidebar(words)).Tooltip(L.SettingsNetwork()).Style(
+				style.Height(28), style.Padding(0, 8), style.Radius(pillRadius),
+				style.Hover(style.Background(style.Palette.SurfaceHover)), style.NoShrink(true),
+			)
+			nb.Children(func() {
+				ui.Row().Style(style.Height(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
+					statusDot(dot)
+					if !compact {
+						ui.Text(words).Style(style.FontSize(sizeSmall), style.TextColor(k.text2), style.SingleLine(true))
+					}
+				})
 			})
-		})
-		nb.OnClick(func() { a.openSettings(setNetwork) })
+			nb.OnClick(func() { a.openSettings(setNetwork) })
+		}
 
 		iconBtn("top-search", iconSearch, L.SearchOpen(), false).OnClick(a.toggleSearch)
-		glyph, next := iconMoon, "dark"
-		if dark {
-			glyph, next = iconSun, "light"
+		if tiny {
+			iconBtn("top-more", iconSidebar, L.PaneMore(), false).PopoverMenuButton(func(m *ui.Menu) {
+				m.Item(L.NavSwitchSidebar()).OnClick(func() { a.setNavLayout("sidebar") })
+				m.Item(L.NetSidebar(words)).OnClick(func() { a.openSettings(setNetwork) })
+			})
+		} else {
+			iconBtn("top-layout-side", iconSidebar, L.NavSwitchSidebar(), false).OnClick(func() { a.setNavLayout("sidebar") })
 		}
-		iconBtn("top-theme", glyph, L.SettingsAppearance(), false).OnClick(func() { a.setTheme(next) })
-		iconBtn("top-layout-side", iconSidebar, L.NavSwitchSidebar(), false).OnClick(func() { a.setNavLayout("sidebar") })
+		preferenceAppearance("top-theme", func() string { rev.Get(); return a.ThemePref() }, a.setTheme)
 		iconBtn("top-settings", iconSettings, L.NavSettings(), false).OnClick(func() { a.openSettings("") })
 		a.mu.Lock()
 		mcpOn := a.mcpStatus.Enabled
@@ -592,9 +670,7 @@ func (a *App) topBarRight(k tokens, compact, dark bool) {
 		if mcpOn {
 			iconBtn("top-stop", iconStop, L.TrayStopAssistant(), false).OnClick(a.EmergencyStopMCP)
 		}
-		if runtime.GOOS == "windows" {
-			ui.Box().Style(style.Width(1), style.Height(20), style.Background(style.Palette.Border), style.Margin(0, 4), style.NoShrink(true))
-		}
+
 	})
 }
 
@@ -631,10 +707,10 @@ func (a *App) plusButton(key string, rev *ui.Signal[uint64], scrolls reactive.Sc
 
 // navRow is one sidebar entry: an icon (or avatar), a title and a muted word after it.
 func (a *App) navRow(k tokens, key string, rail, selected bool, icon func(), title, sub string, onClick func()) {
-	b := ui.ButtonBase().Key(key).Style(style.Radius(radiusMD)).Label(title).Tooltip(title)
+	b := ui.ButtonBase().Key(key).Selected(selected).Style(style.Radius(radiusMD)).Label(title).Tooltip(title)
 	if rail {
 
-		b.Style(style.Width(touchTargetMin+4), style.Height(touchTargetMin), style.Align(style.Center), style.Justify(style.Center))
+		b.Style(style.Width(touchTargetMin), style.Height(touchTargetMin), style.Align(style.Center), style.Justify(style.Center))
 	} else {
 
 		b.Style(style.Width(style.Fill), style.Height(touchTargetMin), style.Padding(0, 12))
@@ -643,7 +719,7 @@ func (a *App) navRow(k tokens, key string, rail, selected bool, icon func(), tit
 	switch {
 	case selected:
 
-		b.Style(style.Background(k.brandSoft))
+		b.Style(style.Background(k.brandSoft), style.Checked(style.Background(k.brandSoft), style.TextColor(style.Palette.Text)))
 	default:
 		b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 	}
@@ -659,7 +735,7 @@ func (a *App) navRow(k tokens, key string, rail, selected bool, icon func(), tit
 				ui.Text(title).Style(style.FontSize(sizeBody), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				if sub != "" {
 
-					ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true), style.NoShrink(true))
+					ui.Text(sub).Style(style.FontSize(sizeSmall), style.TextColor(k.text3), style.SingleLine(true), style.MaxWidth(topPhoneCompactW), style.Ellipsis("…"), style.NoShrink(true))
 				}
 			}
 		})
@@ -788,7 +864,7 @@ func (a *App) sessionIcon(s *SessionWindow, size float32) {
 
 // sidebarFoot holds the networks' state (opens Settings › Network), Settings, quick search
 // (Ctrl+K), and the optional local assistant emergency stop.
-func (a *App) sidebarFoot(k tokens, rail bool) {
+func (a *App) sidebarFoot(k tokens, rail bool, rev *ui.Signal[uint64]) {
 	dot, words := a.networkSummary(k)
 	footAlign := style.Stretch
 	if rail {
@@ -798,12 +874,13 @@ func (a *App) sidebarFoot(k tokens, rail bool) {
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.Palette.Border), style.Margin(4, 0))
 		if rail {
 			nb := ui.ButtonBase().Key("side-net").Label(L.NetSidebar(words)).Tooltip(L.NetSidebar(words)).Style(
-				style.Width(touchTargetMin+4), style.Height(32), style.Radius(radiusMD),
+				style.Width(touchTargetMin), style.Height(32), style.Radius(radiusMD),
 				style.Align(style.Center), style.Justify(style.Center),
 				style.Hover(style.Background(style.Palette.SurfaceHover)),
 			)
 			nb.Children(func() { statusDot(dot) })
 			nb.OnClick(func() { a.openSettings(setNetwork) })
+			preferenceAppearance("rail-theme", func() string { rev.Get(); return a.ThemePref() }, a.setTheme)
 			a.navRow(k, "side-settings", true, false, func() { ui.Icon(iconSettings).Style(style.Width(18), style.Height(18)) }, L.NavSettings(), "", func() { a.openSettings("") })
 		} else {
 			b := ui.ButtonBase().Key("side-net").Style(style.Width(style.Fill), style.Height(32), style.Padding(0, 10), style.Radius(radiusMD)).Label(L.NetSidebar(words)).Tooltip(L.SettingsNetwork())
@@ -821,6 +898,7 @@ func (a *App) sidebarFoot(k tokens, rail bool) {
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 					a.navRow(k, "side-settings", false, false, func() { ui.Icon(iconSettings).Style(style.Width(18), style.Height(18)) }, L.NavSettings(), "", func() { a.openSettings("") })
 				})
+				preferenceAppearance("side-theme", func() string { rev.Get(); return a.ThemePref() }, a.setTheme)
 				iconBtn("side-search", iconSearch, L.SearchOpen(), false).OnClick(a.toggleSearch)
 			})
 		}
@@ -879,9 +957,10 @@ func (a *App) setTheme(theme string) {
 	a.mu.Lock()
 	a.prefs.Theme = theme
 	a.savePrefs()
-	a.syncControlIndices()
+
 	a.mu.Unlock()
 	ApplyTheme(theme)
+	a.refreshViews()
 }
 
 // choosePage follows a sidebar choice: a session in its own window comes forward, anything else
@@ -899,34 +978,27 @@ func (a *App) choosePage(id string) {
 	a.refreshViews()
 }
 
-// iconBtn is a 32-DIP icon button with a tooltip; on draws it in the accent's tint.
+// iconBtn supplies the shared tool button with a localized name and optional current state.
 func iconBtn(key string, icon *ui.SVG, tip string, on bool) ui.Element {
-	k := tok()
-	b := ui.ButtonBase().Key(key).Style(style.Width(iconButton), style.Height(iconButton), style.NoShrink(true), style.Radius(radiusSM), style.Align(style.Center), style.Justify(style.Center)).Label(tip).Tooltip(tip)
-	fg := k.text2
-
-	switch {
-	case on:
-
-		b.Style(style.Background(k.brandSoft))
-		fg = k.brandSoftText
-	default:
-		b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+	if on {
+		return forms.IconButton(key, tip, icon, nil, nil).Style(style.Background(style.Palette.SurfaceHover)).Selected(true)
 	}
-	b.Children(func() {
-
-		ui.Icon(icon).Style(style.Width(18), style.Height(18), style.TextColor(fg))
-	})
-	return b
+	return forms.IconButton(key, tip, icon, nil, nil)
 }
 
-// windowButtons draws minimize, maximize and close for the frameless main window, at the end of
-// the top-right pane's header (Kyokai: the system's would sit half outside the pane).
-func (a *App) windowButtons() {
-	if runtime.GOOS != "windows" {
-		return
+// captionPosition anchors both caption layers independently of notices and split-pane contents.
+func (a *App) captionPosition() (top, right float32) {
+	if a.isTopTabs() {
+		return (topBarH - winButtonH) / 2, captionInset
 	}
-	drawWindowButtons(a.mainWindow())
+	return paneMargin + (paneHeaderH-winButtonH)/2, paneMargin + captionInset
+}
+
+// windowButtons reserves header space for the one main-window caption above the shell.
+func (a *App) windowButtons() {
+	if chrome.OwnWindowButtons {
+		ui.Box().Style(style.Width(captionWidth), style.NoShrink(true))
+	}
 }
 
 // noticeCards are the cards above the panes for what waits on the user: a pairing to confirm on

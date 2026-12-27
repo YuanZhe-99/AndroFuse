@@ -128,6 +128,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
             "startStandby" -> {
                 val intent = Intent(ctx, AndroFuseStandbyService::class.java)
+                    .putExtra("channel", args.getString("channel"))
                     .putExtra("title", args.optString("title", "AndroFuse"))
                     .putExtra("text", args.optString("text", ""))
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
@@ -355,7 +356,11 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 }.apply { isDaemon = true; start() }
             }
             "showPairNotification" -> {
-                showPairNotification(ctx, args.optString("title", "AndroFuse"), args.optString("body", ""))
+                showPairNotification(ctx, args.optString("title", "AndroFuse"), args.optString("body", ""), args.getString("channel"))
+                reply.success(true)
+            }
+            "notificationLanguage" -> {
+                updateNotificationLanguage(ctx, args)
                 reply.success(true)
             }
             "cancelPairNotification" -> {
@@ -653,11 +658,40 @@ class AndroFusePowerPlugin : MyGoPlugin {
         }
     }
 
-    private fun showPairNotification(ctx: Context, title: String, body: String) {
+    // Update existing channel names and visible notices without starting a service or creating a request.
+    private fun updateNotificationLanguage(ctx: Context, args: JSONObject) {
+        if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_PAIR) == null) {
+        for ((id, key) in listOf(CHANNEL_PAIR to "pairChannel", AndroFuseStandbyService.CHANNEL to "standbyChannel")) {
+            val channel = nm.getNotificationChannel(id) ?: continue
+            if (channel.name != args.getString(key)) {
+                channel.name = args.getString(key)
+                nm.createNotificationChannel(channel)
+            }
+        }
+        try {
+            for (active in nm.activeNotifications) {
+                val original = active.notification
+                val pair = original.channelId == CHANNEL_PAIR && active.id == NOTIFICATION_ID_PAIR
+                if (!pair && (original.channelId != AndroFuseStandbyService.CHANNEL || !AndroFuseStandbyService.running)) continue
+                val title = args.getString(if (pair) "pairTitle" else "standbyTitle")
+                val text = args.getString(if (pair) "pairText" else "standbyText")
+                if (text.isEmpty()) continue
+                val updated = Notification.Builder.recoverBuilder(ctx, original)
+                    .setOnlyAlertOnce(true).setContentTitle(title).setContentText(text)
+                if (pair) updated.setStyle(Notification.BigTextStyle().bigText(text))
+                nm.notify(active.id, updated.build())
+            }
+        } catch (_: SecurityException) {
+            // Notification access may be revoked while the settings screen is open.
+        }
+    }
+
+    private fun showPairNotification(ctx: Context, title: String, body: String, channel: String) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL_PAIR)?.name != channel) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_PAIR, "Pairing requests", NotificationManager.IMPORTANCE_HIGH)
+                NotificationChannel(CHANNEL_PAIR, channel, NotificationManager.IMPORTANCE_HIGH)
                     .apply { enableVibration(true) })
         }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, CHANNEL_PAIR)
@@ -685,7 +719,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
 class AndroFuseStandbyService : Service() {
     companion object {
         @Volatile var running = false
-        private const val CHANNEL = "androfuse_standby"
+        const val CHANNEL = "androfuse_standby"
         private const val NOTIFICATION_ID = 0x4146
     }
 
@@ -693,9 +727,10 @@ class AndroFuseStandbyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+        val channel = intent?.getStringExtra("channel") ?: "AndroFuse"
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL)?.name != channel) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "AndroFuse standby", NotificationManager.IMPORTANCE_MIN)
+                NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_MIN)
                     .apply { setShowBadge(false) })
         }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)

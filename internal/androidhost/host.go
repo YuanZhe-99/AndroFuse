@@ -135,7 +135,7 @@ type Host struct {
 	cancelSrv            context.CancelFunc
 	running              bool
 	lastErr              string
-	audit                []string
+	audit                []auditEntry
 	beaconInput          string
 	receiveBytes         int64
 	network              string // default network kind from the Android NetworkCallback
@@ -160,13 +160,11 @@ type Host struct {
 	// renaming is the paired computer whose Rename editor is open, and renameText its text (UI
 	// thread only).
 	renaming, renameText string
-	// langIndex is the language control's choice (-1 until first drawn), and getLang/setLang reach
-	// the app's saved language (SetLanguageHooks).
-	langIndex     int
-	getLang       func() string
-	setLang       func(string)
-	mesh          meshRuntime
-	meshWatchDone chan struct{}
+	languageMu           sync.Mutex // serialize native notification language changes
+	getLang              func() string
+	setLang              func(string)
+	mesh                 meshRuntime
+	meshWatchDone        chan struct{}
 	// Debounce timer for rebinding EasyTier mesh when the active Android network switches (e.g. 5G <-> Wi-Fi).
 	meshRebindTimer *time.Timer
 	meshRebindDelay time.Duration
@@ -197,9 +195,9 @@ type Host struct {
 func New(stateDir string, onChange func()) *Host {
 	tok, _ := companion.GeneratePairingToken()
 	h := &Host{
-		stateDir:      stateDir,
-		onChange:      onChange,
-		langIndex:     -1,
+		stateDir: stateDir,
+		onChange: onChange,
+
 		arb:           arbitrator.New(arbitrator.Options{}),
 		lastDelegated: map[string]arbitrator.Evaluation{},
 		foreground:    true,
@@ -270,11 +268,18 @@ func (h *Host) saveConfigLocked() {
 	_ = atomicfile.WriteFile(filepath.Join(h.stateDir, "companion.json"), raw)
 }
 
-func (h *Host) appendAuditLocked(line string) {
+// auditEntry keeps diagnostic records intact and translates the summary at display time.
+type auditEntry struct {
+	stamp, detail string
+	summary       func() string
+}
+
+// appendAuditLocked appends a bounded event to the phone’s local activity history.
+func (h *Host) appendAuditLocked(summary func() string, line string) {
 	stamp := time.Now().Format("15:04:05")
-	h.audit = append(h.audit, stamp+" · "+line)
+	h.audit = append(h.audit, auditEntry{stamp, line, summary})
 	if len(h.audit) > 20 {
-		h.audit = append([]string(nil), h.audit[len(h.audit)-20:]...)
+		h.audit = append([]auditEntry(nil), h.audit[len(h.audit)-20:]...)
 	}
 }
 
@@ -386,7 +391,7 @@ func (h *Host) startServer(automatic bool) error {
 			}
 			var closeOnce sync.Once
 			h.mu.Lock()
-			h.appendAuditLocked("uid=2000 daemon opened session " + ds.SessionID)
+			h.appendAuditLocked(L.ActivitySession, "uid=2000 daemon opened session "+ds.SessionID)
 			h.mu.Unlock()
 			h.notify()
 			return companion.DaemonStream{
@@ -422,7 +427,7 @@ func (h *Host) startServer(automatic bool) error {
 			off := androidbridge.DaemonWirelessDebugOff()
 			if off {
 				h.mu.Lock()
-				h.appendAuditLocked("uid=2000 daemon turned Wireless debugging off")
+				h.appendAuditLocked(L.ActivityDebugOff, "uid=2000 daemon turned Wireless debugging off")
 				h.mu.Unlock()
 				h.notify()
 			}
@@ -454,7 +459,7 @@ func (h *Host) startServer(automatic bool) error {
 					return nil, err
 				}
 				h.mu.Lock()
-				h.appendAuditLocked("computer opened Wireless debugging pairing through the Companion")
+				h.appendAuditLocked(L.PairCodeLabel, "computer opened Wireless debugging pairing through the Companion")
 				h.mu.Unlock()
 				h.notify()
 				return &activityConn{Conn: c, release: releaseActivity}, nil
@@ -473,7 +478,7 @@ func (h *Host) startServer(automatic bool) error {
 				return nil, err
 			}
 			h.mu.Lock()
-			h.appendAuditLocked("computer opened Wireless debugging through the Companion")
+			h.appendAuditLocked(L.PhoneSectionConnection, "computer opened Wireless debugging through the Companion")
 			h.mu.Unlock()
 			h.notify()
 			return &activityConn{Conn: c, release: releaseActivity}, nil
@@ -506,7 +511,7 @@ func (h *Host) startServer(automatic bool) error {
 			}
 			h.touchActive(ctx)
 			h.mu.Lock()
-			h.appendAuditLocked(fmt.Sprintf("clipboard synced (%d chars)", len(msg.Text)))
+			h.appendAuditLocked(L.ActivityClipboard, fmt.Sprintf("clipboard synced (%d chars)", len(msg.Text)))
 			h.mu.Unlock()
 			h.notify()
 			return nil
@@ -516,7 +521,7 @@ func (h *Host) startServer(automatic bool) error {
 				return err
 			}
 			h.mu.Lock()
-			h.appendAuditLocked("notification reply submitted")
+			h.appendAuditLocked(L.ActivityNotification, "notification reply submitted")
 			h.mu.Unlock()
 			h.notify()
 			return nil
@@ -528,7 +533,7 @@ func (h *Host) startServer(automatic bool) error {
 				pkg = st.ForegroundPackage
 			}
 			h.mu.Lock()
-			h.appendAuditLocked(fmt.Sprintf("app continuity %s (%s)", req.Action, pkg))
+			h.appendAuditLocked(L.PermAppContinuity, fmt.Sprintf("app continuity %s (%s)", req.Action, pkg))
 			h.mu.Unlock()
 			h.notify()
 			return companion.AppContinuityResponse{OK: true, Package: pkg, Message: "ok"}, nil
@@ -555,7 +560,7 @@ func (h *Host) startServer(automatic bool) error {
 				return companion.FilePushResponse{}, err
 			}
 			h.receiveBytes += int64(len(data))
-			h.appendAuditLocked(fmt.Sprintf("received file (%d bytes)", len(data)))
+			h.appendAuditLocked(L.ActivityFile, fmt.Sprintf("received file (%d bytes)", len(data)))
 			h.mu.Unlock()
 			h.notify()
 			return companion.FilePushResponse{
@@ -566,7 +571,7 @@ func (h *Host) startServer(automatic bool) error {
 		},
 		OnDisplayGuard: func(_ companion.DisplayGuardRequest) (companion.DisplayGuardResponse, error) {
 			h.mu.Lock()
-			h.appendAuditLocked("display guard sweep executed")
+			h.appendAuditLocked(L.ActivityGuard, "display guard sweep executed")
 			h.mu.Unlock()
 			h.notify()
 			return companion.DisplayGuardResponse{CleanedCount: 0, Message: "virtual display check complete"}, nil
@@ -580,7 +585,7 @@ func (h *Host) startServer(automatic bool) error {
 			rawLen := len(req.DataBase64) * 3 / 4
 			h.mu.Lock()
 			h.receiveBytes += int64(rawLen)
-			h.appendAuditLocked(fmt.Sprintf("media bridge %s frame accepted", req.Kind))
+			h.appendAuditLocked(L.ActivityMedia, fmt.Sprintf("media bridge %s frame accepted", req.Kind))
 			h.mu.Unlock()
 			h.notify()
 			return companion.MediaFrameResponse{OK: true, ReceivedBytes: rawLen, Message: "accepted"}, nil
@@ -637,7 +642,7 @@ func (h *Host) startServer(automatic bool) error {
 		h.saveConfigLocked()
 	}
 	standby := h.cfg.Standby
-	h.appendAuditLocked("TLS 1.3 companion listening")
+	h.appendAuditLocked(L.PhoneServiceOn, "TLS 1.3 companion listening")
 	h.mu.Unlock()
 	h.applyStandby(standby)
 	stopNet := androidbridge.WatchNetwork(func(kind string) { h.networkChanged(ctx, kind) })
@@ -717,7 +722,7 @@ func (h *Host) retireServer(expected *companion.Server, cause error) error {
 		h.pair = nil
 	}
 	if srv != nil {
-		h.appendAuditLocked("companion server stopped")
+		h.appendAuditLocked(L.PhoneServiceOff, "companion server stopped")
 	}
 	stopNet := h.stopNetWatch
 	h.stopNetWatch = nil
@@ -988,7 +993,7 @@ func (h *Host) sendDaemonFile(req companion.DaemonFileRequest, r io.Reader) erro
 		return errors.New("the daemon received a different file")
 	}
 	h.mu.Lock()
-	h.appendAuditLocked("uid=2000 daemon received " + req.Kind)
+	h.appendAuditLocked(L.ActivityLink, "uid=2000 daemon received "+req.Kind)
 	h.mu.Unlock()
 	h.notify()
 	return nil
@@ -1031,9 +1036,9 @@ func (h *Host) observeDaemon(ctx context.Context, st androidbridge.DaemonStatus)
 	h.daemonFDVerified = nextFD
 	verifyNow := !sameDaemon && st.Ready
 	if verifyNow {
-		h.appendAuditLocked(fmt.Sprintf("uid=2000 daemon attached (pid=%d, trusted_display=%v)", st.PID, st.HasTrustedDisplay))
+		h.appendAuditLocked(L.ActivityLink, fmt.Sprintf("uid=2000 daemon attached (pid=%d, trusted_display=%v)", st.PID, st.HasTrustedDisplay))
 	} else if wasReady && !st.Ready {
-		h.appendAuditLocked("uid=2000 daemon detached")
+		h.appendAuditLocked(L.ActivityLink, "uid=2000 daemon detached")
 	}
 	h.mu.Unlock()
 	if changed {
@@ -1051,11 +1056,11 @@ func (h *Host) observeDaemon(ctx context.Context, st androidbridge.DaemonStatus)
 			if h.daemonReady && h.daemonPID == st.PID {
 				h.daemonFDVerified = ok
 				if ok {
-					h.appendAuditLocked("uid=2000 daemon socketpair FD verified")
+					h.appendAuditLocked(L.ActivityLink, "uid=2000 daemon socketpair FD verified")
 				} else if err != nil {
-					h.appendAuditLocked("uid=2000 daemon socketpair FD failed: " + err.Error())
+					h.appendAuditLocked(L.ActivityLink, "uid=2000 daemon socketpair FD failed: "+err.Error())
 				} else {
-					h.appendAuditLocked("uid=2000 daemon socketpair FD rejected")
+					h.appendAuditLocked(L.ActivityLink, "uid=2000 daemon socketpair FD rejected")
 				}
 			}
 			h.mu.Unlock()
@@ -1065,6 +1070,24 @@ func (h *Host) observeDaemon(ctx context.Context, st androidbridge.DaemonStatus)
 			}
 			h.notify()
 		}()
+	}
+}
+
+// permissionActivity translates a past permission decision without storing any shared content.
+func permissionActivity(name string, enabled bool) func() string {
+	title := map[string]func() string{
+		"telemetry": L.PermTelemetry, "clipboard": L.PermClipboard, "notifications": L.PermNotifications,
+		"file_transfer": L.PermFileTransfer, "app_continuity": L.PermAppContinuity, "display_guard": L.PermDisplayGuard,
+		"adb_beacon": L.PermADBBeacon, "media_bridge": L.PermMediaBridge, "screen_share": L.PermScreenShare,
+	}[name]
+	if title == nil {
+		return L.ActivityPermission
+	}
+	return func() string {
+		if enabled {
+			return L.AuditAllowed(title())
+		}
+		return L.AuditDenied(title())
 	}
 }
 
@@ -1095,7 +1118,7 @@ func (h *Host) SetPermission(name string, enabled bool) {
 			h.cfg.RevokeWindows = true
 		}
 	}
-	h.appendAuditLocked(fmt.Sprintf("permission %s=%v", name, enabled))
+	h.appendAuditLocked(permissionActivity(name, enabled), fmt.Sprintf("permission %s=%v", name, enabled))
 	srv := h.srv
 	h.saveConfigLocked()
 	h.mu.Unlock()
@@ -1128,7 +1151,7 @@ func (h *Host) SetStandby(on bool) {
 	h.cfg.Standby = on
 	h.updateGraceLocked()
 	running := h.running
-	h.appendAuditLocked(fmt.Sprintf("background standby=%v", on))
+	h.appendAuditLocked(L.StandbyTitle, fmt.Sprintf("background standby=%v", on))
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	if running {
@@ -1165,7 +1188,7 @@ func (h *Host) RotateToken() (string, error) {
 	}
 	h.mu.Lock()
 	h.cfg.Token = tok
-	h.appendAuditLocked("pairing token rotated")
+	h.appendAuditLocked(L.ActivityKey, "pairing token rotated")
 	h.saveConfigLocked()
 	h.mu.Unlock()
 	h.notify()
@@ -1193,10 +1216,10 @@ func (h *Host) commitPortLocked(port int, manual bool) {
 	h.cfg.ManualADBPort = manual
 	if port > 0 {
 		h.beaconInput = strconv.Itoa(port)
-		h.appendAuditLocked(fmt.Sprintf("wireless ADB beacon port updated (%d)", port))
+		h.appendAuditLocked(L.PhoneSectionConnection, fmt.Sprintf("wireless ADB beacon port updated (%d)", port))
 	} else {
 		h.beaconInput = ""
-		h.appendAuditLocked("wireless ADB beacon cleared")
+		h.appendAuditLocked(L.PhoneSectionConnection, "wireless ADB beacon cleared")
 	}
 	h.saveConfigLocked()
 	h.mu.Unlock()
@@ -1251,7 +1274,11 @@ func (h *Host) activeWirelessADBPairPortLocked() int {
 func (h *Host) AuditLog() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]string(nil), h.audit...)
+	var lines []string
+	for _, e := range h.audit {
+		lines = append(lines, e.stamp+" · "+e.detail)
+	}
+	return lines
 }
 
 // identityFile keeps the Companion's TLS certificate and key, sealed with the Android Keystore.

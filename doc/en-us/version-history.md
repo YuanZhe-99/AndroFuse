@@ -1,5 +1,11 @@
 # Version History
 
+## v0.5.3 (2026-12-26)
+
+- Added Traditional Chinese and Japanese on desktop and in the Android companion. Choose English, Simplified Chinese, Traditional Chinese, Japanese or the system language.
+- Settings stays open on outside clicks. Search and adjust preferences in narrow windows. Device, app, file, notification and clipboard views identify the phone and its current actions.
+- Updated MyGo-UI to `v0.3.0` and MyGo-Network to `v0.3.2`. Checked Go `1.27.5`, MyGo `v1.0.0-beta.17`, MyGo-Helper `v0.1.2`, EasyTier `v2.7.2`, Rust `1.99.1` and `scrcpy-server` `v5.0.1`.
+
 ## v0.5.2 (2026-12-26)
 
 - Write leases, device state and icon caches through separate temporary files. Failed screenshots and dependency downloads remove their own partial files. Development and test builds keep line numbers with fewer dependency symbols.

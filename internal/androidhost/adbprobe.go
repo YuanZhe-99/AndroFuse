@@ -59,7 +59,7 @@ func (h *Host) observeWirelessPort(ctx context.Context, port int) {
 		}
 		h.manualProbe = false
 		h.beaconCheck = msg
-		h.appendAuditLocked(fmt.Sprintf("wireless debugging port %d checked: %s", port, [...]string{"no adb", "Wireless debugging (TLS)", "plain adb tcpip, refused"}[ans]))
+		h.appendAuditLocked(L.PhoneSectionConnection, fmt.Sprintf("wireless debugging port %d checked: %s", port, [...]string{"no adb", "Wireless debugging (TLS)", "plain adb tcpip, refused"}[ans]))
 		if ctx != nil && (ans != adb.AnswerTLS || err != nil) {
 			h.commitPortLocked(0, false)
 			return

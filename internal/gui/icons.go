@@ -30,10 +30,11 @@ var (
 	iconRefresh     = lucide(`<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>`)
 	iconShield      = lucide(`<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>`)
 
-	winMinimize = lucide(`<path d="M5 12h14"/>`)
-	winMaximize = lucide(`<rect width="14" height="14" x="5" y="5" rx="2"/>`)
-	winRestore  = lucide(`<rect width="11" height="11" x="4" y="9" rx="1.5"/><path d="M9 9V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>`)
-	winClose    = lucide(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
+	winMinimize  = lucide(`<path d="M1 12h22"/>`)
+	winMaximize  = lucide(`<rect width="21" height="21" x="1.5" y="1.5" rx="2"/>`)
+	winRestore   = lucide(`<rect x="1" y="6" width="17" height="17" rx="1.5"/><path d="M6 6V1H23V18H18"/>`)
+	captionClose = lucide(`<path d="M2 2l20 20M22 2 2 22"/>`)
+	winClose     = lucide(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
 
 	iconWifi         = lucide(`<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>`)
 	iconUsb          = lucide(`<circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.2 7.4 16 14"/><path d="m11 19 6-6"/>`)
