@@ -1,5 +1,10 @@
 # Version History
 
+## v0.5.5 (2026-12-27)
+
+- The Android Companion respects a Trusted Wi-Fi pause reported by EasyTier MyGo for the same EasyTier network. On startup, a saved network waits up to three seconds for the assistant's first status to avoid starting a duplicate engine. Explicit joins do not wait. Existing transfers can finish.
+- Updated MyGo-Network to `v0.4.0`. Checked Go `1.27.5`, MyGo `v1.0.0-beta.17`, MyGo-UI `v0.3.1`, MyGo-Helper `v0.1.2` and EasyTier `v2.7.2`, unchanged.
+
 ## v0.5.4 (2026-12-27)
 
 - Fixed unresponsive minimize, maximize, restore and close buttons when the main window first opens. Windows workspace and split panes use four-point corners. Settings retains its own rounding. Windows Snap Layouts also remain available after closing Settings.

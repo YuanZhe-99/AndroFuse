@@ -52,6 +52,7 @@ func (h *Host) SetUseAppAssistant(on bool) {
 	h.mu.Lock()
 	h.cfg.UseAppAssistant = &on
 	if !on {
+		h.finishInitialStatusLocked()
 		h.arb.Reset()
 		h.reconsiderMeshLocked()
 	}
@@ -333,6 +334,9 @@ func (h *Host) startAssistantManager() {
 	enabled := h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant
 	fg := h.foreground
 	idleGrace := h.idleGrace
+	if enabled && h.cfg.Mesh != nil && h.mesh.eval.PublicNetID == "" && (fg || h.cfg.Standby) {
+		h.mesh.firstStatus = make(chan struct{})
+	}
 	h.mu.Unlock()
 
 	mgr := bridge.NewManager(bridge.ManagerConfig{
@@ -381,6 +385,8 @@ func (h *Host) stopAssistantManager() {
 	mgr := h.bridgeMgr
 	h.bridgeMgr = nil
 	h.meshDelegated = false
+	h.mesh.policyPaused = false
+	h.finishInitialStatusLocked()
 	h.lastDelegated = map[string]arbitrator.Evaluation{}
 	h.lastAssistantSnap = mesh.AssistantSnapshot{Enabled: h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant}
 	h.mu.Unlock()
@@ -537,12 +543,23 @@ func (h *Host) updateGraceLocked() {
 	h.applyMeshLocked()
 }
 
+// finishInitialStatusLocked releases only the pending startup for this listener.
+func (h *Host) finishInitialStatusLocked() {
+	if h.mesh.firstStatus != nil {
+		close(h.mesh.firstStatus)
+		h.mesh.firstStatus = nil
+	}
+}
+
 // onBridgeManagerUpdate also rechecks registration and inbound resource changes.
 func (h *Host) onBridgeManagerUpdate(seq uint64, ms bridge.ManagerSnapshot) {
 	h.mu.Lock()
 	if seq != h.assistantSeq || !h.running {
 		h.mu.Unlock()
 		return
+	}
+	if ms.Enabled && (ms.Connected && ms.Status != nil || ms.LastError != nil || ms.Suspended) {
+		h.finishInitialStatusLocked()
 	}
 	h.reconsiderMeshLocked()
 	prevSnap := h.lastAssistantSnap
@@ -559,16 +576,39 @@ func (h *Host) onBridgeManagerUpdate(seq uint64, ms bridge.ManagerSnapshot) {
 	}
 }
 
+// trustedMeshPause recognizes a live policy hold only for the exact local mesh.
+// The hint gives no evidence of a peer, a phone route or an inbound listener.
+func trustedMeshPause(ms bridge.ManagerSnapshot, public string) bool {
+	if !ms.Enabled || !ms.Connected || ms.Status == nil || public == "" || !slices.Contains(ms.Status.Capabilities, "android.trusted_wifi") {
+		return false
+	}
+	matched := false
+	for _, n := range ms.Status.Networks {
+		if n.Kind != "easytier" || n.PublicNetID != public {
+			continue
+		}
+		if n.Connected {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
 // reconsiderMeshLocked evaluates current evidence instead of replaying a queued hub snapshot.
 func (h *Host) reconsiderMeshLocked() {
 	public := h.mesh.eval.PublicNetID
+	h.mesh.policyPaused = false
 	if public == "" || !h.running {
 		return
 	}
 	var hub *bridge.Status
 	if h.bridgeMgr != nil && (h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant) {
 		ms := h.bridgeMgr.Snapshot()
-		if phoneInboundReady(ms) {
+		h.mesh.policyPaused = trustedMeshPause(ms, public)
+		if h.mesh.policyPaused {
+			h.arb.Reset()
+		} else if phoneInboundReady(ms) {
 			hub = ms.Status
 		} else if ms.Connected && ms.Status != nil {
 			h.arb.Reset()

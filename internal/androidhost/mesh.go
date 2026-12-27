@@ -53,6 +53,8 @@ type meshRuntime struct {
 	networkRevision        uint64
 	active                 int
 	pending                bool
+	policyPaused           bool          // a matching assistant profile is held on Trusted Wi-Fi
+	firstStatus            chan struct{} // first assistant decision for a saved mesh
 	changed                chan struct{}
 }
 
@@ -128,12 +130,23 @@ func (h *Host) joinMesh(req companion.MeshJoinRequest, from string) (companion.M
 }
 
 // prepareMesh resolves only the public arbitration key for this server lifetime.
+// Give a cold-started assistant one bounded chance to report a managed pause
+// before starting a duplicate network. Explicit joins never wait here.
 func (h *Host) prepareMesh(ctx context.Context) {
 	h.mu.Lock()
 	s := h.cfg.Mesh
+	first := h.mesh.firstStatus
 	h.mu.Unlock()
 	if s == nil || ctx.Err() != nil {
 		return
+	}
+	if first != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-first:
+		case <-time.After(arbitrator.DefaultDisconnectDebounce):
+		}
 	}
 	var secret []byte
 	var err error
@@ -169,7 +182,7 @@ func (h *Host) installMeshLocked(public string) {
 
 // meshAwakeLocked includes the grace period following foreground or stream activity.
 func (h *Host) meshAwakeLocked() bool {
-	return h.running && !h.cfg.Stopped && h.network != "none" && (h.foreground || h.cfg.Standby || h.mesh.active > 0 || h.standaloneSuspend != nil)
+	return h.running && !h.cfg.Stopped && !h.mesh.policyPaused && h.network != "none" && (h.foreground || h.cfg.Standby || h.mesh.active > 0 || h.standaloneSuspend != nil)
 }
 
 // applyMeshLocked publishes a complete revision without waiting for core I/O.
@@ -195,6 +208,14 @@ func (h *Host) applyMeshLocked() {
 	if m.pending && m.active == 0 {
 		m.config++
 		m.pending = false
+	}
+	// Let a transfer pinned to this exact instance finish. A new LAN stream
+	// or a different mesh must never start a runner through the policy hold.
+	if m.policyPaused && m.active > 0 && !h.cfg.Stopped && h.network != "none" {
+		st := m.owner.Status(phoneMeshID)
+		if st.Phase == orchestrator.Running && st.Active > 0 && st.Instance.Config == m.config && st.Instance.PublicNetID == m.eval.PublicNetID {
+			return
+		}
 	}
 	h.meshDelegated = awake && m.eval.Decision == arbitrator.DelegatedToHub && !m.eval.DebouncePending
 	m.owner.Apply(m.revision, []orchestrator.Intent{{Evaluation: m.eval, Enabled: true, Suspended: !awake, Config: m.config}})

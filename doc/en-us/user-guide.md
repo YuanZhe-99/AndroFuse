@@ -93,6 +93,8 @@ Each sharing feature is off by default on the phone until enabled in the Compani
 ## 5. Cross-Network Connectivity & Android on this PC
 
 ### Connecting Across Different Networks (`Settings › Network`)
+
+If EasyTier MyGo pauses the matching network on Trusted Wi-Fi, the Companion leaves that mesh paused too. Use the router's existing routes. Incoming connections still need a route back to the phone and suitable firewall rules.
 Both Windows PCs and the Android Companion display their deterministic unified **4×4 `NodeID`** (`xxxx xxxx xxxx xxxx`, with a one-click **Copy** button) and support three complementary wireless networking channels:
 
 1. **App Network Assistant** (enabled by default). In **Settings › Network**, choose **Pair & connect** or **Connect** beside a phone on a shared EasyTier or Tailscale network. The Assistant supports system routes and userspace forwarding. A managed network can be available while its duplicate built-in instance is paused. Leaving the built-in network clears its automatic join preference.

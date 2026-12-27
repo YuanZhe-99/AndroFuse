@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
 	"github.com/YuanZhe-99/MyGo-Network/bridge"
 	"github.com/YuanZhe-99/MyGo-Network/orchestrator"
@@ -206,6 +207,79 @@ func TestMeshDrain(t *testing.T) {
 	case <-ended:
 	case <-deadline:
 		t.Fatal("no drain")
+	}
+}
+
+// TestTrustedMeshColdStart prevents even a transient standalone launch while
+// the first matching policy arrives, and permits fallback after opting out.
+func TestTrustedMeshColdStart(t *testing.T) {
+	h := New(t.TempDir(), nil)
+	h.cfg.ListenPort = 0
+	h.cfg.Standby = true
+	h.cfg.Mesh = &MeshSettings{NetworkName: "fixture"}
+	started := make(chan struct{}, 2)
+	owner := orchestrator.New(func(context.Context, orchestrator.Instance) (io.Closer, error) {
+		started <- struct{}{}
+		return make(fixtureHandle), nil
+	})
+	h.mesh.owner = owner
+	st := bridge.Status{Dataplane: bridge.DataplaneStandby, Capabilities: []string{"android.trusted_wifi"}, Networks: []bridge.NetworkStatus{{ID: "one", Kind: "easytier", PublicNetID: mesh.PublicNetID("fixture", "")}}}
+	h.SetAssistantClient(newPipeClientForTest(t, newMockPhoneBridge(st, nil)), arbitrator.Options{})
+	if err := h.StartServer(); err != nil {
+		t.Fatal(err)
+	}
+	defer h.StopServer()
+	deadline := time.After(5 * time.Second)
+	for owner.Status(phoneMeshID).Mode != orchestrator.Suspended {
+		h.mu.Lock()
+		changed := h.mesh.changed
+		h.mu.Unlock()
+		if owner.Status(phoneMeshID).Mode == orchestrator.Suspended {
+			break
+		}
+		select {
+		case <-changed:
+		case <-started:
+			t.Fatal("started a duplicate mesh before policy arrived")
+		case <-deadline:
+			t.Fatal("policy not applied")
+		}
+	}
+	if len(started) != 0 || h.MeshDelegated() {
+		t.Fatal("paused network started or marked reachable")
+	}
+	h.SetUseAppAssistant(false)
+	select {
+	case <-started:
+	case <-deadline:
+		t.Fatal("standalone mesh did not resume after opt-out")
+	}
+}
+
+// TestTrustedMeshPause requires current matching policy evidence and never infers delegation.
+func TestTrustedMeshPause(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, public                      string
+		legacy, lost, disabled, connected, want bool
+	}{
+		{name: "router", kind: "easytier", public: "fixture", want: true},
+		{name: "other mesh", kind: "easytier", public: "other"},
+		{name: "other engine", kind: "tailscale", public: "fixture"},
+		{name: "old server", kind: "easytier", public: "fixture", legacy: true},
+		{name: "stale", kind: "easytier", public: "fixture", lost: true},
+		{name: "switched off", kind: "easytier", public: "fixture", disabled: true},
+		{name: "connected", kind: "easytier", public: "fixture", connected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := bridge.Status{Networks: []bridge.NetworkStatus{{Kind: tc.kind, PublicNetID: tc.public, Connected: tc.connected}}}
+			if !tc.legacy {
+				st.Capabilities = []string{"android.trusted_wifi"}
+			}
+			ms := bridge.ManagerSnapshot{Enabled: !tc.disabled, Connected: !tc.lost, Status: &st}
+			if trustedMeshPause(ms, "fixture") != tc.want || phoneInboundReady(ms) {
+				t.Fatal("incorrect pause or unproven inbound access")
+			}
+		})
 	}
 }
 

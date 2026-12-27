@@ -72,6 +72,7 @@ Write clear, natural, idiomatic Chinese aimed at users and external developers r
 | Remembered phones | 记住的手机 | Persisted paired/known phone records in `devices.json` |
 | Reload apps | 重新获取应用 | App library action that re-fetches localized app titles and icons |
 | App Network Assistant | 应用组网助手 | EasyTier MyGo `mygo-netbridge/v1` shared overlay network service |
+| Trusted Wi-Fi | 受信任的 Wi-Fi | User-selected Wi-Fi where the assistant pauses the matching mesh |
 | NodeID | 节点 ID / NodeID | Deterministic unified 4×4 (16-hex) device identifier across MyGo-Network |
 | Managed by EasyTier MyGo | 已由组网助手接管 | Badge shown when `arbitrator` pauses a duplicate built-in EasyTier network |
 | Non-VPN coexistence | 非 VPN 共存模式 | Android userspace mode forwarding virtual streams via `ListenInbound` without occupying VPN |

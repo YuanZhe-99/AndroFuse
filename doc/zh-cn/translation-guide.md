@@ -72,6 +72,7 @@
 | Remembered phones | 记住的手机 | 持久化保存在 `devices.json` 中的已配对/已知手机记录 |
 | Reload apps | 重新获取应用 | 应用库中重新拉取本地化应用名称与高清图标的操作 |
 | App Network Assistant | 应用组网助手 | EasyTier MyGo `mygo-netbridge/v1` 共享覆盖网能力 |
+| Trusted Wi-Fi | 受信任的 Wi-Fi | 用户选定的 Wi-Fi，助手在此暂停匹配的组网网络 |
 | NodeID | 节点 ID / NodeID | 基于 MyGo-Network 派生的统一 4×4（16 位十六进制）设备标识 |
 | Managed by EasyTier MyGo | 已由组网助手接管 | `arbitrator` 自动暂停重复内置 EasyTier 网络时展示的状态徽章 |
 | Non-VPN coexistence | 非 VPN 共存模式 | Android 用户态下经 `ListenInbound` 转发虚拟流且不占用系统 VPN 槽位的运行模式 |
