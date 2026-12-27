@@ -1,11 +1,12 @@
 package androidhost
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -13,8 +14,114 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 )
+
+// statusLifetime bridges one visible desktop check with ten seconds for scheduling and transport.
+const statusLifetime = 70 * time.Second
+
+// computerConnection counts authenticated sockets for one pairing in this listener lifetime.
+// Only a successful status request can keep an otherwise idle entry until its one-shot expiry.
+type computerConnection struct {
+	sockets    int
+	lastStatus time.Time
+	expiry     *time.Timer
+}
+
+// computerConnected tracks authenticated requests, subscriptions and streams without acquiring
+// a transfer lease. The returned callback belongs only to this pairing and listener.
+func (h *Host) computerConnected(ctx context.Context, hash string) func(time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.srvCtx != ctx || ctx.Err() != nil || !slices.ContainsFunc(h.cfg.Computers, func(c PairedComputer) bool { return c.TokenHash == hash }) {
+		return func(time.Time) {}
+	}
+	if h.connections == nil {
+		h.connections = make(map[string]*computerConnection)
+	}
+	c := h.connections[hash]
+	if c == nil {
+		c = &computerConnection{}
+		h.connections[hash] = c
+		if len(h.connections) == 1 {
+			h.connectionChangedLocked()
+		}
+	}
+	if c.expiry != nil {
+		c.expiry.Stop()
+		c.expiry = nil
+	}
+	c.sockets++
+	path := h.mesh.path
+	return func(lastStatus time.Time) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.connections[hash] != c {
+			return
+		}
+		// A parallel app list or file request can be the last socket to close.
+		// Keep the newest status reply regardless of the order in which they finish.
+		if h.mesh.path == path && lastStatus.After(c.lastStatus) {
+			c.lastStatus = lastStatus
+		}
+		c.sockets--
+		if c.sockets != 0 {
+			return
+		}
+		remaining := time.Until(c.lastStatus.Add(statusLifetime))
+		if remaining <= 0 {
+			h.dropConnectionLocked(hash)
+			return
+		}
+		var timer *time.Timer
+		timer = time.AfterFunc(remaining, func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.connections[hash] == c && c.expiry == timer {
+				h.dropConnectionLocked(hash)
+			}
+		})
+		c.expiry = timer
+	}
+}
+
+// dropConnectionLocked invalidates pending close and expiry callbacks, including on re-pairing.
+func (h *Host) dropConnectionLocked(hash string) {
+	c := h.connections[hash]
+	if c == nil {
+		return
+	}
+	if c.expiry != nil {
+		c.expiry.Stop()
+	}
+	delete(h.connections, hash)
+	if len(h.connections) == 0 {
+		h.connectionChangedLocked()
+	}
+}
+
+// connectionChangedLocked updates the first/last connection indicator off the TLS request path.
+// Serialize with standby and language changes and read the latest state after taking the lock.
+func (h *Host) connectionChangedLocked() {
+	h.views.refresh()
+	if runtime.GOOS != "android" || !h.cfg.Standby || h.noticeQueued {
+		return
+	}
+	h.noticeQueued = true
+	go func() {
+		h.srvOpMu.Lock()
+		defer h.srvOpMu.Unlock()
+		h.mu.Lock()
+		h.noticeQueued = false
+		show := h.cfg.Standby && h.listenerLiveLocked()
+		h.mu.Unlock()
+		if show {
+			title, text := h.standbyNotice()
+			_ = androidbridge.SharedContent("updateStandby", map[string]string{"title": title, "text": text}, nil)
+		}
+	}()
+}
 
 // PairedComputer is one computer paired with this phone: its own id (canonical 16-hex NodeID,
 // or legacy 8-hex id upgraded in-place on next auth), its name, a local alias, the SHA-256 of
@@ -97,6 +204,7 @@ func (h *Host) issueToken(req companion.PairRequest) (string, error) {
 				alias = c.Alias // pairing again keeps the name given here
 			}
 			retired = c.TokenHash
+			h.dropConnectionLocked(retired)
 			return true
 		}
 		return false
@@ -314,6 +422,7 @@ func (h *Host) ForgetComputer(id string) {
 	h.cfg.Computers = slices.DeleteFunc(h.cfg.Computers, func(c PairedComputer) bool {
 		if c.ID == id {
 			gone = c
+			h.dropConnectionLocked(gone.TokenHash)
 			return true
 		}
 		return false

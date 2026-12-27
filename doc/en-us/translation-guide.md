@@ -63,7 +63,8 @@ Write clear, natural, idiomatic Chinese aimed at users and external developers r
 | Chromeless App Window | 无系统边框独立应用窗口 | Virtual-display app window launched with `vd_system_decorations=false` |
 | Bounded Back | 有限返回 | Single-app Back navigation that stops at the app's root screen without exiting to black |
 | Fragmented MP4 Recording | 分片 MP4 直存录屏 | Zero-reencode H.264 Annex-B muxing into fragmented `.mp4` |
-| Background Standby | 后台待机 | Minimum-importance `connectedDevice` foreground service keeping Companion reachable |
+| Background Standby | 后台待机 | Quiet `connectedDevice` foreground service keeping Companion reachable |
+| Computer connected | 电脑已连接 | An authenticated Companion session or a recent successful status check |
 | Unrestricted (battery usage) | 不受限制 | Android battery setting allowing background operation while screen is off |
 | Activity Lease | 活动租约 | Reference-counted Assistant activity or a time-limited request for Android wake and Wi-Fi locks |
 | Endpoint snapshot | 端点快照 | A replacement list of connection addresses. An explicit empty list withdraws the previous addresses. |

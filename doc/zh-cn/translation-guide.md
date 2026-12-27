@@ -63,7 +63,8 @@
 | Chromeless App Window | 无系统边框独立应用窗口 | 通过 `vd_system_decorations=false` 启动的应用窗口 |
 | Bounded Back | 有限返回 | 在应用内部正常后退、到达应用主界面时自动停住防黑屏的返回控制 |
 | Fragmented MP4 Recording | 分片 MP4 直存录屏 | 零重编码将 H.264 Annex-B 封装为分片 `.mp4` 文件 |
-| Background Standby | 后台待机 | 默认开启、保持伴侣在后台可被连接的最低打扰度 `connectedDevice` 前台服务 |
+| Background Standby | 后台待机 | 默认开启、以静默通知保持伴侣在后台可连接的 `connectedDevice` 前台服务 |
+| Computer connected | 电脑已连接 | 有已认证的伴侣会话，或电脑最近成功查询过状态 |
 | Unrestricted (battery usage) | 不受限制 | 允许应用在锁屏息屏后台持续运行的 Android 电池设置 |
 | Activity Lease | 活动租约 | 按引用计数的助手活动，或对 Android 唤醒锁与 Wi-Fi 锁的限时请求 |
 | Endpoint snapshot | 端点快照 | 整体替换的连接地址列表。显式空列表撤回原有地址。 |

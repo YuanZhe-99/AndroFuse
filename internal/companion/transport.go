@@ -84,6 +84,9 @@ type Handler struct {
 	// both nil means one shared token (the Server's own) for every computer.
 	IssueToken func(req PairRequest) (string, error)
 	CheckToken func(req AuthRequest) bool
+	// OnAuthenticated tracks a live transport by its verified token digest. The returned
+	// callback runs once on close with the last successful status reply, or zero for streams.
+	OnAuthenticated func(ownerHash string) func(lastStatus time.Time)
 }
 
 const (

@@ -3,7 +3,7 @@
 //
 // Rules it enforces:
 //  - Standby (a foreground service that keeps the Companion reachable in the background) runs only
-//    while the user has switched it on, behind a minimum-importance notification.
+//    while the user has switched it on, with one quiet connection notification.
 //  - The partial wake lock and Wi-Fi lock are an "activity lease" held only while a transfer is
 //    active; each acquire carries a hard timeout so a lost release can never drain the battery.
 //  - Network changes arrive as events (ConnectivityManager.NetworkCallback), never by polling.
@@ -167,6 +167,10 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
             "stopStandby" -> {
                 AndroFuseStandbyService.withdraw(ctx)
+                reply.success(true)
+            }
+            "updateStandby" -> {
+                AndroFuseStandbyService.updateNotice(args.getString("title"), args.getString("text"))
                 reply.success(true)
             }
             "standbyRunning" -> reply.success(AndroFuseStandbyService.running)
@@ -754,17 +758,16 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 nm.createNotificationChannel(channel)
             }
         }
+        AndroFuseStandbyService.updateNotice(args.getString("standbyTitle"), args.getString("standbyText"), args.getString("standbyChannel"))
+        val text = args.getString("pairText")
+        if (text.isEmpty()) return
         try {
             for (active in nm.activeNotifications) {
                 val original = active.notification
-                val pair = original.channelId == CHANNEL_PAIR && active.id == NOTIFICATION_ID_PAIR
-                if (!pair && (original.channelId != AndroFuseStandbyService.CHANNEL || !AndroFuseStandbyService.running)) continue
-                val title = args.getString(if (pair) "pairTitle" else "standbyTitle")
-                val text = args.getString(if (pair) "pairText" else "standbyText")
-                if (text.isEmpty()) continue
+                if (original.channelId != CHANNEL_PAIR || active.id != NOTIFICATION_ID_PAIR) continue
                 val updated = Notification.Builder.recoverBuilder(ctx, original)
-                    .setOnlyAlertOnce(true).setContentTitle(title).setContentText(text)
-                if (pair) updated.setStyle(Notification.BigTextStyle().bigText(text))
+                    .setOnlyAlertOnce(true).setContentTitle(args.getString("pairTitle")).setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text))
                 nm.notify(active.id, updated.build())
             }
         } catch (_: SecurityException) {
@@ -808,12 +811,17 @@ class AndroFuseStandbyService : Service() {
         private var confirmation: Intent? = null
         private var current: AndroFuseStandbyService? = null
         const val CHANNEL = "androfuse_standby"
-        private const val NOTIFICATION_ID = 0x4146
+        const val NOTIFICATION_ID = 0x4146
+        const val DISMISSED = "com.yuanzhe.androfuse.STANDBY_DISMISSED"
 
         /** Only the Go host with a bound listener can acknowledge this process. */
         fun confirm(ctx: Context, intent: Intent) {
             confirmation = intent
             val service = current
+            if (service != null && running) {
+                service.reconcileNotice()
+                return
+            }
             try {
                 if (service != null) service.promote() else ctx.startForegroundService(intent)
             } catch (e: RuntimeException) {
@@ -822,9 +830,27 @@ class AndroFuseStandbyService : Service() {
             }
         }
 
+        /** Refresh the stored copy even while Android hides the notification. Never start a service here. */
+        fun updateNotice(title: String, text: String, channel: String? = null) {
+            val intent = confirmation ?: return
+            if (channel != null) intent.putExtra("channel", channel)
+            val changed = intent.getStringExtra("title") != title || intent.getStringExtra("text") != text
+            intent.putExtra("title", title).putExtra("text", text)
+            current?.reconcileNotice(changed)
+        }
+
+        /** Coalesce removal signals until Android has finished clearing the notification shade. */
+        fun noticeRemoved() {
+            val service = current ?: return
+            if (!running || confirmation == null) return
+            service.main.removeCallbacks(service.restoreNotice)
+            service.main.postDelayed(service.restoreNotice, 500L)
+        }
+
         /** Clear acknowledgement before Android asynchronously destroys the service. */
         fun withdraw(ctx: Context) {
             confirmation = null
+            current?.let { it.main.removeCallbacks(it.restoreNotice) }
             current = null
             running = false
             ctx.stopService(Intent(ctx, AndroFuseStandbyService::class.java))
@@ -832,6 +858,7 @@ class AndroFuseStandbyService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val restoreNotice = Runnable { reconcileNotice() }
     private val startupTimeout = Runnable {
         if (current === this && !running) stopSelf()
     }
@@ -855,28 +882,57 @@ class AndroFuseStandbyService : Service() {
         }
     }
 
+    /** Build both the initial foreground notice and its silent in-place updates from current state. */
+    private fun notice(intent: Intent?): Notification {
+        val delete = PendingIntent.getBroadcast(this, NOTIFICATION_ID,
+            Intent(this, StandbyRecovery::class.java).setAction(DISMISSED), PendingIntent.FLAG_IMMUTABLE)
+        val builder = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(applicationInfo.icon)
+            .setContentTitle(intent?.getStringExtra("title") ?: "AndroFuse")
+            .setContentText(intent?.getStringExtra("text") ?: "")
+            .setProgress(0, 0, intent == null)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentIntent(openApp(this))
+            .setDeleteIntent(delete)
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
+    }
+
+    /** Update the existing ID only when absent or stale. User and channel blocks take precedence. */
+    private fun reconcileNotice(changed: Boolean = false) {
+        if (current !== this || !running) return
+        val intent = confirmation ?: return
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        try {
+            if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
+            if (!changed) {
+                val active = nm.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID }?.notification
+                if (active != null && active.extras.getCharSequence(Notification.EXTRA_TITLE) == intent.getStringExtra("title") &&
+                    active.extras.getCharSequence(Notification.EXTRA_TEXT) == intent.getStringExtra("text")) return
+            }
+            nm.notify(NOTIFICATION_ID, notice(intent))
+        } catch (_: SecurityException) {
+            // The user can revoke notification permission between the check and the update.
+        }
+    }
+
     /** Publish an indeterminate startup notification until the host confirms readiness. */
     private fun promote() {
         main.removeCallbacks(startupTimeout)
         val intent = confirmation
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = intent?.getStringExtra("channel") ?: nm.getNotificationChannel(CHANNEL)?.name ?: "AndroFuse"
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL)?.name != channel) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_MIN)
-                    .apply { setShowBadge(false) })
+        val existing = nm.getNotificationChannel(CHANNEL)
+        val channel = intent?.getStringExtra("channel") ?: existing?.name ?: "AndroFuse"
+        if (existing == null || existing.name != channel) {
+            nm.createNotificationChannel((existing ?: NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_LOW)
+                .apply { setShowBadge(false) }).apply { name = channel })
         }
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL)
-            else @Suppress("DEPRECATION") Notification.Builder(this)
-        val n = builder
-            .setSmallIcon(applicationInfo.icon)
-            .setContentTitle(intent?.getStringExtra("title") ?: "AndroFuse")
-            .setContentText(intent?.getStringExtra("text") ?: "")
-            .setProgress(0, 0, intent == null)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setContentIntent(openApp(this))
-            .build()
+        val n = notice(intent)
         // Android 14+ requires FOREGROUND_SERVICE_CONNECTED_DEVICE plus a connectivity permission
         // (CHANGE_NETWORK_STATE, declared in mygo-plugin.json) for this type, and may refuse a
         // background start: never let a refusal crash the Companion, just stay out of standby.
@@ -890,6 +946,7 @@ class AndroFuseStandbyService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(startupTimeout)
+        main.removeCallbacks(restoreNotice)
         if (current === this) {
             current = null
             running = false

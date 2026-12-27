@@ -87,7 +87,7 @@ type Config struct {
 	Permissions     companion.Permissions `json:"permissions"`
 	WirelessADBPort int                   `json:"wireless_adb_port,omitempty"`
 	ManualADBPort   bool                  `json:"manual_adb_port,omitempty"`
-	// Standby keeps the Companion reachable in the background through a minimum-importance
+	// Standby keeps the Companion reachable in the background through a quiet
 	// foreground service; on by default (StandbyDefault), because Samsung and other OEMs freeze a
 	// backgrounded Companion, which then stops answering and leaves its streams open.
 	Standby bool `json:"standby,omitempty"`
@@ -133,6 +133,8 @@ type Host struct {
 	cfg                  Config
 	srv                  *companion.Server
 	srvCtx               context.Context
+	connections          map[string]*computerConnection
+	noticeQueued         bool
 	cancelSrv            context.CancelFunc
 	running              bool
 	lastErr              string
@@ -147,7 +149,7 @@ type Host struct {
 	windowConsent        string // Token digest for a freshly confirmed pairing awaiting the phone service.
 	windowConsentUntil   time.Time
 	windowMu             sync.Mutex
-	tab                  string // Companion tab shown on phones (tabHome when "")
+	tab                  int    // Top-level Companion destination, retained across Activity recreation.
 	beaconCheck          string // outcome of the last wireless debugging port check
 	daemonReady          bool
 	daemonPID            int
@@ -163,7 +165,6 @@ type Host struct {
 	// renaming is the paired computer whose Rename editor is open, and renameText its text (UI
 	// thread only).
 	renaming, renameText string
-	languageMu           sync.Mutex // serialize native notification language changes
 	getLang              func() string
 	setLang              func(string)
 	mesh                 meshRuntime
@@ -642,7 +643,10 @@ func (h *Host) startServer(intent startIntent) error {
 		OnPairRequest: h.askPair,
 		IssueToken:    h.issueToken,
 		CheckToken:    h.checkToken,
-		OnMeshJoin:    h.JoinMesh,
+		OnAuthenticated: func(hash string) func(time.Time) {
+			return h.computerConnected(ctx, hash)
+		},
+		OnMeshJoin: h.JoinMesh,
 		OnMediaFrame: func(req companion.MediaFrameRequest) (companion.MediaFrameResponse, error) {
 			h.touchActive(ctx)
 			rawLen := len(req.DataBase64) * 3 / 4
@@ -782,6 +786,12 @@ func (h *Host) retireServer(expected *companion.Server, cause error) error {
 	h.srvCtx = nil
 	h.cancelSrv = nil
 	h.running = false
+	for _, c := range h.connections {
+		if c.expiry != nil {
+			c.expiry.Stop()
+		}
+	}
+	h.connections = nil
 	h.daemonReady, h.daemonTrustedDisplay, h.daemonFDVerified = false, false, false
 	h.daemonPID, h.daemonProto = 0, 0
 	h.windowConsent = ""
@@ -1254,9 +1264,21 @@ func (h *Host) SetStandby(on bool) {
 	h.notify()
 }
 
-// applyStandby starts or stops the foreground standby service, recording failures.
+// standbyNotice selects localized copy without exposing a computer name on the lock screen.
+func (h *Host) standbyNotice() (title, text string) {
+	h.mu.Lock()
+	connected := len(h.connections) != 0
+	h.mu.Unlock()
+	if connected {
+		return L.ComputerConnected(), L.StandbyConnectedText()
+	}
+	return L.StandbyNotifTitle(), L.StandbyNotifText()
+}
+
+// applyStandby starts or stops the foreground standby service under srvOpMu, recording failures.
 func (h *Host) applyStandby(on bool) {
-	if err := androidbridge.SetStandby(on, L.StandbyNotifTitle(), L.StandbyNotifText()); err != nil {
+	title, text := h.standbyNotice()
+	if err := androidbridge.SetStandby(on, title, text); err != nil {
 		h.mu.Lock()
 		h.lastErr = err.Error()
 		h.mu.Unlock()

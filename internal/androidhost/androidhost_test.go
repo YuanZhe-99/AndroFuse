@@ -91,18 +91,8 @@ func TestSharingControlsAcrossFold(t *testing.T) {
 	for _, lang := range L.Languages() {
 		i18n.SetLocaleFunc(func() string { return lang })
 		for _, dark := range []bool{false, true} {
-			var refresh func()
-			h := New(t.TempDir(), func() {
-				if refresh != nil {
-					refresh()
-				}
-			})
-			tt := ui.NewTester(func() {
-				ctx := ui.Current()
-				rev := ui.NewSignal(0)
-				refresh = func() { ctx.Post(func() { rev.Set(rev.Peek() + 1) }) }
-				ui.Dynamic(func() { rev.Get(); RenderCompanionView(h) })
-			}, 412, 920)
+			h := New(t.TempDir(), nil)
+			tt := ui.NewTester(func() { RenderCompanionView(h) }, 412, 920)
 			tt.SetDark(dark)
 			tt.Frame()
 			tt.Frame()
@@ -123,8 +113,8 @@ func TestSharingControlsAcrossFold(t *testing.T) {
 			tt.Resize(840, 1024)
 			tt.Frame()
 			tt.Frame()
-			if !tt.HasText(L.ChooseFolder()) || !tt.HasText(L.PhoneTagline()) {
-				t.Fatal("missing unfolded column")
+			if !tt.HasText(L.ChooseFolder()) || !tt.HasText(L.PhonePermsScreen()) || tt.HasText(L.PhoneTagline()) {
+				t.Fatal("unfolded permissions must own both columns")
 			}
 			h.SetPermission("file_transfer", false)
 			tt.Frame()

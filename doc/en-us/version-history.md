@@ -1,5 +1,11 @@
 # Version History
 
+## v0.5.7 (2026-12-27)
+
+- **Android navigation.** Home, Permissions and Security now share one bottom bar. The selected tab and both panes stay in sync when you fold or unfold the phone. Each page remembers its scroll position, and the bar leaves controls clear. Switching tabs no longer adds steps to Android's Back history.
+- **Connection status.** With Background standby and Android notifications enabled, one quiet notification shows when the Companion is waiting or a computer is connected. Home shows the same status. A successful short status check can keep “Computer connected” visible for up to 70 seconds without extra polling or heartbeats.
+- **Notification recovery.** If you dismiss the standby notification, AndroFuse restores the current status while standby is running. Turning off app or channel notifications hides it. A manual service stop stays in effect until you tap **Start Companion**. The status notification works independently of sharing phone notifications with Windows.
+
 ## v0.5.6 (2026-12-27)
 
 - Reduced Android freezes during resume by moving network discovery and slow Binder calls off the UI thread. After an update or process restart, the Companion can restore background standby without opening a window. It reports readiness only after the listener starts. A manual stop stays in effect until you start the service on the phone.

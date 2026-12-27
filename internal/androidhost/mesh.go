@@ -301,6 +301,14 @@ func (h *Host) networkChanged(ctx context.Context, kind string) {
 	}
 	h.mesh.networkRevision = revision
 	h.network = kind
+	if prev != "" {
+		for hash, c := range h.connections {
+			c.lastStatus = time.Time{}
+			if c.sockets == 0 {
+				h.dropConnectionLocked(hash)
+			}
+		}
+	}
 	h.mesh.path++
 	path := h.mesh.path
 	if h.mesh.owner != nil {

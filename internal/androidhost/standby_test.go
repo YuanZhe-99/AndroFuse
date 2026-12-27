@@ -11,7 +11,114 @@ import (
 	"time"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/companion"
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
+
+// TestStandbyConnectionNotice exercises the same pinned TLS path as desktop status checks.
+func TestStandbyConnectionNotice(t *testing.T) {
+	h := New(t.TempDir(), nil)
+	h.SetUseAppAssistant(false)
+	h.SetForeground(false)
+	token, err := h.issueToken(companion.PairRequest{ComputerID: "fixture-pc", ClientName: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.StartServer(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.StopServer() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	addr, pin := fmt.Sprintf("127.0.0.1:%d", h.ListenPort()), h.srv.Fingerprint()
+	if c, err := companion.Dial(ctx, addr, "fixture-invalid", pin); err == nil {
+		_ = c.Close()
+		t.Fatal("invalid token accepted")
+	}
+	if title, _ := h.standbyNotice(); title != L.StandbyNotifTitle() {
+		t.Fatal("pairing or rejected authentication counted as a connection")
+	}
+	c, err := companion.Dial(ctx, addr, token, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.GetStatus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if title, text := h.standbyNotice(); title != L.ComputerConnected() || text != L.StandbyConnectedText() {
+		t.Fatal("missing authenticated connection notice")
+	}
+	h.ForgetComputer(h.Computers()[0].ID)
+	if title, _ := h.standbyNotice(); title != L.StandbyNotifTitle() {
+		t.Fatal("forgetting a computer retained the connection notice")
+	}
+	h.StopByUser()
+	if h.Running() || len(h.connections) != 0 {
+		t.Fatal("shutdown left live computer state")
+	}
+}
+
+// TestComputerConnectionLifetime covers overlapping sessions, short checks, and replacement.
+func TestComputerConnectionLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := New("", nil)
+		h.srvCtx = t.Context()
+		h.network = "wifi"
+		pair := func(id string) string {
+			token, err := h.issueToken(companion.PairRequest{ComputerID: id, ClientName: "fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tokenHash(token)
+		}
+		check := func(want int) {
+			t.Helper()
+			synctest.Wait()
+			if len(h.connections) != want || h.streamCtx != nil || h.mesh.active != 0 {
+				t.Fatalf("got %d computers, want %d without transfer activity", len(h.connections), want)
+			}
+		}
+		a, b := pair("fixture-a"), pair("fixture-b")
+		h.computerConnected(context.Background(), a)(time.Now())
+		check(0)
+		first, second := h.computerConnected(h.srvCtx, a), h.computerConnected(h.srvCtx, a)
+		first(time.Time{})
+		time.Sleep(time.Hour)
+		check(1)
+		h.computerConnected(h.srvCtx, b)(time.Now())
+		check(2)
+		second(time.Time{})
+		check(1)
+		time.Sleep(time.Minute)
+		h.computerConnected(h.srvCtx, b)(time.Now())
+		time.Sleep(statusLifetime - time.Millisecond)
+		check(1)
+		time.Sleep(time.Millisecond)
+		check(0)
+		// The desktop may fetch apps in parallel with status on another socket.
+		probe, apps := h.computerConnected(h.srvCtx, b), h.computerConnected(h.srvCtx, b)
+		probe(time.Now())
+		apps(time.Time{})
+		check(1)
+		time.Sleep(time.Second)
+		h.computerConnected(h.srvCtx, b)(time.Time{})
+		check(1)
+		time.Sleep(statusLifetime - time.Second)
+		check(0)
+		h.computerConnected(h.srvCtx, b)(time.Now())
+		h.onNetworkChanged("cellular")
+		check(0)
+		old := h.computerConnected(h.srvCtx, a)
+		replacement := pair("fixture-a")
+		check(0)
+		live := h.computerConnected(h.srvCtx, replacement)
+		old(time.Now())
+		h.computerConnected(h.srvCtx, a)(time.Now())
+		check(1)
+		live(time.Time{})
+		check(0)
+	})
+}
 
 // TestHeadlessStandbyRecovery proves a fresh host really answers pinned TLS after recreation.
 func TestHeadlessStandbyRecovery(t *testing.T) {

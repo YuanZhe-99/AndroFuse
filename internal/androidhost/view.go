@@ -2,15 +2,15 @@ package androidhost
 
 import (
 	"fmt"
-	"github.com/YuanZhe-99/MyGo-UI/forms"
-	"github.com/YuanZhe-99/MyGo-UI/mobile"
-	"github.com/YuanZhe-99/MyGo-UI/theme"
-	"github.com/egoist/mygo/i18n"
 	"net"
 	"runtime"
 	"strings"
 
+	"github.com/YuanZhe-99/MyGo-UI/forms"
+	"github.com/YuanZhe-99/MyGo-UI/mobile"
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
+	"github.com/YuanZhe-99/MyGo-UI/theme"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -20,11 +20,11 @@ import (
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
-// Companion tabs (V2.1 design: Home / Permissions / Security).
+// Companion destinations follow the bottom bar's order. Home is the initial selection.
 const (
-	tabHome        = "home"
-	tabPermissions = "permissions"
-	tabSecurity    = "security"
+	tabHome = iota
+	tabPermissions
+	tabSecurity
 )
 
 // Layout of the Companion view, in dp.
@@ -38,10 +38,8 @@ const (
 	phonePad          = 16
 )
 
-// RenderCompanionView renders the Android Companion: a pairing prompt above three tabs, Home,
-// Permissions and Security, in one column on phones and two on unfolded foldables (`INV-09`).
-// Notes: Keeps the ScrollView mounted and tracked in a window-owned ScrollRegistry so periodic
-// background updates never reset scroll position back to the top.
+// RenderCompanionView mounts one bottom bar for three peer destinations. Switching tabs
+// replaces the whole page without pushing routes onto Android's back stack.
 func RenderCompanionView(h *Host) {
 	if h == nil {
 		return
@@ -61,44 +59,26 @@ func RenderCompanionView(h *Host) {
 		}
 		return (w >= phoneTwoColumnMin || p.HalfOpened && p.Vertical) && mobile.CanSplit(w, h, p)
 	}
-	current := func() string {
+	current := ui.NewMemo(func() int {
 		rev.Get()
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.tab == "" {
-			return tabHome
-		}
 		return h.tab
-	}
-	render := func(tab string) {
-		type appearance struct {
-			wide bool
-			lang string
-		}
-		ui.DynamicOn(func() appearance { rev.Get(); return appearance{wide(), i18n.Locale()} }, func(l appearance) { renderPhone(h, l.wide, tab, rev, scrolls) })
-	}
-	if runtime.GOOS == "android" {
-		mobile.BackRouter{func() bool {
-			if ui.Untrack(current) == tabHome {
-				return false
+	})
+	ui.Column().Key("companion-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
+		ui.DynamicOn(func() string { rev.Get(); return i18n.Locale() }, func(string) {
+			type page struct {
+				tab  int
+				wide bool
 			}
-			h.selectTab(tabHome)
-			return true
-		}}.FollowStack(func() []string {
-			if tab := current(); tab != tabHome {
-				return []string{"/", "/" + tab}
-			}
-			return nil
-		}, nil, func(route *ui.Route) {
-			tab := strings.TrimPrefix(route.Path(), "/")
-			if tab == "" {
-				tab = tabHome
-			}
-			render(tab)
+			ui.DynamicOn(func() page { return page{current.Get(), wide()} }, func(p page) {
+				renderPhone(h, p.wide, p.tab, rev, scrolls)
+			})
+			ui.Show(func() bool { return !mobile.KeyboardVisible(safe.Get().Bottom) }, func() {
+				h.tabBar(current.Get)
+			})
 		})
-	} else {
-		ui.DynamicOn(current, render)
-	}
+	})
 }
 
 // phoneTheme uses Android color roles only when the resolved text and surfaces remain readable.
@@ -117,8 +97,16 @@ func phoneTheme(colors theme.MaterialPalette, dark bool) *ui.Theme {
 	return &t
 }
 
-// selectTab retains the chosen section when the phone folds or the keyboard appears.
-func (h *Host) selectTab(tab string) { h.mu.Lock(); h.tab = tab; h.mu.Unlock(); h.notify() }
+// selectTab publishes a navigation change only to mounted views. Reselecting keeps the page intact.
+func (h *Host) selectTab(tab int) {
+	h.mu.Lock()
+	changed := h.tab != tab
+	h.tab = tab
+	h.mu.Unlock()
+	if changed {
+		h.views.refresh()
+	}
+}
 
 // RefreshLanguage updates visible text and existing notifications without restarting the listener.
 func (h *Host) RefreshLanguage() {
@@ -127,13 +115,17 @@ func (h *Host) RefreshLanguage() {
 		return
 	}
 	go func() {
-		h.languageMu.Lock()
-		defer h.languageMu.Unlock()
+		h.srvOpMu.Lock()
+		defer h.srvOpMu.Unlock()
 		pairText := ""
 		if req, ok := h.PendingPair(); ok {
 			pairText = L.PairNotifPrompt(req.ClientName)
 		}
-		_ = androidbridge.SharedContent("notificationLanguage", map[string]string{"pairChannel": L.PairChannel(), "standbyChannel": L.StandbyChannel(), "pairTitle": L.PairNotifTitle(), "pairText": pairText, "standbyTitle": L.StandbyNotifTitle(), "standbyText": L.StandbyNotifText()}, nil)
+		title, text := h.standbyNotice()
+		_ = androidbridge.SharedContent("notificationLanguage", map[string]string{
+			"pairChannel": L.PairChannel(), "pairTitle": L.PairNotifTitle(), "pairText": pairText,
+			"standbyChannel": L.StandbyChannel(), "standbyTitle": title, "standbyText": text,
+		}, nil)
 	}()
 }
 
@@ -147,23 +139,17 @@ type phoneBodyState struct {
 	refresh uint64
 }
 
-// renderPhone lays out the Companion for the current fold state and active tab without
-// unmounting its ScrollView when background updates arrive.
-func renderPhone(h *Host, wide bool, tab string, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
-	if h == nil {
-		return
-	}
-	scrollKey := "tab-" + tab
-	if wide {
-		scrollKey = "wide-" + tab
-	}
+// renderPhone stacks a page's two sections on compact screens and splits those same
+// sections across wide screens. Each pane keeps its own scroll position on tab changes.
+func renderPhone(h *Host, wide bool, tab int, rev *ui.Signal[uint64], scrolls reactive.ScrollRegistry) {
+	scrollKey := fmt.Sprintf("phone-%d-%t-", tab, wide)
 	bodyKey := func() phoneBodyState {
 		current := rev.Get()
+		if tab != tabHome {
+			return phoneBodyState{refresh: current}
+		}
 		h.mu.Lock()
 		form := h.meshForm
-		if tab != tabHome {
-			form = nil
-		}
 		formErr := ""
 		saving := false
 		if form != nil {
@@ -171,9 +157,6 @@ func renderPhone(h *Host, wide bool, tab string, rev *ui.Signal[uint64], scrolls
 			saving = form.Saving
 		}
 		renaming := h.renaming
-		if !wide && tab != tabHome {
-			renaming = ""
-		}
 		h.mu.Unlock()
 		st := phoneBodyState{editing: form != nil || renaming != "", form: form, formErr: formErr, rename: renaming, saving: saving}
 		if !st.editing {
@@ -182,47 +165,66 @@ func renderPhone(h *Host, wide bool, tab string, rev *ui.Signal[uint64], scrolls
 		return st
 	}
 
+	primary, secondary := h.homeDetails, h.connectionDetails
+	switch tab {
+	case tabPermissions:
+		primary = func() { h.permissionGroup(false) }
+		secondary = func() { h.permissionGroup(true) }
+	case tabSecurity:
+		primary, secondary = h.securitySettings, h.securityDetails
+	}
 	safe := ui.Current().SafeArea()
-	keyboard := func() bool { return mobile.KeyboardVisible(safe.Get().Bottom) }
+	heading := func() {
+		switch tab {
+		case tabHome:
+			phoneHeading(L.AppName(), L.PhoneTagline())
+		case tabPermissions:
+			ui.DynamicOn(func() int { rev.Get(); return h.permissionCount() }, func(count int) {
+				phoneHeading(L.PhonePermsSummary(), L.PhonePermsOn(count))
+			})
+		case tabSecurity:
+			phoneHeading(L.PhoneSecuritySummary(), L.PhoneSecuritySub())
+		}
+	}
+	if wide {
+		ui.Column().Key("companion-heading").Style(style.Width(style.Fill), style.Padding(phonePad, phonePad, 0, phonePad)).Children(heading)
+	}
 	column := func(key string, body func()) {
-		scrolls.Track(ui.ScrollView().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill), style.Padding(phonePad), style.PaddingBottom(func() float32 { return mobile.NavInset(false, safe.Get().Bottom) })), scrollKey+"-"+key).Children(func() {
+		pane := ui.ScrollView().Key(key).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Height(style.Fill), style.Padding(phonePad))
+		scrolls.Track(pane, scrollKey+key).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(phoneGap)).Children(body)
 		})
 	}
-	ui.Column().Key("companion-shell").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background)).Children(func() {
-		ui.Row().Key("companion-cols").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			column("companion-scroll", func() {
-				ui.DynamicOn(func() *pairPrompt { rev.Get(); h.mu.Lock(); defer h.mu.Unlock(); return h.pair }, func(_ *pairPrompt) { h.pairPrompt() })
-				ui.DynamicOn(bodyKey, func(_ phoneBodyState) {
-					if wide || tab == tabHome {
-						h.homeTab(wide)
-					} else if tab == tabPermissions {
-						h.permissionsTab()
-					} else {
-						h.securityTab()
-					}
-				})
-			})
-			if wide {
-				column("companion-detail", func() {
-					if tab != tabHome {
-						ui.Dynamic(func() {
-							rev.Get()
-							if tab == tabPermissions {
-								h.permissionsTab()
-							} else {
-								h.securityTab()
-							}
-						})
-						return
-					}
-					ui.DynamicOn(bodyKey, func(_ phoneBodyState) {
-						h.connectionDetails()
-					})
-				})
+	// Reserve the dock outside both scroll viewports so controls cannot slide behind it.
+	dockInset := func() float32 {
+		bottom := safe.Get().Bottom
+		if mobile.KeyboardVisible(bottom) {
+			return 0
+		}
+		return mobile.NavInset(false, bottom)
+	}
+	ui.Row().Key("companion-cols").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.MarginBottom(dockInset)).Children(func() {
+		column("companion-scroll", func() {
+			ui.DynamicOn(func() *pairPrompt { rev.Get(); h.mu.Lock(); defer h.mu.Unlock(); return h.pair }, func(_ *pairPrompt) { h.pairPrompt() })
+			if !wide {
+				heading()
 			}
+			if tab == tabHome {
+				sectionTitle(L.PhoneSectionConnection())
+				ui.DynamicOn(rev.Get, func(uint64) { h.serviceCard() })
+			}
+			ui.DynamicOn(bodyKey, func(_ phoneBodyState) {
+				primary()
+				if !wide {
+					secondary()
+				}
+			})
 		})
-		ui.Show(func() bool { return !keyboard() }, func() { h.tabBar(tab) })
+		if wide {
+			column("companion-detail", func() {
+				ui.DynamicOn(bodyKey, func(_ phoneBodyState) { secondary() })
+			})
+		}
 	})
 }
 
@@ -271,18 +273,20 @@ func (h *Host) pairPrompt() {
 	})
 }
 
-// homeTab puts the service and paired computers before setup and network details.
-func (h *Host) homeTab(wide bool) {
-	h.mu.Lock()
-	running, cfg, lastErr, active := h.listenerLiveLocked(), h.cfg, h.lastErr, h.mesh.active > 0
-	h.mu.Unlock()
-
+// phoneHeading gives each destination the same page-level title and summary.
+func phoneHeading(title, summary string) {
 	ui.Column().Key("comp-head").Style(style.Width(style.Fill), style.Gap(4), style.Padding(8, 4, 4, 4)).Children(func() {
-		ui.Text(L.AppName()).Style(style.FontWeight(style.Bold), style.FontSize(28))
-		ui.Text(L.PhoneTagline()).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
+		ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(28))
+		ui.Text(summary).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
 	})
+}
 
-	sectionTitle(L.PhoneSectionConnection())
+// serviceCard reflects live connections even while a network or computer editor holds a draft.
+func (h *Host) serviceCard() {
+	h.mu.Lock()
+	running, lastErr, active := h.listenerLiveLocked(), h.lastErr, h.mesh.active > 0
+	connected, paired := len(h.connections) != 0, len(h.cfg.Computers) != 0
+	h.mu.Unlock()
 
 	card().Children(func() {
 		ui.Row().Key("comp-service-row").Style(style.Width(style.Fill), style.Wrap(true), style.Gap(10), style.Align(style.Center)).Children(func() {
@@ -290,9 +294,12 @@ func (h *Host) homeTab(wide bool) {
 			title, sub := L.PhoneServiceOff(), L.PhoneServiceOffSub()
 			if running {
 				dot, title, sub = style.Palette.Accent, L.PhoneServiceOn(), L.PhoneServiceOnSub()
+				if connected {
+					title, sub = L.ComputerConnected(), L.PhoneServiceOn()
+				}
 				if active {
 					sub = L.PhoneActive()
-				} else if len(cfg.Computers) == 0 {
+				} else if !paired {
 					sub = L.PhoneWaiting()
 				}
 			}
@@ -317,26 +324,15 @@ func (h *Host) homeTab(wide bool) {
 			ui.Text(L.PhoneServiceIssue()).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		}
 	})
+}
+
+// homeDetails groups paired computers and phone connection prerequisites on Home.
+func (h *Host) homeDetails() {
 	sectionTitle(L.PhoneComputersTitle())
 	h.computersCard()
 	h.batteryReminder()
 	h.daemonCard()
 	h.adbCard()
-	if !wide {
-		on := 0
-		for _, v := range []bool{cfg.Permissions.Telemetry, cfg.Permissions.Clipboard, cfg.Permissions.Notifications, cfg.Permissions.FileTransfer,
-			cfg.Permissions.AppContinuity, cfg.Permissions.DisplayGuard, cfg.Permissions.ScreenShare, cfg.Permissions.ADBBeacon, cfg.Permissions.MediaBridge} {
-			if v {
-				on++
-			}
-		}
-		h.linkRow("home-perms", iconShield, L.PhonePermsSummary(), L.PhonePermsOn(on), tabPermissions)
-		h.linkRow("home-security", iconLock, L.PhoneSecuritySummary(), L.PhoneSecuritySub(), tabSecurity)
-	}
-
-	if !wide {
-		h.connectionDetails()
-	}
 }
 
 // connectionDetails keeps network controls together and places diagnostic addresses last.
@@ -347,30 +343,6 @@ func (h *Host) connectionDetails() {
 	sectionTitle(L.PhoneConnections())
 	h.nodeIDCard()
 	h.directLANCard()
-	sectionTitle(L.PhoneSectionMore())
-	h.aboutCard()
-}
-
-// linkRow is a Home card that opens another tab (on unfolded foldables every tab already shows).
-func (h *Host) linkRow(key string, icon *ui.SVG, title, sub, tab string) {
-	b := ui.ButtonBase().Key(key).Style(style.Width(style.Fill), style.Padding(phoneCardPad), style.Radius(phoneCardRadius), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(title)
-	b.Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-			tile(icon)
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(14))
-				ui.Text(sub).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			})
-			ui.Icon(iconChevron).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted))
-		})
-	})
-
-	b.OnClick(func() {
-		h.mu.Lock()
-		h.tab = tab
-		defer h.notify()
-		h.mu.Unlock()
-	})
 }
 
 // nodeIDCard displays this phone's live unified 4x4 NodeID with a one-tap Copy button.
@@ -650,9 +622,22 @@ func (h *Host) SetLanguageHooks(get func() string, set func(string)) {
 	h.getLang, h.setLang = get, set
 }
 
-// permissionsTab groups the graded opt-in permissions: everyday collaboration, then screen and
-// safety (`INV-09`).
-func (h *Host) permissionsTab() {
+// permissionCount reports the enabled permissions summarized at the top of the page.
+func (h *Host) permissionCount() int {
+	h.mu.Lock()
+	p := h.cfg.Permissions
+	h.mu.Unlock()
+	on := 0
+	for _, enabled := range []bool{p.Telemetry, p.Clipboard, p.Notifications, p.FileTransfer, p.AppContinuity, p.ScreenShare, p.MediaBridge, p.DisplayGuard, p.ADBBeacon} {
+		if enabled {
+			on++
+		}
+	}
+	return on
+}
+
+// permissionGroup shows either everyday sharing or screen and safety permissions (INV-09).
+func (h *Host) permissionGroup(screen bool) {
 	h.mu.Lock()
 	p := h.cfg.Permissions
 	h.mu.Unlock()
@@ -661,60 +646,63 @@ func (h *Host) permissionsTab() {
 		icon            *ui.SVG
 		on              bool
 	}
-	groups := []struct {
-		title string
-		perms []perm
-	}{
-		{L.PhonePermsEveryday(), []perm{
+	var perms []perm
+	if !screen {
+		sectionTitle(L.PhonePermsEveryday())
+		perms = []perm{
 			{"telemetry", L.PermTelemetry(), L.PermTelemetrySub(), iconBattery, p.Telemetry},
 			{"clipboard", L.PermClipboard(), L.PermClipboardSub(), iconClipboard, p.Clipboard},
 			{"notifications", L.PermNotifications(), L.PermNotificationsSub(), iconBell, p.Notifications},
 			{"file_transfer", L.PermFileTransfer(), L.PermFileTransferSub(), iconFolder, p.FileTransfer},
 			{"app_continuity", L.PermAppContinuity(), L.PermAppContinuitySub(), iconHandoff, p.AppContinuity},
-		}},
-		{L.PhonePermsScreen(), []perm{
+		}
+	} else {
+		sectionTitle(L.PhonePermsScreen())
+		perms = []perm{
 			{"screen_share", L.PermScreenShare(), L.PermScreenShareSub(), iconScreen, p.ScreenShare},
 			{"media_bridge", L.PermMediaBridge(), L.PermMediaBridgeSub(), iconMic, p.MediaBridge},
 			{"display_guard", L.PermDisplayGuard(), L.PermDisplayGuardSub(), iconScreen, p.DisplayGuard},
 			{"adb_beacon", L.PermADBBeacon(), L.PermADBBeaconSub(), iconGlobe, p.ADBBeacon},
-		}},
+		}
 	}
-
-	for gi, g := range groups {
-		sectionTitle(g.title)
-		card().Key(fmt.Sprintf("perm-group-%d", gi)).Children(func() {
-			for _, pm := range g.perms {
-				on := pm.on
-				ui.Row().Key("perm-row-"+pm.key).Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
-					tile(pm.icon)
-					switchRow("perm-"+pm.key, pm.title, pm.sub, &on, func() {
-						h.SetPermission(pm.key, on)
-						if on && pm.key == "notifications" {
-							go androidbridge.SharedContent("noticeSettings", nil, nil)
-						}
-					})
+	card().Key("perm-group-" + perms[0].key).Children(func() {
+		for _, pm := range perms {
+			on := pm.on
+			ui.Row().Key("perm-row-"+pm.key).Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+				tile(pm.icon)
+				switchRow("perm-"+pm.key, pm.title, pm.sub, &on, func() {
+					h.SetPermission(pm.key, on)
+					if on && pm.key == "notifications" {
+						go androidbridge.SharedContent("noticeSettings", nil, nil)
+					}
 				})
-				if pm.key == "file_transfer" && on {
-					ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
-						ui.Button(L.ChooseFolder()).OnClick(func() { go androidbridge.SharedContent("chooseFolder", nil, nil) })
-						ui.Button(L.StopFolder()).OnClick(func() { go androidbridge.SharedContent("clearFolder", nil, nil) })
-					})
-				}
+			})
+			if pm.key == "file_transfer" && on {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
+					ui.Button(L.ChooseFolder()).Key("comp-folder-choose").OnClick(func() { go androidbridge.SharedContent("chooseFolder", nil, nil) })
+					ui.Button(L.StopFolder()).Key("comp-folder-stop").OnClick(func() { go androidbridge.SharedContent("clearFolder", nil, nil) })
+				})
 			}
-		})
-	}
+		}
+	})
 }
 
-// securityTab holds the certificate fingerprint and the recent activity.
-func (h *Host) securityTab() {
+// securitySettings keeps app settings and version information together.
+func (h *Host) securitySettings() {
+	sectionTitle(L.PhoneSectionSettings())
+	h.settingsCard()
+	sectionTitle(L.PhoneSectionMore())
+	h.aboutCard()
+}
+
+// securityDetails shows the certificate fingerprint and recent activity.
+func (h *Host) securityDetails() {
 	c := ui.Current()
 	h.mu.Lock()
 	fp := h.FingerprintLocked()
 	audit := append([]auditEntry(nil), h.audit...)
 	h.mu.Unlock()
 
-	sectionTitle(L.PhoneSectionSettings())
-	h.settingsCard()
 	sectionTitle(L.CompanionFingerprintLabel())
 
 	card().Children(func() {
@@ -739,13 +727,11 @@ func (h *Host) securityTab() {
 	}
 }
 
-// tabBar keeps three named destinations available on both phone and unfolded layouts.
-func (h *Host) tabBar(tab string) {
-	tabs := []string{tabHome, tabPermissions, tabSecurity}
+// tabBar reads the same selection as the page, including after a fold or keyboard dismissal.
+func (h *Host) tabBar(current func() int) {
 	items := []mobile.Destination{{Label: L.PhoneTabHome(), Icon: iconHomeTab}, {Label: L.PhoneTabPermissions(), Icon: iconShield}, {Label: L.PhoneTabSecurity(), Icon: iconLock}}
-	selected := ui.NewSignal(map[string]int{tabHome: 0, tabPermissions: 1, tabSecurity: 2}[tab])
 	colors := mobile.IslandColors{SurfaceContainer: style.Palette.Surface, SecondaryContainer: style.Palette.Accent, OnSecondaryContainer: style.Palette.AccentText, OnSurfaceVariant: style.Palette.TextMuted, Outline: style.Palette.Border}
-	mobile.FloatingIsland("companion", colors, phoneGap, items, selected.Get, func(i int) { selected.Set(i); h.selectTab(tabs[i]) }, func() float32 { return 0 })
+	mobile.FloatingIsland("companion", colors, phoneGap, items, current, h.selectTab, func() float32 { return 0 })
 }
 
 // switchRow is a title, a muted line and a switch that runs onChange after the user flips it.
@@ -985,8 +971,7 @@ func (h *Host) computersCard() {
 	})
 }
 
-// aboutCard shows the Companion's version and its certificate fingerprint, which a paired
-// computer pins.
+// aboutCard shows the installed Companion version.
 func (h *Host) aboutCard() {
 
 	card().Children(func() {
@@ -1052,10 +1037,10 @@ func (h *Host) Resumed() {
 	h.SetForeground(true)
 	go h.RefreshBattery()
 	h.refreshAddresses()
-	// Android can refuse a background service start even when the TCP bind succeeded.
+	// Android may have denied the start or hidden the notice until permission was granted.
 	h.srvOpMu.Lock()
 	defer h.srvOpMu.Unlock()
-	if h.Running() && h.Config().Standby && !androidbridge.StandbyRunning() {
+	if h.Running() && h.Config().Standby {
 		h.applyStandby(true)
 	}
 }

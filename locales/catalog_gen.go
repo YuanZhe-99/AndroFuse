@@ -1777,13 +1777,13 @@ func (msgs Messages) StandbyTitle() string {
 	return Catalog.Format(msgs.locale, "StandbyTitle", nil)
 }
 
-// StandbyDesc says "Listen for connections in the background. A quiet notification shows when the phone is ready. Stopping the service ke…"
+// StandbyDesc says "Listen in the background and show the connection status in a quiet notification. Clearing the notification restores i…"
 // in the language the app shows.
 func StandbyDesc() string {
 	return Catalog.Say("StandbyDesc", nil)
 }
 
-// StandbyDesc says "Listen for connections in the background. A quiet notification shows when the phone is ready. Stopping the service ke…"
+// StandbyDesc says "Listen in the background and show the connection status in a quiet notification. Clearing the notification restores i…"
 // in the language of msgs.
 func (msgs Messages) StandbyDesc() string {
 	return Catalog.Format(msgs.locale, "StandbyDesc", nil)
@@ -1811,6 +1811,30 @@ func StandbyNotifText() string {
 // in the language of msgs.
 func (msgs Messages) StandbyNotifText() string {
 	return Catalog.Format(msgs.locale, "StandbyNotifText", nil)
+}
+
+// ComputerConnected says "Computer connected"
+// in the language the app shows.
+func ComputerConnected() string {
+	return Catalog.Say("ComputerConnected", nil)
+}
+
+// ComputerConnected says "Computer connected"
+// in the language of msgs.
+func (msgs Messages) ComputerConnected() string {
+	return Catalog.Format(msgs.locale, "ComputerConnected", nil)
+}
+
+// StandbyConnectedText says "Tap to manage connections and permissions"
+// in the language the app shows.
+func StandbyConnectedText() string {
+	return Catalog.Say("StandbyConnectedText", nil)
+}
+
+// StandbyConnectedText says "Tap to manage connections and permissions"
+// in the language of msgs.
+func (msgs Messages) StandbyConnectedText() string {
+	return Catalog.Format(msgs.locale, "StandbyConnectedText", nil)
 }
 
 // ActionLaunchCamera says "Phone Camera"
@@ -6745,13 +6769,13 @@ func (msgs Messages) PhoneNotifTitle() string {
 	return Catalog.Format(msgs.locale, "PhoneNotifTitle", nil)
 }
 
-// PhoneNotifSub says "Manage AndroFuse's notifications in Android settings"
+// PhoneNotifSub says "Allow standby and pairing notifications in Android settings"
 // in the language the app shows.
 func PhoneNotifSub() string {
 	return Catalog.Say("PhoneNotifSub", nil)
 }
 
-// PhoneNotifSub says "Manage AndroFuse's notifications in Android settings"
+// PhoneNotifSub says "Allow standby and pairing notifications in Android settings"
 // in the language of msgs.
 func (msgs Messages) PhoneNotifSub() string {
 	return Catalog.Format(msgs.locale, "PhoneNotifSub", nil)

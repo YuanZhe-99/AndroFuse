@@ -73,8 +73,7 @@ func applyActive(generation int64, on bool) (activeReceipt, error) {
 	return receipt, err
 }
 
-// SetStandby starts or stops the opt-in foreground standby service (minimum-importance
-// notification titled title / text).
+// SetStandby starts or stops foreground standby, or reconciles its quiet notification on resume.
 func SetStandby(on bool, title, text string) error {
 	if !on {
 		return callPower("stopStandby", nil)

@@ -19,7 +19,14 @@ func TestNoticeWatch(t *testing.T) {
 	body.Store("before")
 	subscribed := make(chan func(), 1)
 	stopped := make(chan struct{})
+	closed := make(chan time.Time, 1)
 	s, err := NewServer("fixture-notices", "fixture", "17", 37, Handler{
+		OnAuthenticated: func(hash string) func(time.Time) {
+			if hash != tokenOwnerHash("fixture-notices") {
+				t.Error("wrong owner for authenticated session")
+			}
+			return func(status time.Time) { closed <- status }
+		},
 		CheckToken:         func(req AuthRequest) bool { auth.Add(1); return req.Token == "fixture-notices" },
 		GetPermissions:     func() Permissions { return Permissions{Notifications: allowed.Load()} },
 		WatchNotifications: func(fn func()) func() { subscribed <- fn; return func() { close(stopped) } },
@@ -47,6 +54,9 @@ func TestNoticeWatch(t *testing.T) {
 	defer c.Close()
 	if !c.PeerInfo().NoticeWatch {
 		t.Fatal("missing capability")
+	}
+	if _, err := c.GetStatus(ctx); err != nil {
+		t.Fatal(err)
 	}
 	events := make(chan string, 5)
 	done := make(chan error, 1)
@@ -100,6 +110,14 @@ func TestNoticeWatch(t *testing.T) {
 	}
 	if reads.Load() != 3 || len(events) != 0 {
 		t.Fatal("queried notices after revocation")
+	}
+	select {
+	case status := <-closed:
+		if !status.IsZero() {
+			t.Fatal("a closed subscription retained the preceding health check")
+		}
+	case <-ctx.Done():
+		t.Fatal("authenticated session outlived the subscription")
 	}
 }
 

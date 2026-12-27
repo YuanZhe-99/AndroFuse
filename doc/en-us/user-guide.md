@@ -79,7 +79,11 @@ Every capability page (**Apps**, **Files**, **Notifications**, **Clipboard**) di
 2. Open the pairing prompt on your phone and tap the **matching 6-digit code** out of the three choices shown.
 3. On Android, keep **Background standby** enabled (default) and tap **Open battery settings** if reminded to set AndroFuse's battery usage to **Unrestricted**—otherwise OEM power savers may freeze background connections while the phone screen is off. With standby off, background networking through the Assistant and built-in network can suspend after the last stream and an idle grace period. Stop the service on the phone to shut down the Companion listener.
 
-After an update or process restart, Android may let a paired phone or a phone with a saved network resume standby automatically. The quiet notification changes from a progress indicator to a listening message when the service is ready. If Android restricts the start, open the Companion to retry. A manual stop stays in effect until you tap **Start**.
+The bottom bar switches between three main pages. **Home** shows connections, paired computers and networks. **Permissions** controls what computers can use. **Security** holds language, standby, notification and battery settings, app information, the certificate fingerprint and recent activity. Unfolding the phone shows two columns of the selected page. Switching pages preserves each page's scroll position.
+
+To see the connection in the notification shade, go to **Security › Notifications** and allow AndroFuse notifications and the standby channel. With **Background standby** on, one quiet notification shows startup, waiting or **Computer connected**. After a short status check, the connected message can remain for up to 70 seconds. Clearing the notification restores the current status while standby is running. This works independently of sharing phone notifications with Windows.
+
+After an update or process restart, Android may let a paired phone or a phone with a saved network resume standby automatically. If Android restricts the start, open the Companion to retry. A manual stop stays in effect until you tap **Start Companion**.
 
 With automatic reconnect enabled, Windows responds to network and device changes. An idle visible window checks about once a minute. When all windows are minimized, hidden or locked and no session needs the phone, the fallback interval is about ten minutes. Reopen the window or choose **Reconnect** for an immediate check. Streaming keeps its normal latency and quality settings.
 

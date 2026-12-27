@@ -33,7 +33,16 @@ class AndroFuseNotices : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) = changed(sbn)
-    override fun onNotificationRemoved(sbn: StatusBarNotification) = changed(sbn)
+
+    /** Some notification panels report a clearing gesture only to enabled notification listeners. */
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
+        if (current === this && sbn.user == Process.myUserHandle() && sbn.packageName == packageName &&
+            sbn.id == AndroFuseStandbyService.NOTIFICATION_ID && sbn.notification.channelId == AndroFuseStandbyService.CHANNEL &&
+            (reason == REASON_CANCEL || reason == REASON_CANCEL_ALL || reason == REASON_LISTENER_CANCEL || reason == REASON_LISTENER_CANCEL_ALL)) {
+            AndroFuseStandbyService.noticeRemoved()
+        }
+        changed(sbn)
+    }
 
     /** Send only an invalidation while a pinned desktop is explicitly subscribed. */
     private fun changed(entry: StatusBarNotification? = null) {

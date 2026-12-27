@@ -98,6 +98,7 @@ func (s *Server) clearAuthFailures(ipKey string) {
 	s.mu.Unlock()
 }
 
+// handleConn authenticates a transport and owns it through the last request or stream.
 func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay bool) {
 	defer conn.Close()
 	if s.unauthSem != nil {
@@ -176,7 +177,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay b
 		s.handler.OnPeerEndpoints(peerID, slices.Clone(authReq.AdvertisedEndpoints))
 	}
 	devName, maker, brand := s.identityExtras()
-	_ = writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{
+	if err := writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{
 		OK:                  true,
 		NoticeWatch:         s.handler.WatchNotifications != nil && s.handler.ListNotifications != nil,
 		FileChunks:          s.handler.OnFilePush != nil,
@@ -192,7 +193,14 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay b
 		MeshHost:            s.meshHost(),
 		AdvertisedEndpoints: s.advertisedEndpoints(),
 		EndpointVersion:     EndpointSnapshotVersion,
-	}, "")
+	}, ""); err != nil {
+		return
+	}
+	var lastStatus time.Time
+	if s.handler.OnAuthenticated != nil {
+		closed := s.handler.OnAuthenticated(ownerHash)
+		defer func() { closed(lastStatus) }()
+	}
 
 	for {
 		line, rErr := readJSONLine(br, maxAuthLineBytes)
@@ -211,40 +219,40 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay b
 			continue
 		}
 		streamConn := net.Conn(&bufferedConn{Conn: conn, r: br})
-		if env.Type == "notification.watch" {
+		switch env.Type {
+		case "notification.watch":
 			s.serveNoticeWatch(ctx, streamConn, enc, env)
-			return
-		}
-		if env.Type == "tunnel.open" {
+		case "tunnel.open":
 			tuneTunnelConn(streamConn)
 			s.serveTunnel(streamConn, enc, env)
-			return
-		}
-		if env.Type == "daemon.open" {
+		case "daemon.open":
 			tuneStreamConn(streamConn)
 			s.serveDaemonOpen(streamConn, enc, env, ownerHash)
-			return
-		}
-		if env.Type == "daemon.ctrl" {
+		case "daemon.ctrl":
 			tuneStreamConn(streamConn)
 			s.serveDaemonCtrl(streamConn, enc, env, ownerHash)
-			return
-		}
-		if env.Type == "daemon.file" {
+		case "daemon.file":
 			s.serveDaemonFile(streamConn, enc, env)
-			return
+		default:
+			var resp Envelope
+			if env.Type == "file.slice" {
+				resp = s.acceptSlice(ownerHash, env)
+			} else {
+				resp = s.dispatch(env)
+			}
+			if err := enc.Encode(resp); err != nil {
+				return
+			}
+			if env.Type == "status.get" && resp.Error == "" {
+				lastStatus = time.Now()
+			}
+			if rErr != nil {
+				return
+			}
+			continue
 		}
-		var resp Envelope
-		if env.Type == "file.slice" {
-			resp = s.acceptSlice(ownerHash, env)
-		} else {
-			resp = s.dispatch(env)
-		}
-		if err := enc.Encode(resp); err != nil {
-			return
-		}
-		if rErr != nil {
-			return
-		}
+		// Streams own the transport until disconnect, even after an initial status.get.
+		lastStatus = time.Time{}
+		return
 	}
 }
