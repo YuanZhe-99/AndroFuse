@@ -79,6 +79,10 @@ Every capability page (**Apps**, **Files**, **Notifications**, **Clipboard**) di
 2. Open the pairing prompt on your phone and tap the **matching 6-digit code** out of the three choices shown.
 3. On Android, keep **Background standby** enabled (default) and tap **Open battery settings** if reminded to set AndroFuse's battery usage to **Unrestricted**—otherwise OEM power savers may freeze background connections while the phone screen is off. With standby off, background networking through the Assistant and built-in network can suspend after the last stream and an idle grace period. Stop the service on the phone to shut down the Companion listener.
 
+After an update or process restart, Android may let a paired phone or a phone with a saved network resume standby automatically. The quiet notification changes from a progress indicator to a listening message when the service is ready. If Android restricts the start, open the Companion to retry. A manual stop stays in effect until you tap **Start**.
+
+With automatic reconnect enabled, Windows responds to network and device changes. An idle visible window checks about once a minute. When all windows are minimized, hidden or locked and no session needs the phone, the fallback interval is about ten minutes. Reopen the window or choose **Reconnect** for an immediate check. Streaming keeps its normal latency and quality settings.
+
 Once **Enhanced mode** is active (attached via USB or a one-time Wireless debugging bootstrap after a phone reboot), the Companion streams apps, Phone screen, Samsung DeX, and Camera over authenticated TLS 1.3 without needing Wireless debugging. If you turn on **Enhance Wi-Fi security** in **Settings › Security and privacy**, AndroFuse automatically turns off Android's **Wireless debugging** toggle once the Companion has verified an independent LAN or cross-network connection and wireless sessions are idle.
 
 ### Files, Notifications & Clipboard
@@ -87,7 +91,7 @@ Each sharing feature is off by default on the phone until enabled in the Compani
 - **Files** (`Files` in the sidebar):
   - **Companion inbox**: Send files (up to **16 MiB per file**) between your PC and the phone's private Companion inbox. Interrupted uploads can be paused and resumed from the last acknowledged byte offset within 5 minutes, and PNG/JPEG images in the inbox can be previewed before downloading.
   - **Shared folder**: Tap **Share a folder for reading…** in the phone's Companion app to grant temporary read-only access to one folder via Android's system picker without exposing the rest of phone storage.
-- **Notifications** (`Notifications` in the sidebar): Click **Sync notifications for this session** to view active phone notifications every 15 seconds while connected, mark items read locally, or send **inline replies** to messaging notifications. Stopping sync or revoking permission clears all notification data from desktop memory immediately.
+- **Notifications**. Grant notification access on the phone, then choose **Sync notifications for this session** in the sidebar's Notifications page. The phone sends changes in batches. Older versions refresh the list periodically. You can mark items read locally or send **inline replies**. Stopping sync or receiving a permission revocation clears notification data from desktop memory.
 - **Clipboard** (`Clipboard` in the sidebar): Explicitly fetch the phone's current clipboard text (**Get from phone**—Android 10+ may require the Companion to be in the foreground) or push text to the phone. Up to 10 shared text entries are kept in volatile memory only and never written to disk.
 
 ## 5. Cross-Network Connectivity & Android on this PC

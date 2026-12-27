@@ -18,6 +18,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
+import androidx.lifecycle.Lifecycle
 import android.os.BatteryManager
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
@@ -67,6 +69,10 @@ class AndroFusePowerPlugin : MyGoPlugin {
         1, 1, 30L, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
         java.util.concurrent.ThreadFactory { Thread(it, "bridge-open").apply { isDaemon = true } },
     ).apply { allowCoreThreadTimeOut(true) }
+    private val binderCalls = ThreadPoolExecutor(
+        2, 2, 20L, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
+        java.util.concurrent.ThreadFactory { Thread(it, "companion-binder").apply { isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
     @Volatile private var identityHooked = false
     private val networkLock = Any()
     private var lastNetwork: Network? = null
@@ -89,27 +95,48 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
             val client = bridgeClient ?: MyGoBridgeClient(appCtx).also { bridgeClient = it }
             (appCtx as? Application)?.let { app ->
-                client.watchBridgePackages(app)
                 client.attachLifecycle(
                     app = app,
                     onForegroundChanged = { fg ->
-                        if (fg) {
-                            Thread {
-                                runCatching { MyGoIdentityConsensus.resolve(appCtx) }
-                            }.apply { isDaemon = true; start() }
-                        }
                         PluginHost.emit("androfusePower", "foregroundChanged", fg)
                     },
-                    initiallyForeground = false,
+                    initiallyForeground = (PluginHost.activity as? MyGoActivity)?.lifecycle?.currentState
+                        ?.isAtLeast(Lifecycle.State.STARTED) == true,
                     autoIdleUnbind = false,
                 )
+                runCatching { client.watchBridgePackages(app) }
             }
         }
     }
 
+    /** Binder transactions can wait for a cold or unresponsive peer. Never block Activity dispatch. */
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
+        when (method) {
+            "assistantInstalled", "daemonStatus", "daemonTestFD", "daemonStop", "daemonOpenSession", "daemonCloseSession",
+            "daemonDropDeX", "daemonWirelessDebugOff", "captureScreen", "activeNotices", "replyNotice" -> {
+                try {
+                    binderCalls.execute {
+                        try { dispatch(method, args, reply) } catch (_: Exception) {
+                            reply.failure(PluginFailure("unavailable", "Phone service unavailable"))
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    reply.failure(PluginFailure("busy", "Phone service busy"))
+                }
+            }
+            else -> dispatch(method, args, reply)
+        }
+    }
+
+    /** Dispatches UI calls and the explicitly worker-safe operations listed above. */
+    private fun dispatch(method: String, args: JSONObject, reply: PluginReply) {
         val ctx = PluginHost.context
         when (method) {
+            "subscribeNotices" -> {
+                val delta = if (args.getBoolean("enabled")) 1 else -1
+                AndroFuseNotices.subscriptions = (AndroFuseNotices.subscriptions + delta).coerceAtLeast(0)
+                reply.success(true)
+            }
             "chooseFolder" -> {
                 AndroFuseFolderPicker.choose(ctx)
                 reply.success(true)
@@ -131,21 +158,34 @@ class AndroFusePowerPlugin : MyGoPlugin {
                     .putExtra("channel", args.getString("channel"))
                     .putExtra("title", args.optString("title", "AndroFuse"))
                     .putExtra("text", args.optString("text", ""))
-                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
-                reply.success(true)
+                try {
+                    AndroFuseStandbyService.confirm(ctx, intent)
+                    reply.success(true)
+                } catch (_: RuntimeException) {
+                    reply.failure(PluginFailure("unavailable", "Standby unavailable"))
+                }
             }
             "stopStandby" -> {
-                ctx.stopService(Intent(ctx, AndroFuseStandbyService::class.java))
+                AndroFuseStandbyService.withdraw(ctx)
                 reply.success(true)
             }
+            "standbyRunning" -> reply.success(AndroFuseStandbyService.running)
             "acquireActive", "releaseActive" -> {
                 val receipt = updateActive(ctx, args, method == "acquireActive")
                 if (receipt != null) reply.success(receipt)
                 else reply.failure(PluginFailure("power_unavailable", "Transfer locks unavailable"))
             }
             "watchNetwork" -> reply.success(watchNetwork(ctx))
-            "watchWirelessDebugging" -> {
-                watchWirelessDebugging(ctx)
+            "unwatchNetwork" -> {
+                val cm = ctx.getSystemService(ConnectivityManager::class.java)
+                netCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+                netCallback = null
+                lastNetwork = null
+                lastNetKind = "none"
+                reply.success(true)
+            }
+            "wirelessDiscovery" -> {
+                enableDiscovery(ctx, args.getBoolean("enabled"))
                 reply.success(true)
             }
             "identity" -> reply.success(JSONObject()
@@ -293,6 +333,13 @@ class AndroFusePowerPlugin : MyGoPlugin {
             }
             "initMyGoNetwork" -> {
                 ensureIdentityHooks(ctx)
+                reply.success(true)
+            }
+            "assistantInstalled" -> reply.success(ensureBridgeClient(ctx).isHubInstalled())
+            "watchForeground" -> {
+                ensureIdentityHooks(ctx)
+                AndroFuseDaemon.eventsReady = true
+                PluginHost.emit("androfusePower", "foregroundChanged", ensureBridgeClient(ctx).isForeground())
                 reply.success(true)
             }
             "resolveNodeId" -> {
@@ -446,6 +493,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
 
             private fun publish(network: Network?, kind: String) {
                 val event = synchronized(networkLock) {
+                    if (netCallback !== this) return
                     if (lastNetwork == network && lastNetKind == kind) return
                     lastNetwork = network
                     lastNetKind = kind
@@ -453,7 +501,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
                     "$kind:$networkRevision"
                 }
                 PluginHost.emit("androfusePower", "network", event)
-                if (kind == "wifi" && nsdListener != null) restartWirelessDebugging(ctx)
+                updateDiscovery(ctx, reset = true)
             }
 
             override fun onAvailable(network: Network) {
@@ -473,7 +521,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 if (network == selected) publish(network, networkKind(caps))
             }
         }
-        cm.registerDefaultNetworkCallback(cb)
+        cm.registerDefaultNetworkCallback(cb, activeHandler)
         netCallback = cb
         // Register first so a loss between the snapshot and registration cannot be missed.
         val initial = cm.activeNetwork
@@ -491,7 +539,39 @@ class AndroFusePowerPlugin : MyGoPlugin {
     private var ownAdbService: String? = null
     private var ownAdbPairService: String? = null
 
-    private fun restartWirelessDebugging(ctx: Context) {
+    private var debugObserver: ContentObserver? = null
+    private var discoveryEpoch = 0L
+    private val resolving = mutableMapOf<String, Any>()
+
+    /** Observe the system switch passively. Only an enabled Wi-Fi beacon needs DNS-SD. */
+    private fun enableDiscovery(ctx: Context, enabled: Boolean) {
+        if (enabled && debugObserver == null) {
+            val observer = object : ContentObserver(activeHandler) {
+                override fun onChange(selfChange: Boolean) = updateDiscovery(ctx)
+            }
+            debugObserver = observer
+            runCatching { ctx.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor("adb_wifi_enabled"), false, observer) }
+        } else if (!enabled) {
+            debugObserver?.let { runCatching { ctx.contentResolver.unregisterContentObserver(it) } }
+            debugObserver = null
+        }
+        updateDiscovery(ctx)
+    }
+
+    /** Retire both listeners and pending resolutions on a loss or a Wi-Fi replacement. */
+    private fun updateDiscovery(ctx: Context, reset: Boolean = false) {
+        val wanted = debugObserver != null && lastNetKind == "wifi" && runCatching {
+            Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) == 1
+        }.getOrDefault(false)
+        if (reset || !wanted) stopDiscovery(ctx)
+        if (wanted) watchWirelessDebugging(ctx)
+    }
+
+    /** Ignore all late callbacks, including from the previous default Wi-Fi. */
+    private fun stopDiscovery(ctx: Context) {
+        discoveryEpoch++
+        resolving.clear()
         val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
         nsdListener?.let { old -> try { nsd.stopServiceDiscovery(old) } catch (_: Exception) {} }
         nsdPairListener?.let { old -> try { nsd.stopServiceDiscovery(old) } catch (_: Exception) {} }
@@ -499,14 +579,14 @@ class AndroFusePowerPlugin : MyGoPlugin {
         nsdPairListener = null
         ownAdbService = null
         ownAdbPairService = null
+        PluginHost.emit("androfusePower", "adbPort", 0)
         PluginHost.emit("androfusePower", "adbPairPort", 0)
-        watchWirelessDebugging(ctx)
     }
 
     private fun watchWirelessDebugging(ctx: Context) {
         val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
         if (nsdListener == null) {
-            nsdListener = startOwnDiscovery(ctx, nsd, "_adb-tls-connect._tcp",
+            nsdListener = startOwnDiscovery(nsd, "_adb-tls-connect._tcp",
                 onFoundPort = { svc, port ->
                     ownAdbService = svc
                     PluginHost.emit("androfusePower", "adbPort", port)
@@ -520,7 +600,7 @@ class AndroFusePowerPlugin : MyGoPlugin {
                 onFail = { nsdListener = null })
         }
         if (nsdPairListener == null) {
-            nsdPairListener = startOwnDiscovery(ctx, nsd, "_adb-tls-pairing._tcp",
+            nsdPairListener = startOwnDiscovery(nsd, "_adb-tls-pairing._tcp",
                 onFoundPort = { svc, port ->
                     ownAdbPairService = svc
                     PluginHost.emit("androfusePower", "adbPairPort", port)
@@ -535,21 +615,33 @@ class AndroFusePowerPlugin : MyGoPlugin {
         }
     }
 
+    /** Serialize legacy NSD callbacks with the network and permission lifecycle. */
     private fun startOwnDiscovery(
-        ctx: Context,
         nsd: NsdManager,
         serviceType: String,
         onFoundPort: (String, Int) -> Unit,
         onLostSvc: (String) -> Unit,
         onFail: () -> Unit,
     ): NsdManager.DiscoveryListener? {
+        val epoch = discoveryEpoch
         val l = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(st: String) {}
             override fun onDiscoveryStopped(st: String) {}
-            override fun onStartDiscoveryFailed(st: String, errorCode: Int) { onFail() }
+            override fun onStartDiscoveryFailed(st: String, errorCode: Int) {
+                activeHandler.post { if (discoveryEpoch == epoch) onFail() }
+            }
             override fun onStopDiscoveryFailed(st: String, errorCode: Int) {}
-            override fun onServiceFound(info: NsdServiceInfo) = resolveOwn(ctx, nsd, info, onFoundPort)
-            override fun onServiceLost(info: NsdServiceInfo) = onLostSvc(info.serviceName)
+            override fun onServiceFound(info: NsdServiceInfo) {
+                activeHandler.post { if (discoveryEpoch == epoch) resolveOwn(nsd, info, onFoundPort) }
+            }
+            override fun onServiceLost(info: NsdServiceInfo) {
+                activeHandler.post {
+                    if (discoveryEpoch == epoch) {
+                        resolving.remove(info.serviceType + info.serviceName)
+                        onLostSvc(info.serviceName)
+                    }
+                }
+            }
         }
         return try {
             nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, l)
@@ -560,36 +652,29 @@ class AndroFusePowerPlugin : MyGoPlugin {
         }
     }
 
+    /** Resolve once. A persistent callback for every other phone on the LAN leaks multicast work. */
     @Suppress("DEPRECATION")
-    private fun resolveOwn(ctx: Context, nsd: NsdManager, info: NsdServiceInfo, onFoundPort: (String, Int) -> Unit) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            var ref: NsdManager.ServiceInfoCallback? = null
-            val cb = object : NsdManager.ServiceInfoCallback {
-                override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
-                override fun onServiceUpdated(s: NsdServiceInfo) {
-                    val own = s.hostAddresses.any { isOwnAddress(it) } || (s.host?.let { isOwnAddress(it) } == true)
-                    if (own && s.port > 0) {
+    private fun resolveOwn(nsd: NsdManager, info: NsdServiceInfo, onFoundPort: (String, Int) -> Unit) {
+        val key = info.serviceType + info.serviceName
+        if (key in resolving) return
+        val request = Any()
+        resolving[key] = request
+        val epoch = discoveryEpoch
+        val callback = object : NsdManager.ResolveListener {
+            override fun onResolveFailed(s: NsdServiceInfo, errorCode: Int) {
+                activeHandler.post { if (epoch == discoveryEpoch) resolving.remove(key, request) }
+            }
+            override fun onServiceResolved(s: NsdServiceInfo) {
+                val own = (Build.VERSION.SDK_INT >= 34 && s.hostAddresses.any { isOwnAddress(it) }) ||
+                    s.host?.let { isOwnAddress(it) } == true
+                activeHandler.post {
+                    if (epoch == discoveryEpoch && resolving.remove(key, request) && own && s.port > 0) {
                         onFoundPort(s.serviceName, s.port)
-                        ref?.let { c -> try { nsd.unregisterServiceInfoCallback(c) } catch (_: Exception) {} }
                     }
                 }
-                override fun onServiceLost() {}
-                override fun onServiceInfoCallbackUnregistered() {}
             }
-            ref = cb
-            try {
-                nsd.registerServiceInfoCallback(info, ctx.mainExecutor, cb)
-            } catch (_: Exception) {}
-            return
         }
-        nsd.resolveService(info, object : NsdManager.ResolveListener {
-            override fun onResolveFailed(s: NsdServiceInfo, errorCode: Int) {}
-            override fun onServiceResolved(s: NsdServiceInfo) {
-                val host = s.host ?: return
-                if (!isOwnAddress(host)) return
-                onFoundPort(s.serviceName, s.port)
-            }
-        })
+        runCatching { nsd.resolveService(info, callback) }.onFailure { resolving.remove(key) }
     }
 
     private fun isOwnAddress(a: InetAddress): Boolean = try {
@@ -719,15 +804,63 @@ class AndroFusePowerPlugin : MyGoPlugin {
 class AndroFuseStandbyService : Service() {
     companion object {
         @Volatile var running = false
+            private set
+        private var confirmation: Intent? = null
+        private var current: AndroFuseStandbyService? = null
         const val CHANNEL = "androfuse_standby"
         private const val NOTIFICATION_ID = 0x4146
+
+        /** Only the Go host with a bound listener can acknowledge this process. */
+        fun confirm(ctx: Context, intent: Intent) {
+            confirmation = intent
+            val service = current
+            try {
+                if (service != null) service.promote() else ctx.startForegroundService(intent)
+            } catch (e: RuntimeException) {
+                withdraw(ctx)
+                throw e
+            }
+        }
+
+        /** Clear acknowledgement before Android asynchronously destroys the service. */
+        fun withdraw(ctx: Context) {
+            confirmation = null
+            current = null
+            running = false
+            ctx.stopService(Intent(ctx, AndroFuseStandbyService::class.java))
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val startupTimeout = Runnable {
+        if (current === this && !running) stopSelf()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        current = this
+        return try {
+            // Never trust a redelivered Intent from a dead process as listener evidence.
+            promote()
+            if (!running) {
+                main.postDelayed(startupTimeout, 30_000L)
+                HostImpl.startHeadless(applicationContext)
+            }
+            START_STICKY
+        } catch (_: RuntimeException) {
+            running = false
+            stopSelf()
+            START_NOT_STICKY
+        }
+    }
+
+    /** Publish an indeterminate startup notification until the host confirms readiness. */
+    private fun promote() {
+        main.removeCallbacks(startupTimeout)
+        val intent = confirmation
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = intent?.getStringExtra("channel") ?: "AndroFuse"
+        val channel = intent?.getStringExtra("channel") ?: nm.getNotificationChannel(CHANNEL)?.name ?: "AndroFuse"
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL)?.name != channel) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, channel, NotificationManager.IMPORTANCE_MIN)
@@ -739,32 +872,28 @@ class AndroFuseStandbyService : Service() {
             .setSmallIcon(applicationInfo.icon)
             .setContentTitle(intent?.getStringExtra("title") ?: "AndroFuse")
             .setContentText(intent?.getStringExtra("text") ?: "")
+            .setProgress(0, 0, intent == null)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(openApp(this))
             .build()
         // Android 14+ requires FOREGROUND_SERVICE_CONNECTED_DEVICE plus a connectivity permission
         // (CHANGE_NETWORK_STATE, declared in mygo-plugin.json) for this type, and may refuse a
         // background start: never let a refusal crash the Companion, just stay out of standby.
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-            } else {
-                startForeground(NOTIFICATION_ID, n)
-            }
-        } catch (e: RuntimeException) {
-            android.util.Log.w("AndroFuseStandby", "foreground start refused: ${e.message}")
-            running = false
-            stopSelf()
-            return START_NOT_STICKY
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else {
+            startForeground(NOTIFICATION_ID, n)
         }
-        running = true
-        // Not sticky: if the system reclaims the process the user reopens the app, rather than the
-        // service silently restarting itself in the background.
-        return START_NOT_STICKY
+        running = intent != null
     }
 
     override fun onDestroy() {
-        running = false
+        main.removeCallbacks(startupTimeout)
+        if (current === this) {
+            current = null
+            running = false
+        }
         super.onDestroy()
     }
 }

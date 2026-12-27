@@ -170,7 +170,7 @@ func (a *App) pollNetworkView(ctx context.Context, id string, sample func() netV
 // pollNetworks refreshes proxy-clean local LAN addresses and any running built-in EasyTier
 // instances. EasyTier MyGo App Network Assistant state is strictly event-driven over bridge.Manager's
 // single OpWatch stream (zero bridge Status/Peers polling).
-func (a *App) pollNetworks(ctx context.Context) {
+func (a *App) pollNetworks(ctx context.Context, d desktopDemand) {
 	refreshLAN := func() {
 		if !a.desktopLANWanted() {
 			return
@@ -189,18 +189,29 @@ func (a *App) pollNetworks(ctx context.Context) {
 	}
 	refreshLAN()
 
-	builtInTick := time.NewTicker(3 * time.Second)
-	lanTick := time.NewTicker(15 * time.Second)
-	defer builtInTick.Stop()
-	defer lanTick.Stop()
+	var builtIn, lan <-chan time.Time
+	if d.joined {
+		period := 3 * time.Second
+		if !d.interactive && !d.sessions {
+			period = time.Minute
+		}
+		tick := time.NewTicker(period)
+		defer tick.Stop()
+		builtIn = tick.C
+	}
+	if d.interactive {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		lan = tick.C
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-lanTick.C:
+		case <-lan:
 			refreshLAN()
-		case <-builtInTick.C:
+		case <-builtIn:
 			a.rt.coreMu.Lock()
 			mgr := a.rt.meshMgr
 			ids := make([]string, 0, len(a.rt.meshCfgs))
@@ -222,17 +233,16 @@ func (a *App) pollNetworks(ctx context.Context) {
 				current := a.rt.meshMgr == mgr && running
 				a.rt.coreMu.Unlock()
 				if current && a.pollNetworkView(ctx, id, func() netView {
-					v := netView{Status: mgr.Status(id)}
-					v.Info, _ = mgr.Info(id)
-					return v
+					status, info := mgr.Snapshot(id)
+					return netView{Status: status, Info: info}
 				}) {
 					visibleChanged = true
 				}
 				release()
 			}
-			a.refreshPeerDiscSnapshot()
-			a.checkOverlayRouteTransitions(ctx)
 			if visibleChanged {
+				a.refreshPeerDiscSnapshot()
+				a.checkOverlayRouteTransitions(ctx)
 				a.refreshViews()
 			}
 		}

@@ -28,6 +28,15 @@ func applyActive(generation int64, on bool) (activeReceipt, error) {
 // SetStandby is a no-op outside Android.
 func SetStandby(bool, string, string) error { return nil }
 
+// SetDiscovery does nothing outside Android.
+func SetDiscovery(bool) {}
+
+// StandbyRunning reports no Android foreground service on desktop.
+func StandbyRunning() bool { return false }
+
+// WatchNotifications has no Android listener outside the Companion.
+func WatchNotifications(func()) func() { return func() {} }
+
 // WatchNetwork never fires outside Android.
 func WatchNetwork(func(kind string)) (stop func()) { return func() {} }
 

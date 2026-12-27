@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 	"github.com/YuanZhe-99/MyGo-Network/arbitrator"
+	"github.com/YuanZhe-99/MyGo-Network/bridge"
 	"github.com/YuanZhe-99/MyGo-Network/nodeid"
 	"github.com/YuanZhe-99/MyGo-Network/orchestrator"
 )
@@ -340,12 +342,30 @@ func (h *Host) networkChanged(ctx context.Context, kind string) {
 	}
 	refreshLAN := h.running && h.foreground && h.srv != nil
 	refreshBridge := h.running && h.bridgeMgr != nil
+	mgr := h.bridgeMgr
+	// A passive registration has no topology watch. A new default network can
+	// both establish and end a Trusted Wi-Fi hold, even while the screen is off.
+	refreshPolicy := refreshBridge && prev != "" && kind != "none" && !h.foreground && h.cfg.Standby && h.cfg.Mesh != nil
 	h.mu.Unlock()
 	if refreshBridge {
 		h.syncBridgeManagerPolicy()
 	}
+	if refreshPolicy {
+		// New assistants keep a passive capability stream. Only a legacy or
+		// disconnected bridge needs an explicit refresh on a network change.
+		ms := mgr.Snapshot()
+		refreshPolicy = ms.Enabled && (!ms.Connected || ms.Status == nil || !slices.Contains(ms.Status.Capabilities, bridge.CapabilityWatchCapabilities))
+	}
+	if refreshPolicy {
+		go func() {
+			probe, cancel := context.WithTimeout(context.Background(), arbitrator.DefaultDisconnectDebounce)
+			defer cancel()
+			_, _ = mgr.EnsureAwake(probe)
+		}()
+	}
 	if refreshLAN {
 		h.syncLANAdvertising()
+		h.refreshAddresses()
 	}
 	h.notify()
 }

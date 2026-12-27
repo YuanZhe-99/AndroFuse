@@ -93,7 +93,7 @@ func initMyGoNetworkPlatform(onNodeIDChanged func(nodeid.NodeID)) func() {
 		return netandroidbridge.ToInterfaceSnapshots(links), nil
 	})
 
-	off := power.On("nodeIdConverged", func(data []byte) {
+	off := power.On("nodeIdConverged", latestEvent(func(data []byte) {
 		var raw string
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return
@@ -110,7 +110,7 @@ func initMyGoNetworkPlatform(onNodeIDChanged func(nodeid.NodeID)) func() {
 		for _, cb := range cbs {
 			cb(parsed)
 		}
-	})
+	}))
 
 	netStopFn = func() {
 		netInitMu.Lock()
@@ -161,17 +161,35 @@ func refreshNodeIDPlatform() {
 	}()
 }
 
+// WatchAssistantPackage follows signed package installation events without polling Binder.
+func WatchAssistantPackage(fn func(bool)) func() {
+	check := func() {
+		var installed bool
+		if SharedContent("assistantInstalled", nil, &installed) == nil {
+			fn(installed)
+		}
+	}
+	changed := latestEvent(func([]byte) { check() })
+	off := power.On("assistantPackage", changed)
+	check()
+	return off
+}
+
 func watchForegroundPlatform(fn func(bool)) func() {
 	if fn == nil {
 		return func() {}
 	}
-	_ = callPower("initMyGoNetwork", nil)
-	return power.On("foregroundChanged", func(data []byte) {
+	dispatch := latestEvent(fn)
+	off := power.On("foregroundChanged", func(data []byte) {
 		var fg bool
 		if json.Unmarshal(data, &fg) == nil {
-			fn(fg)
+			dispatch(fg)
 		}
 	})
+	// Subscribe before requesting the current state. Kotlin emits it on the
+	// same main queue as later Activity callbacks, including a headless start.
+	_ = callPower("watchForeground", nil)
+	return off
 }
 
 func closeBridgePlatform() {

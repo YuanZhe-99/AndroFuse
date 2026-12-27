@@ -68,6 +68,8 @@ Write clear, natural, idiomatic Chinese aimed at users and external developers r
 | Activity Lease | 活动租约 | Reference-counted Assistant activity or a time-limited request for Android wake and Wi-Fi locks |
 | Endpoint snapshot | 端点快照 | A replacement list of connection addresses. An explicit empty list withdraws the previous addresses. |
 | Idle grace period | 空闲宽限期 | Delay before suspending background networking after activity ends |
+| Headless recovery | 无界面恢复 | Restarting a saved service without opening the Activity |
+| Notification subscription | 通知订阅 | Explicit, session-scoped delivery of notification changes |
 | Delay-Load | 延迟加载 | DLL import resolved only on first symbol call (such as `packet.dll`) |
 | Remembered phones | 记住的手机 | Persisted paired/known phone records in `devices.json` |
 | Reload apps | 重新获取应用 | App library action that re-fetches localized app titles and icons |

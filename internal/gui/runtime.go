@@ -148,23 +148,24 @@ func (a *App) cancelADBWork() {
 	a.rt.coreMu.Unlock()
 }
 
+// ensureAndroidHost constructs the process host before any window or native event can use it.
 func (a *App) ensureAndroidHost() *androidhost.Host {
 	a.rt.coreMu.Lock()
 	if a.rt.androidHost == nil {
-		a.rt.androidHost = androidhost.New(a.stateDir, func() {
-			a.update(func() {})
-		})
+		a.rt.androidHost = androidhost.New(a.stateDir, nil)
 		a.rt.androidHost.SetLanguageHooks(a.LanguagePref, a.setLanguage)
-		if runtime.GOOS == "android" {
-			a.rt.androidHost.RefreshLanguage()
-			go a.rt.androidHost.AutoStart()
-			h := a.rt.androidHost
-			mygo.App.OnActivate(func(bool) { h.Resumed() })
-		}
 	}
 	h := a.rt.androidHost
 	a.rt.coreMu.Unlock()
 	return h
+}
+
+// StartCompanion runs once on MyGo readiness, including service-only process creation.
+// The first visible Activity mounts the window even if Go started in the background.
+func (a *App) StartCompanion() {
+	h := a.ensureAndroidHost()
+	mygo.App.OnDidBecomeActive(func() { go h.RefreshBattery() })
+	go h.StartAndroid(func() { mygo.RunOnMain(a.Focus) })
 }
 
 // HandleURL handles `androfuse://` deep links. On Android, `androfuse://pair` (opened over adb by
@@ -174,7 +175,7 @@ func (a *App) HandleURL(u string) {
 	if runtime.GOOS != "android" || !strings.HasPrefix(u, "androfuse://pair") {
 		return
 	}
-	go func() { _ = a.ensureAndroidHost().StartServer() }()
+	go func() { _ = a.ensureAndroidHost().StartPairing() }()
 }
 
 // ContinueCompanionApp asks Companion for the active foreground app and launches it in an Independent App Window.
@@ -1271,6 +1272,7 @@ func (a *App) CloseAllSessions() { a.CloseSessions() }
 // shutdownRuntime retires process-wide resources during quit or a binary update.
 func (a *App) shutdownRuntime() {
 	a.mu.Lock()
+	a.closeNoticeWatchesLocked()
 	done := a.desktop.scanDone
 	if a.desktop.scanCancel != nil {
 		a.desktop.scanCancel()
@@ -1897,8 +1899,8 @@ func (a *App) handoffOn() bool {
 	return !a.prefs.NoUSBHandoff
 }
 
-// watchDevices checks for transport changes and two consecutive wireless misses.
-// List failures back off from two to thirty seconds. Cancellation never counts as a miss.
+// watchDevices reacts to local ADB inventory events. Only active wireless sessions need
+// frequent liveness checks. A broken or custom ADB server uses bounded CLI fallback.
 func (a *App) watchDevices(ctx context.Context) {
 	a.scanDevices(ctx, false)
 	a.mu.Lock()
@@ -1908,32 +1910,93 @@ func (a *App) watchDevices(ctx context.Context) {
 	}
 	a.mu.Unlock()
 	last := deviceListSignature(known)
-	tick := time.NewTimer(2 * time.Second)
+	ctx, cancelTrack := context.WithCancel(ctx)
+	var tracks sync.WaitGroup
+	defer tracks.Wait()
+	defer cancelTrack()
+	var events <-chan []adb.Device
+	startTracker := func() {
+		ch := make(chan []adb.Device, 1)
+		events = ch
+		tracks.Go(func() {
+			defer close(ch)
+			_ = adb.TrackDevices(ctx, func(devs []adb.Device) {
+				select {
+				case ch <- devs:
+				case <-ctx.Done():
+				}
+			})
+		})
+	}
+	startTracker()
+	tick := time.NewTimer(time.Minute)
 	defer tick.Stop()
-	backoff := 2 * time.Second
-	nextReconnect := time.Now().Add(30 * time.Second)
+	var failures, reconnectFailures int
+	nextReconnect := time.Now().Add(time.Minute)
+	var retryTrack time.Time
 	for {
+		a.mu.Lock()
+		active, wake := a.fastADBLocked(), a.desktop.adbWake
+		a.mu.Unlock()
+		delay := time.Minute
+		if active {
+			delay = 2 * time.Second
+		}
+		if events == nil {
+			delay = min(delay, time.Until(retryTrack))
+		}
+		tick.Reset(delay)
+		var devs []adb.Device
+		var fromTracker bool
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
+			continue
+		case devs, fromTracker = <-events:
+			if !fromTracker {
+				events = nil
+				failures++
+				retryTrack = time.Now().Add(min(time.Minute, retryDelay(2*time.Second, failures)))
+				continue
+			}
+			failures = 0
+			if deviceListSignature(devs) == last {
+				continue
+			}
 		case <-tick.C:
 		}
 		if ctx.Err() != nil || a.isInstallingUpdate() {
 			return
 		}
 		client, _, err := a.ensureADBAndLeases()
-		var devs []adb.Device
-		if err == nil {
+		if err == nil && events == nil {
 			lctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			devs, err = client.Devices(lctx)
 			cancel()
+			if !time.Now().Before(retryTrack) {
+				if err == nil {
+					startTracker()
+				} else {
+					failures++
+					retryTrack = time.Now().Add(min(time.Minute, retryDelay(2*time.Second, failures)))
+				}
+			}
+		} else if !fromTracker {
+			devs = known
 		}
 		if err != nil {
-			backoff = min(backoff*2, 30*time.Second)
-			tick.Reset(backoff)
+			retryTrack = time.Now().Add(time.Minute)
 			continue
 		}
-		backoff = 2 * time.Second
+		known = devs
+		if now := deviceListSignature(devs); now != last {
+			last = now
+			reconnectFailures = 0
+			a.scanDevices(ctx, false)
+			nextReconnect = time.Now().Add(time.Minute)
+			continue
+		}
 		// adb keeps listing a wireless connection as "device" for minutes after the phone left
 		// Wi-Fi (for mobile data): probe each wireless one and close immediately on two quick misses.
 		dropped := false
@@ -1958,17 +2021,23 @@ func (a *App) watchDevices(ctx context.Context) {
 				dropped = true
 			}
 		}
-		now := deviceListSignature(devs)
-		changed := now != last
-		last = now
-		reconnect := time.Now().After(nextReconnect)
-		if reconnect {
-			nextReconnect = time.Now().Add(30 * time.Second)
-		}
-		if changed || dropped || (reconnect && a.wantsReconnect(devs)) {
+		if dropped {
 			a.scanDevices(ctx, false)
+		} else if !time.Now().Before(nextReconnect) && a.wantsReconnect(devs) {
+			probe, cancel := context.WithTimeout(ctx, 6*time.Second)
+			svcs, _ := client.MDNSServices(probe)
+			connected := a.reconnectRemembered(probe, client, a.onlineHashes(devs), svcs)
+			cancel()
+			if connected {
+				reconnectFailures = 0
+				if events == nil {
+					a.scanDevices(ctx, false)
+				}
+			} else {
+				reconnectFailures++
+			}
+			nextReconnect = time.Now().Add(retryDelay(time.Minute, reconnectFailures))
 		}
-		tick.Reset(backoff)
 	}
 }
 

@@ -86,10 +86,11 @@ func SetStandby(on bool, title, text string) error {
 // default network changes (ConnectivityManager.NetworkCallback; no polling).
 // Returns: a function that stops delivering events.
 func WatchNetwork(fn func(kind string)) (stop func()) {
+	dispatch := latestEvent(fn)
 	off := power.On("network", func(data []byte) {
 		var kind string
 		if json.Unmarshal(data, &kind) == nil {
-			fn(kind)
+			dispatch(kind)
 		}
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -98,7 +99,7 @@ func WatchNetwork(fn func(kind string)) (stop func()) {
 	if err := power.Call(ctx, "watchNetwork", nil, &kind); err == nil && kind != "" {
 		fn(kind)
 	}
-	return off
+	return func() { off(); _ = callPower("unwatchNetwork", nil) }
 }
 
 // WatchWirelessDebugging calls fn with this phone's Wireless debugging port whenever the system
@@ -106,13 +107,13 @@ func WatchNetwork(fn func(kind string)) (stop func()) {
 // the advertisement goes away (Wireless debugging off, or Wi-Fi lost).
 // Returns: a function that stops delivering events.
 func WatchWirelessDebugging(fn func(port int)) (stop func()) {
+	dispatch := latestEvent(fn)
 	off := power.On("adbPort", func(data []byte) {
 		var port int
 		if json.Unmarshal(data, &port) == nil {
-			fn(port)
+			dispatch(port)
 		}
 	})
-	_ = callPower("watchWirelessDebugging", nil)
 	return off
 }
 
@@ -126,8 +127,26 @@ func WatchWirelessPairing(fn func(port int)) (stop func()) {
 			fn(port)
 		}
 	})
-	_ = callPower("watchWirelessDebugging", nil)
 	return off
+}
+
+// SetDiscovery permits local ADB discovery only for a listening, authorized host.
+func SetDiscovery(on bool) { _ = callPower("wirelessDiscovery", map[string]bool{"enabled": on}) }
+
+// StandbyRunning observes the promoted service and its listener acknowledgement together.
+func StandbyRunning() bool {
+	var running bool
+	return SharedContent("standbyRunning", nil, &running) == nil && running
+}
+
+// WatchNotifications subscribes only while a desktop is reading the authenticated stream.
+func WatchNotifications(changed func()) func() {
+	off := power.On("noticesChanged", func([]byte) { changed() })
+	_ = callPower("subscribeNotices", map[string]bool{"enabled": true})
+	return func() {
+		off()
+		_ = callPower("subscribeNotices", map[string]bool{"enabled": false})
+	}
 }
 
 // Identity is what the phone calls itself: name is the device name its person set in Settings ›
@@ -217,10 +236,11 @@ func GetDaemonStatus() DaemonStatus {
 // WatchDaemon calls fn whenever the UID 2000 daemon attaches or detaches, and invokes fn once
 // immediately if a daemon is already attached.
 func WatchDaemon(fn func(DaemonStatus)) (stop func()) {
+	dispatch := latestEvent(fn)
 	off := power.On("daemon", func(data []byte) {
 		var st DaemonStatus
 		if json.Unmarshal(data, &st) == nil {
-			fn(st)
+			dispatch(st)
 		}
 	})
 	if cur := GetDaemonStatus(); cur.Ready {

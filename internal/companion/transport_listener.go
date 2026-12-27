@@ -66,10 +66,8 @@ func (s *Server) Serve(ctx context.Context) error {
 		return errors.New("companion server not listening")
 	}
 
-	go func() {
-		<-ctx.Done()
-		_ = s.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
+	defer stop()
 
 	errs := make(chan error, len(lns))
 	for _, ln := range lns {
@@ -147,7 +145,7 @@ func (s *Server) acceptTrusted(ctx context.Context, ln net.Listener, trustedOver
 			s.mu.Lock()
 			closed := s.closed
 			s.mu.Unlock()
-			if closed || errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+			if closed || ctx.Err() != nil {
 				return nil
 			}
 			return err

@@ -152,7 +152,10 @@ func TestServerExitOwnership(t *testing.T) {
 	if ctx.Err() == nil || calls != 1 || h.Running() || h.lastErr == "" {
 		t.Fatal("incomplete cleanup")
 	}
-	h.running, h.srv = true, &companion.Server{}
+	if err := h.StartServer(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.StopServer() })
 	h.finishServer(old, nil)
 	if !h.Running() || calls != 1 {
 		t.Fatal("late return retired replacement")

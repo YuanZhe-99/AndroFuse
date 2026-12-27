@@ -35,8 +35,40 @@ const (
 // in mygo.json; a development build or an unwritable install location cannot).
 var updatesEnabled = sync.OnceValue(mygo.Updater.Enabled)
 
-// updateLoop runs the daily check while AndroFuse runs (the first shortly after launch) and, each
-// minute, the automatic install the user chose.
+// updatePlan groups the inputs that can change the next update deadline.
+type updatePlan struct {
+	daily, busy, pending, checking bool
+	last                           time.Time
+	mode                           string
+}
+
+// updatePlanLocked tracks changes to update preferences and the last open session.
+func (a *App) updatePlanLocked() updatePlan {
+	u := a.update_
+	return updatePlan{daily: !a.prefs.NoDailyCheck, busy: len(a.sessions) != 0,
+		pending:  u.Found != nil && u.Found.Version != u.failed && !u.Installing,
+		checking: u.Checking, last: u.LastCheck, mode: a.prefs.AutoInstall}
+}
+
+// next returns the next daily check or installation window. Disabled updates need no timer.
+func (p updatePlan) next(now time.Time) time.Time {
+	var next time.Time
+	if (p.daily || p.mode != "") && !p.checking {
+		next = p.last.Add(24 * time.Hour)
+	}
+	if p.pending && !p.busy && p.mode == autoNight && now.Hour() != 3 {
+		night := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, now.Location())
+		if !night.After(now) {
+			night = night.AddDate(0, 0, 1)
+		}
+		if next.IsZero() || night.Before(next) {
+			next = night
+		}
+	}
+	return next
+}
+
+// updateLoop waits for a real deadline, a completed check or changed preferences.
 func (a *App) updateLoop(ctx context.Context) {
 	if !updatesEnabled() {
 		return
@@ -48,16 +80,22 @@ func (a *App) updateLoop(ctx context.Context) {
 	}
 	for {
 		a.mu.Lock()
-		daily, last, mode := !a.prefs.NoDailyCheck, a.update_.LastCheck, a.prefs.AutoInstall
+		plan, wake := a.updatePlanLocked(), a.desktop.updateWake
 		a.mu.Unlock()
-		if (daily || mode != "") && time.Since(last) >= 24*time.Hour {
+		if !plan.checking && (plan.daily || plan.mode != "") && time.Since(plan.last) >= 24*time.Hour {
 			a.CheckForUpdates()
+			plan.checking = true
 		}
-		a.autoInstall(mode)
+		a.autoInstall(plan.mode)
+		var timer <-chan time.Time
+		if at := plan.next(time.Now()); !at.IsZero() {
+			timer = time.After(time.Until(at))
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Minute):
+		case <-wake:
+		case <-timer:
 		}
 	}
 }

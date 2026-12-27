@@ -234,6 +234,10 @@ func New(profile, stateDir string) *App {
 		netViews:      make(map[string]netView),
 	}
 	a.loadPrefs()
+	if runtime.GOOS == "android" {
+		a.ensureAndroidHost()
+		return a
+	}
 	a.loadDevices()
 	a.migrateMeshLocked()
 
@@ -325,8 +329,6 @@ func (a *App) startForOS(goos string) {
 	host, _ := os.Hostname()
 	companion.SetClient(a.deviceID(), host)
 	companion.SetLocalEndpointsProvider(a.advertisedLocalEndpoints)
-	a.RefreshDiagnostics()
-	a.RefreshVMStatus()
 	a.observeDesktopPower()
 	a.startNetworkWorkers()
 }
@@ -386,6 +388,7 @@ func (a *App) Quit() {
 	a.quitting = true
 	for _, st := range a.sharing {
 		st.stopRequest()
+		st.stopNotifications()
 	}
 	clear(a.sharing)
 	if a.shortcutExpiry != nil {

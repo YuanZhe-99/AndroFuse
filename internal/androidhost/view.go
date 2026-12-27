@@ -9,13 +9,13 @@ import (
 	"net"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/YuanZhe-99/MyGo-UI/reactive"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
+	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
 	"github.com/YuanZhe-99/AndroFuse/internal/version"
 	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
@@ -274,7 +274,7 @@ func (h *Host) pairPrompt() {
 // homeTab puts the service and paired computers before setup and network details.
 func (h *Host) homeTab(wide bool) {
 	h.mu.Lock()
-	running, cfg, lastErr, active := h.running, h.cfg, h.lastErr, h.mesh.active > 0
+	running, cfg, lastErr, active := h.listenerLiveLocked(), h.cfg, h.lastErr, h.mesh.active > 0
 	h.mu.Unlock()
 
 	ui.Column().Key("comp-head").Style(style.Width(style.Fill), style.Gap(4), style.Padding(8, 4, 4, 4)).Children(func() {
@@ -376,7 +376,9 @@ func (h *Host) linkRow(key string, icon *ui.SVG, title, sub, tab string) {
 // nodeIDCard displays this phone's live unified 4x4 NodeID with a one-tap Copy button.
 func (h *Host) nodeIDCard() {
 	c := ui.Current()
-	formatted := h.NodeIDFormatted()
+	h.mu.Lock()
+	formatted := mesh.FormatNodeID(h.cfg.MeshID)
+	h.mu.Unlock()
 	display := formatted
 	if display == "" {
 		display = L.NetNodeIDPending()
@@ -407,7 +409,7 @@ func (h *Host) assistantCard() {
 
 	card().Key("comp-assistant-card").Children(func() {
 		switchRow("comp-assistant", L.NetAssistantToggle(), L.NetAssistantToggleSub(), &useAssistant, func() {
-			h.SetUseAppAssistant(useAssistant)
+			go h.SetUseAppAssistant(useAssistant)
 		})
 
 		ui.Row().Key("comp-assistant-status").Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
@@ -471,7 +473,9 @@ func (h *Host) assistantCard() {
 // *.ts.net, *.et.net, *.mygo.internal) filtered by MyGo-Network/netaddr.
 func (h *Host) directLANCard() {
 	c := ui.Current()
-	addrs := uniqueStrings(h.DetectedLocalAddresses())
+	h.mu.Lock()
+	addrs := h.addresses
+	h.mu.Unlock()
 	card().Key("comp-lan-card").Children(func() {
 		ui.Text(L.NetDirectLANTitle()).Style(style.FontWeight(style.Bold), style.FontSize(14))
 		ui.Text(L.NetDirectLANSub()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
@@ -996,29 +1000,30 @@ func (h *Host) aboutCard() {
 	})
 }
 
-// batteryRestricted reports whether Android may restrict AndroFuse in the background, read again
-// in the background at most every 3 s while a view asks, so the reminder goes away soon after the
-// phone's user allows background use.
+// batteryRestricted reads the last completed observation without calling Android during render.
 func (h *Host) batteryRestricted() bool {
 	h.mu.Lock()
-	limited, stale := h.batteryLimited, time.Since(h.batteryChecked) > 3*time.Second
-	if stale {
-		h.batteryChecked = time.Now()
+	defer h.mu.Unlock()
+	return h.batteryLimited
+}
+
+// RefreshBattery runs off the event loop on activation, including return from a system dialog.
+func (h *Host) RefreshBattery() {
+	h.mu.Lock()
+	if !h.foreground || h.batteryReading {
+		h.mu.Unlock()
+		return
 	}
+	h.batteryReading = true
 	h.mu.Unlock()
-	if stale {
-		go func() {
-			now := androidbridge.BatteryRestricted()
-			h.mu.Lock()
-			changed := now != h.batteryLimited
-			h.batteryLimited = now
-			h.mu.Unlock()
-			if changed {
-				h.notify()
-			}
-		}()
+	now := androidbridge.BatteryRestricted()
+	h.mu.Lock()
+	changed := now != h.batteryLimited
+	h.batteryLimited, h.batteryReading = now, false
+	h.mu.Unlock()
+	if changed {
+		h.notify()
 	}
-	return limited
 }
 
 // batteryReminder asks, at the top of Home, to let AndroFuse run in the background while Android
@@ -1042,38 +1047,22 @@ func (h *Host) batteryReminder() {
 	})
 }
 
-// Resumed rereads what the phone's user may have changed in Android's settings while AndroFuse
-// was in the background (battery usage), transitions foreground state back on, triggers sibling
-// NodeID consensus refresh, and wakes bridge.Manager immediately; the app calls it on App.OnActivate.
+// Resumed reconciles foreground-only resources on the serialized visibility worker.
 func (h *Host) Resumed() {
-	h.mu.Lock()
-	h.batteryChecked = time.Time{}
-	h.mu.Unlock()
 	h.SetForeground(true)
-	androidbridge.RefreshNodeID()
-	go h.reconcileAssistantNow()
-	h.notify()
+	go h.RefreshBattery()
+	h.refreshAddresses()
+	// Android can refuse a background service start even when the TCP bind succeeded.
+	h.srvOpMu.Lock()
+	defer h.srvOpMu.Unlock()
+	if h.Running() && h.Config().Standby && !androidbridge.StandbyRunning() {
+		h.applyStandby(true)
+	}
 }
 
-// openBatterySettings opens Android's battery setting for AndroFuse, then rereads it every second
-// for up to a minute and redraws once it changes: Android's "allow background use" dialog only
-// pauses the app, so no resume tells the view the phone's user answered.
+// openBatterySettings leaves the refresh to the next Activity activation.
 func (h *Host) openBatterySettings() {
 	androidbridge.OpenBatterySettings()
-	h.mu.Lock()
-	was := h.batteryLimited
-	h.mu.Unlock()
-	for range 60 {
-		time.Sleep(time.Second)
-		now := androidbridge.BatteryRestricted()
-		if now != was {
-			h.mu.Lock()
-			h.batteryLimited, h.batteryChecked = now, time.Now()
-			h.mu.Unlock()
-			h.notify()
-			return
-		}
-	}
 }
 
 // phoneDraft binds one mounted text editor to its local form.

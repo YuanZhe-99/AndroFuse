@@ -32,6 +32,8 @@ func TestMyGoCertAllowlistAndManifestContract(t *testing.T) {
 	pluginStr := string(pluginRaw)
 	for _, want := range []string{
 		"${applicationId}.mygo.netid",
+		"android.intent.action.MY_PACKAGE_REPLACED",
+		"dev.mygo.StandbyRecovery",
 		"dev.mygo.MyGoIdentityProvider",
 		"com.yuanzhe.mygo.action.IDENTITY_PROVIDER",
 	} {
@@ -103,6 +105,15 @@ func TestMyGoCertAllowlistAndManifestContract(t *testing.T) {
 		"\"foregroundChanged\"",
 		"\"wakeBridge\"",
 		"\"closeBridge\"",
+		"HostImpl.startHeadless(applicationContext)",
+		"START_STICKY",
+		"running = intent != null",
+		"main.removeCallbacks(startupTimeout)",
+		"binderCalls.execute",
+		"unregisterNetworkCallback",
+		"unregisterContentObserver",
+		"lastNetKind == \"wifi\"",
+		"epoch == discoveryEpoch",
 	} {
 		if !strings.Contains(powerStr, want) {
 			t.Errorf("Power.kt missing %q", want)
@@ -120,6 +131,19 @@ func TestProbeSafeByDefault(t *testing.T) {
 	ws := CurrentWidgetState()
 	if !ws.CompanionActive || ws.WirelessADBPort != 41235 || ws.BatteryPct != 86 {
 		t.Fatalf("unexpected widget state: %+v", ws)
+	}
+}
+
+// TestDaemonCallbackOwnership guards late Binder replies and service-only initialization.
+func TestDaemonCallbackOwnership(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("android", "Daemon.kt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, guard := range []string{"if (!eventsReady) return", "if (remote !== binder) return lastStatus", "if (remote !== b) return JSONObject()", "StandbyRecovery.request(it)"} {
+		if !strings.Contains(string(raw), guard) {
+			t.Errorf("missing Binder guard %q", guard)
+		}
 	}
 }
 

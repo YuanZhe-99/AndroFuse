@@ -46,7 +46,8 @@ type RememberedDevice struct {
 	LastSeen        time.Time             `json:"last_seen"`
 	undoLibrary     *appLibrary           // Only the transient Undo action retains these preferences.
 	health          *companionHealthCheck // Transient owner of this pairing's in-flight status request.
-	endpointRequest time.Time             // Start of the latest accepted endpoint snapshot, process-local.
+	schedule        healthSchedule
+	endpointRequest time.Time // Start of the latest accepted endpoint snapshot, process-local.
 }
 
 // CompanionBinding is how the desktop reaches a paired phone's Companion again without adb: its
@@ -193,8 +194,9 @@ func (a *App) RememberedFor(hash string) (RememberedDevice, bool) {
 // Side effects: saves devices.json.
 func (a *App) SetAutoReconnect(hash string, on bool) {
 	a.update(func() {
-		if i := a.rememberedIndexLocked(hash); i >= 0 {
+		if i := a.rememberedIndexLocked(hash); i >= 0 && a.remembered[i].AutoReconnect != on {
 			a.remembered[i].AutoReconnect = on
+			a.remembered[i].schedule = healthSchedule{}
 			a.saveDevicesLocked()
 		}
 	})
@@ -216,6 +218,7 @@ func (a *App) ForgetDevice(hash string) (RememberedDevice, bool) {
 		gone, found = a.remembered[i], true
 		if st, ok := a.sharing[hash]; ok {
 			st.stopRequest()
+			st.stopNotifications()
 		}
 		delete(a.sharing, hash)
 		delete(a.independent, hash)
@@ -323,6 +326,11 @@ func (a *App) bindActiveCompanion(ctx context.Context, hash string, port int, fi
 		a.mergeMeshRememberedLocked(hash, fingerprint, nodeID, meshHost)
 		if i := a.rememberedIndexLocked(hash); i >= 0 {
 			a.remembered[i].cancelHealthLocked()
+			a.remembered[i].schedule = healthSchedule{}
+			if st, ok := a.sharing[hash]; ok {
+				st.stopNotifications()
+				a.sharing[hash] = st
+			}
 			a.remembered[i].endpointRequest = time.Now()
 			delete(a.independent, hash)
 			if nodeID != "" {
@@ -553,6 +561,11 @@ func (a *App) storeMeshPhone(ctx context.Context, devID, fallbackName string, re
 		finalHash = r.HardwareHash
 		r.endpointRequest = time.Now()
 		r.cancelHealthLocked()
+		r.schedule = healthSchedule{}
+		if st, ok := a.sharing[finalHash]; ok {
+			st.stopNotifications()
+			a.sharing[finalHash] = st
+		}
 		delete(a.independent, finalHash)
 		delete(a.companionSeen, finalHash)
 		if res.Status != nil {
@@ -606,6 +619,7 @@ func (a *App) mergeMeshRememberedLocked(realHash, fingerprint, nodeID, meshHost 
 	oldHash := prov.HardwareHash
 	if st, ok := a.sharing[oldHash]; ok {
 		st.stopRequest()
+		st.stopNotifications()
 		delete(a.sharing, oldHash)
 	}
 	if lib, ok := a.prefs.Libraries[oldHash]; ok {
@@ -791,7 +805,11 @@ func (a *App) syncActiveCompanionEndpoints(ctx context.Context, hash string, pai
 	if raw == nil || ctx.Err() != nil {
 		return
 	}
-	clean := filterEndpointSnapshot(raw, a.localDetectedAddresses())
+	// An authenticated withdrawal has no addresses to compare against local interfaces.
+	clean := []string{}
+	if len(raw) > 0 {
+		clean = filterEndpointSnapshot(raw, a.localDetectedAddresses())
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil || !a.samePairingLocked(hash, paired) {
@@ -826,17 +844,20 @@ func (a *App) reconnectRemembered(ctx context.Context, client *adb.Client, onlin
 	}
 	a.mu.Unlock()
 	connected := false
+	attempted := make(map[string]bool)
 	for _, r := range want {
 		done := false
 		for _, s := range svcs {
-			if s.CanConnect && s.HardwareHash == r.HardwareHash {
+			if s.CanConnect && s.HardwareHash == r.HardwareHash && !attempted[s.Addr] {
+				attempted[s.Addr] = true
 				if _, err := client.ConnectTLS(ctx, s.Addr, false); err == nil {
 					done = true
 					break
 				}
 			}
 		}
-		if !done && r.Endpoint != "" {
+		if !done && r.Endpoint != "" && !attempted[r.Endpoint] {
+			attempted[r.Endpoint] = true
 			_, err := client.ConnectTLS(ctx, r.Endpoint, false)
 			done = err == nil
 		}

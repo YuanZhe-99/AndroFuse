@@ -88,7 +88,8 @@ func isSamsungPhone(p launcherPhone) bool {
 
 // companionLiveLocked includes other paired phones with a recent authenticated status response.
 func (a *App) companionLiveLocked(hash string) bool {
-	return hash != "" && (a.compConnected && hash == a.compHash || time.Since(a.companionSeen[hash]) < 45*time.Second)
+	seen := a.companionSeen[hash]
+	return hash != "" && (seen.IsZero() && a.compConnected && hash == a.compHash || time.Since(seen) < visibleHealth)
 }
 
 func rememberedNodeIDFormatted(r RememberedDevice) string {
@@ -189,7 +190,9 @@ func (a *App) launcherPhones() []launcherPhone {
 		}
 		live := a.compHashConnected(id)
 		way, inNet := a.networkWay(r)
-		if !live && !inNet {
+		// A directory entry may survive a failed listener. Keep the discovered
+		// route for retry, without presenting a known failed service as online.
+		if !live && (!inNet || r.schedule.failures > 0) {
 			continue
 		}
 		seen[id] = true

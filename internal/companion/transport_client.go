@@ -109,7 +109,6 @@ func Dial(ctx context.Context, addr, token, expectedFingerprint string) (*Client
 		_ = tlsConn.Close()
 		return nil, ErrFingerprint
 	}
-	tuneStreamConn(tlsConn)
 	c.peer = authRes
 	return c, nil
 }

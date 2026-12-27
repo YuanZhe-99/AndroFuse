@@ -298,6 +298,7 @@ func isPermanentDaemonCtrlErr(err error) bool {
 // never collide on single-waiter userspace bridge listeners.
 // Returns: the streams, which the caller closes; c is consumed either way.
 func OpenDaemonStream(ctx context.Context, c *Client, addr, token, fingerprint string, req DaemonStreamRequest) (DaemonStreams, error) {
+	tuneStreamConn(c.conn)
 	type side struct {
 		c   *Client
 		err error
@@ -336,6 +337,7 @@ func OpenDaemonStream(ctx context.Context, c *Client, addr, token, fingerprint s
 
 	attachStream := func(pre *Client, stream string) (net.Conn, error) {
 		tryClient := func(sc *Client) (net.Conn, error) {
+			tuneStreamConn(sc.conn)
 			cWait, cCancel := context.WithTimeout(ctx, 12*time.Second)
 			defer cCancel()
 			if err := sc.call(cWait, "daemon.ctrl", DaemonCtrlRequest{SessionID: res.SessionID, Stream: stream}, nil); err != nil {

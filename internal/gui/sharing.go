@@ -29,6 +29,8 @@ const batchUpload = "upload"
 // sharingState is device-scoped, volatile data. No notification, clipboard or file path enters preferences.
 type sharingState struct {
 	SyncNotices, alertsDenied bool
+	watch                     *noticeWatch
+	watchFailures             int
 	Trail                     []companion.InboxEntry
 	Files                     []companion.InboxEntry
 	Notices                   []companion.NotificationEvent
@@ -60,6 +62,8 @@ func (st *sharingState) stopRequest() {
 
 // stopNotifications also prevents a pending refresh from restarting synchronization.
 func (st *sharingState) stopNotifications() {
+	st.closeWatch()
+	st.watchFailures = 0
 	if st.operation == pageAlerts {
 		st.stopRequest()
 	}
@@ -209,18 +213,17 @@ func (a *App) shareCall(hash, operation string, run func(context.Context, *compa
 	go func() {
 		defer cancel()
 		var apply func(*sharingState)
+		var c *companion.Client
+		var stop func() bool
 		var err error
 		r, ok := a.RememberedFor(hash)
 		if ok && r.Companion != nil {
 			var token []byte
 			token, err = openSecret(r.Companion.SealedToken)
 			if err == nil {
-				var c *companion.Client
 				c, _, err = a.findCompanion(ctx, hash, *r.Companion, string(token))
 				if err == nil {
-					defer c.Close()
-					stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-					defer stop()
+					stop = context.AfterFunc(ctx, func() { _ = c.Close() })
 					if a.applyRequestPermissions(ctx, r, generation, c.PeerInfo().Permissions) {
 						apply, err = run(ctx, c)
 					} else {
@@ -231,6 +234,10 @@ func (a *App) shareCall(hash, operation string, run func(context.Context, *compa
 		} else {
 			err = errors.New("phone is no longer paired")
 		}
+		if stop != nil && !stop() {
+			err = context.Canceled
+		}
+		adopted := false
 		a.update(func() {
 			st := a.sharing[hash]
 			if st.Generation != generation {
@@ -246,10 +253,16 @@ func (a *App) shareCall(hash, operation string, run func(context.Context, *compa
 				if apply != nil {
 					apply(&st)
 				}
+				if operation == pageAlerts {
+					adopted = a.adoptNoticeWatchLocked(&st, r, c)
+				}
 			}
 			st.Revision++
 			a.sharing[hash] = st
 		})
+		if !adopted {
+			_ = c.Close()
+		}
 	}()
 }
 
@@ -519,6 +532,9 @@ func (a *App) sharingPage(page string, p launcherPhone) {
 			}
 			ui.PrimaryButton(label).Key("sync-alerts").Disabled(st.Busy).OnClick(func() {
 				a.shareCall(hash, pageAlerts, func(ctx context.Context, c *companion.Client) (func(*sharingState), error) {
+					if !st.SyncNotices && c.PeerInfo().NoticeWatch {
+						return func(v *sharingState) { v.SyncNotices = true; v.Message = "" }, nil
+					}
 					items, err := c.Notifications(ctx)
 					return func(v *sharingState) {
 						v.SyncNotices = true

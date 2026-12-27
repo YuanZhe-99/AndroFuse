@@ -178,6 +178,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay b
 	devName, maker, brand := s.identityExtras()
 	_ = writeEnvelope(enc, authEnv.ID, "auth.res", AuthResponse{
 		OK:                  true,
+		NoticeWatch:         s.handler.WatchNotifications != nil && s.handler.ListNotifications != nil,
 		FileChunks:          s.handler.OnFilePush != nil,
 		DeviceModel:         s.model,
 		DeviceName:          devName,
@@ -210,8 +211,12 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn, trustedOverlay b
 			continue
 		}
 		streamConn := net.Conn(&bufferedConn{Conn: conn, r: br})
+		if env.Type == "notification.watch" {
+			s.serveNoticeWatch(ctx, streamConn, enc, env)
+			return
+		}
 		if env.Type == "tunnel.open" {
-			tuneStreamConn(streamConn)
+			tuneTunnelConn(streamConn)
 			s.serveTunnel(streamConn, enc, env)
 			return
 		}

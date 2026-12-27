@@ -281,12 +281,16 @@ func (a *App) onBridgeManagerUpdate(ms bridge.ManagerSnapshot) {
 		fwd.UpdateSnapshot(snap)
 	}
 	visibleChanged := !assistantSnapVisibleEqual(a.assistantSnap, snap)
+	// The built-in directory changes independently of the Assistant. A lease
+	// event can be the first observation after a native network became ready.
+	rebuild := visibleChanged || len(a.netViews) != 0
 	a.assistantSnap = snap
 	a.mu.Unlock()
 
-	a.refreshPeerDiscSnapshot()
-	a.checkOverlayRouteTransitions(context.Background())
-
+	if rebuild {
+		a.refreshPeerDiscSnapshot()
+		a.checkOverlayRouteTransitions(context.Background())
+	}
 	if visibleChanged {
 		a.refreshViews()
 		a.refreshTray()

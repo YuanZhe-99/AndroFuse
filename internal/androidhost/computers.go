@@ -28,6 +28,7 @@ type PairedComputer struct {
 	AdvertisedEndpoints []string  `json:"advertised_endpoints,omitempty"`
 	EndpointsAt         time.Time `json:"endpoints_at,omitzero"`
 	endpointSeq         uint64
+	lastSaved           time.Time
 	PairedAt            time.Time `json:"paired_at"`
 	LastSeen            time.Time `json:"last_seen,omitempty"`
 }
@@ -179,7 +180,7 @@ func (h *Host) revokeWindowConsent() {
 // checkToken reports whether an auth request's token is a paired computer's, and records that it
 // connected (Handler.CheckToken). The phone's one shared token from before per-computer pairings
 // is still accepted, and that computer then joins the list under the token it holds.
-// Side effects: saves companion.json when the list changed or at most once a minute.
+// Side effects: persists identity and address changes immediately, batching last-seen timestamps hourly.
 func (h *Host) checkToken(req companion.AuthRequest) bool {
 	hash := tokenHash(req.Token)
 	now := time.Now()
@@ -189,7 +190,10 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 		if subtle.ConstantTimeCompare([]byte(c.TokenHash), []byte(hash)) != 1 {
 			continue
 		}
-		save := c.expireEndpoints(now) || now.Sub(c.LastSeen) > time.Minute
+		if c.lastSaved.IsZero() {
+			c.lastSaved = c.LastSeen
+		}
+		save := c.expireEndpoints(now) || now.Sub(c.lastSaved) >= time.Hour
 		if name := strings.TrimSpace(req.ClientName); name != "" && name != c.Name {
 			c.Name, save = name, true
 		}
@@ -234,6 +238,7 @@ func (h *Host) checkToken(req companion.AuthRequest) bool {
 // A legacy omission leaves the cache alone. An explicit empty array withdraws it.
 func (h *Host) finishAuthLocked(c *PairedComputer, raw []string, save bool) bool {
 	if save {
+		c.lastSaved = c.LastSeen
 		h.saveConfigLocked()
 	}
 	if raw == nil {

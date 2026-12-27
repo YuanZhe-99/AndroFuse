@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YuanZhe-99/AndroFuse/internal/adb"
 	"github.com/egoist/mygo"
 )
 
@@ -13,7 +14,13 @@ type desktopLifetime struct {
 	visible          map[*mygo.Window]bool
 	locked, sleeping bool
 	suspends         uint64
+	network          uint64
 	changed          chan struct{}
+	healthWake       chan struct{}
+	updateWake       chan struct{}
+	updatePlan       updatePlan
+	adbWake          chan struct{}
+	fastADB          bool
 	scanCancel       context.CancelFunc
 	scanDone         chan struct{}
 }
@@ -23,12 +30,13 @@ type desktopDemand struct {
 	interactive, sessions, joined, reconnect, paired bool
 	sleeping                                         bool
 	suspends                                         uint64
+	network                                          uint64
 	expires                                          time.Time
 }
 
 // desktopDemandLocked treats screen lock like hiding all surfaces. Only suspend overrides sessions.
 func (a *App) desktopDemandLocked() desktopDemand {
-	d := desktopDemand{sleeping: a.desktop.sleeping, suspends: a.desktop.suspends}
+	d := desktopDemand{sleeping: a.desktop.sleeping, suspends: a.desktop.suspends, network: a.desktop.network}
 	if d.sleeping || a.quitting || a.update_.Installing {
 		return d
 	}
@@ -76,24 +84,70 @@ func (a *App) desktopLANWanted() bool {
 func (a *App) desktopHealthWanted(r RememberedDevice) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.healthIntervalLocked(r) != 0
+}
+
+const (
+	activeHealth  = 15 * time.Second
+	visibleHealth = time.Minute
+	trayHealth    = 10 * time.Minute
+)
+
+// healthIntervalLocked scopes fast checks to the actual consumer of each phone.
+func (a *App) healthIntervalLocked(r RememberedDevice) time.Duration {
 	if a.desktop.sleeping || a.quitting || a.update_.Installing {
-		return false
+		return 0
 	}
-	if a.desktop.changed == nil || r.AutoReconnect || a.sharing[r.HardwareHash].SyncNotices || a.desktopDemandLocked().interactive || (a.micUplinkActive && a.compHash == r.HardwareHash) {
-		return true
+	share := a.sharing[r.HardwareHash]
+	if share.SyncNotices && share.watch == nil || a.micUplinkActive && a.compHash == r.HardwareHash {
+		return activeHealth
 	}
 	for _, sw := range a.sessions {
 		if sw.spec.DeviceKey == r.HardwareHash {
-			return true
+			return activeHealth
 		}
 	}
-	return false
+	if a.desktop.changed == nil || a.desktopDemandLocked().interactive {
+		return visibleHealth
+	}
+	if r.AutoReconnect || share.SyncNotices {
+		return trayHealth
+	}
+	return 0
 }
 
 // desktopChangedLocked coalesces notifications without waiting on a worker from the UI thread.
 func (a *App) desktopChangedLocked() {
+	a.wakeHealthLocked()
+	if fast := a.fastADBLocked(); fast != a.desktop.fastADB {
+		a.desktop.fastADB = fast
+		select {
+		case a.desktop.adbWake <- struct{}{}:
+		default:
+		}
+	}
+	if plan := a.updatePlanLocked(); plan != a.desktop.updatePlan {
+		a.desktop.updatePlan = plan
+		select {
+		case a.desktop.updateWake <- struct{}{}:
+		default:
+		}
+	}
 	select {
 	case a.desktop.changed <- struct{}{}:
+	default:
+	}
+}
+
+// fastADBLocked preserves wireless failure detection during a live session or setup.
+func (a *App) fastADBLocked() bool {
+	return len(a.sessions) > 0 || a.activate.Open || a.addWizard.Open || a.micUplinkActive
+}
+
+// wakeHealthLocked recalculates deadlines without starting another dial or resetting backoff.
+func (a *App) wakeHealthLocked() {
+	select {
+	case a.desktop.healthWake <- struct{}{}:
 	default:
 	}
 }
@@ -135,6 +189,14 @@ func (a *App) observeDesktopPower() {
 		a.mu.Unlock()
 	}
 	off := []func(){
+		mygo.Network.OnChanged(func(s mygo.NetworkStatus) {
+			if s.Online {
+				a.mu.Lock()
+				a.desktop.network++
+				a.desktopChangedLocked()
+				a.mu.Unlock()
+			}
+		}),
 		mygo.Power.OnLockScreen(func() { lock(true) }), mygo.Power.OnUnlockScreen(func() { lock(false) }),
 		mygo.Power.OnSuspend(func() { a.setDesktopSleep(true) }), mygo.Power.OnResume(func() { a.setDesktopSleep(false) }),
 	}
@@ -155,6 +217,7 @@ func (a *App) setDesktopSleep(on bool) {
 	a.desktop.sleeping = on
 	if on {
 		a.desktop.suspends++
+		a.closeNoticeWatchesLocked()
 		if a.desktop.scanCancel != nil {
 			a.desktop.scanCancel()
 		}
@@ -208,7 +271,8 @@ func (a *App) runDesktop(ctx context.Context, changed <-chan struct{}) {
 			}
 			if !d.sleeping && ctx.Err() == nil {
 				resume := awake.cancel == nil
-				a.applyDesktopDemand(work, &workers.WaitGroup, d, resume)
+				restored := d.network != previous.network || d.suspends != previous.suspends || previous.sleeping
+				a.applyDesktopDemand(work, &workers.WaitGroup, d, resume, restored)
 				if resume {
 					var active context.Context
 					active, awake.cancel = context.WithCancel(ctx)
@@ -230,7 +294,15 @@ func (a *App) runDesktop(ctx context.Context, changed <-chan struct{}) {
 }
 
 // applyDesktopDemand starts only the observation loops with a current consumer.
-func (a *App) applyDesktopDemand(ctx context.Context, workers *sync.WaitGroup, d desktopDemand, resume bool) {
+func (a *App) applyDesktopDemand(ctx context.Context, workers *sync.WaitGroup, d desktopDemand, resume, restored bool) {
+	if d.interactive || d.sessions {
+		a.mu.Lock()
+		ready := a.diagReady
+		a.mu.Unlock()
+		if !ready {
+			a.RefreshDiagnostics()
+		}
+	}
 	a.rt.coreMu.Lock()
 	mgr := a.rt.bridgeMgr
 	a.rt.coreMu.Unlock()
@@ -242,15 +314,18 @@ func (a *App) applyDesktopDemand(ctx context.Context, workers *sync.WaitGroup, d
 		a.syncAssistantLease()
 	}
 	if d.interactive || d.joined && (d.sessions || d.paired) {
-		workers.Go(func() { a.pollNetworks(ctx) })
+		workers.Go(func() { a.pollNetworks(ctx, d) })
 	}
 	if d.interactive || d.sessions || d.paired {
-		workers.Go(func() { a.watchDesktopHealth(ctx) })
+		workers.Go(func() { a.watchDesktopHealth(ctx, restored) })
 	}
 	if d.interactive || d.sessions {
 		workers.Go(func() { a.watchDevices(ctx) })
 	} else if d.reconnect || resume {
-		workers.Go(func() { a.watchDesktopReconnect(ctx, d.reconnect) })
+		if d.reconnect {
+			workers.Go(func() { a.watchTrayADB(ctx) })
+		}
+		workers.Go(func() { a.watchDesktopReconnect(ctx, d.reconnect, resume, restored) })
 	}
 }
 
@@ -323,32 +398,104 @@ func (a *App) suspendDesktopNetworks(ctx context.Context) {
 	}
 }
 
-// watchDesktopHealth joins every poll before the next observation lifetime can take ownership.
-func (a *App) watchDesktopHealth(ctx context.Context) {
+// watchDesktopHealth sleeps until the earliest phone deadline or an actual state change.
+// A transition to the tray never triggers a final burst of probes.
+func (a *App) watchDesktopHealth(ctx context.Context, restored bool) {
 	var probes sync.WaitGroup
 	defer probes.Wait()
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
-	for {
+	started := time.Now()
+	for ctx.Err() == nil {
+		a.mu.Lock()
+		wake := a.desktop.healthWake
+		now := time.Now()
+		var earliest time.Time
+		var due []RememberedDevice
+		for i := range a.remembered {
+			r := &a.remembered[i]
+			if r.Companion == nil || r.health != nil || a.activate.Open && !a.activate.Done && a.activate.Hash == r.HardwareHash {
+				continue
+			}
+			period := a.healthIntervalLocked(*r)
+			if period == 0 {
+				continue
+			}
+			at := r.schedule.due(started, period, restored)
+			if !at.After(now) {
+				due = append(due, *r)
+				r.schedule.checked = now
+				r.schedule.watchRetry = false
+				at = now.Add(period)
+			}
+			if earliest.IsZero() || at.Before(earliest) {
+				earliest = at
+			}
+		}
+		a.mu.Unlock()
+		for _, r := range due {
+			if ctx.Err() == nil && a.shouldPollCompanion(r) {
+				if h := a.reserveHealth(ctx, r, healthScheduled); h != nil {
+					probes.Go(func() { a.runCompanionHealth(r, h) })
+				}
+			}
+		}
+		var deadline <-chan time.Time
+		if !earliest.IsZero() {
+			deadline = time.After(time.Until(earliest))
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
+		case <-wake:
+		case <-deadline:
 		}
-		for _, r := range a.rememberedList() {
-			if ctx.Err() == nil && r.Companion != nil && a.desktopHealthWanted(r) && a.shouldPollCompanion(r) {
-				probes.Go(func() { a.checkCompanionHealthOnce(ctx, r) })
-			}
-		}
-		timer.Reset(15 * time.Second)
 	}
 }
 
+// watchTrayADB listens only to an already running local server. Ignore its initial snapshot
+// and never start a server or retry a failed subscription in an otherwise quiet tray.
+func (a *App) watchTrayADB(ctx context.Context) {
+	first := true
+	var last string
+	_ = adb.TrackDevices(ctx, func(devs []adb.Device) {
+		sig := deviceListSignature(devs)
+		if first || sig == last {
+			first, last = false, sig
+			return
+		}
+		last = sig
+		online := a.onlineHashes(devs)
+		for _, r := range a.rememberedList() {
+			if r.AutoReconnect && online[r.HardwareHash] != a.hasOnlineADB(r.HardwareHash) {
+				a.scanDevices(ctx, false)
+				return
+			}
+		}
+	})
+}
+
 // watchDesktopReconnect checks stale leases once, then only services opted-in wireless phones.
-func (a *App) watchDesktopReconnect(ctx context.Context, reconnect bool) {
+func (a *App) watchDesktopReconnect(ctx context.Context, reconnect, recoverStartup, restored bool) {
+	var failures int
 	for ctx.Err() == nil {
+		if !recoverStartup && !restored {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(retryDelay(trayHealth, failures)):
+			}
+		}
+		// Lease recovery is local. Starting hidden or hiding the last window
+		// does not itself require any wireless connection attempt.
+		want := reconnect && (!recoverStartup || restored) && a.wantsReconnect(nil)
+		if !want && !recoverStartup && !reconnect {
+			return
+		}
+		if !want && !recoverStartup {
+			restored = false
+			continue
+		}
+		recoverStartup, restored = false, false
 		client, store, err := a.ensureADBAndLeases()
-		want := reconnect && a.wantsReconnect(nil)
 		a.rt.coreMu.Lock()
 		recoverLeases := !a.rt.recoverRan && store != nil && len(store.List()) > 0
 		if err == nil && !recoverLeases {
@@ -372,18 +519,16 @@ func (a *App) watchDesktopReconnect(ctx context.Context, reconnect bool) {
 					connected := a.reconnectRemembered(retry, client, a.onlineHashes(devs), svcs)
 					done()
 					if connected {
+						failures = 0
 						a.scanDevices(ctx, false)
+					} else {
+						failures++
 					}
 				}
 			}
 		}
 		if !reconnect {
 			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(30 * time.Second):
 		}
 	}
 }

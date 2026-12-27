@@ -297,13 +297,20 @@ func (a *App) CloseActivateModal() {
 // Activation or Wireless debugging modal is open, automatically bootstrapping or marking paired
 // as soon as USB or trusted Wi-Fi Debugging becomes reachable (`INV-07`).
 func (a *App) startActivatePoll(ctx context.Context, hash string) {
-	tick := time.NewTicker(2 * time.Second)
-	defer tick.Stop()
+	var nextScan time.Time
 	poll := func() bool {
 		a.mu.Lock()
 		adbOnly := a.activate.PairADBOnly
+		visible := a.desktop.changed == nil || a.desktopDemandLocked().interactive
 		a.mu.Unlock()
-		a.RefreshDevices()
+		if !visible || ctx.Err() != nil {
+			return false
+		}
+		// The device tracker handles arrivals. Avoid repeated full DeX, VM and LAN scans.
+		if time.Now().After(nextScan) {
+			a.scanDevices(ctx, true)
+			nextScan = time.Now().Add(30 * time.Second)
+		}
 		r, ok := a.RememberedFor(hash)
 		if !ok {
 			return false
@@ -407,7 +414,7 @@ func (a *App) startActivatePoll(ctx context.Context, hash string) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-time.After(2 * time.Second):
 			if poll() {
 				return
 			}

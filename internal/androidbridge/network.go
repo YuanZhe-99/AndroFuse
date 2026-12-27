@@ -1,6 +1,39 @@
 package androidbridge
 
-import "github.com/YuanZhe-99/MyGo-Network/nodeid"
+import (
+	"sync"
+
+	"github.com/YuanZhe-99/MyGo-Network/nodeid"
+)
+
+// latestEvent moves native callbacks off MyGo's event loop. A single worker applies
+// the newest pending value after a slow transition, without any idle goroutine.
+func latestEvent[T any](apply func(T)) func(T) {
+	var mu sync.Mutex
+	var pending T
+	var busy, dirty bool
+	return func(value T) {
+		mu.Lock()
+		defer mu.Unlock()
+		pending, dirty = value, true
+		if busy {
+			return
+		}
+		busy = true
+		go func() {
+			mu.Lock()
+			defer mu.Unlock()
+			for dirty {
+				v := pending
+				dirty = false
+				mu.Unlock()
+				apply(v)
+				mu.Lock()
+			}
+			busy = false
+		}()
+	}
+}
 
 // InitMyGoNetwork registers AndroFuse's Android platform providers with MyGo-Network
 // (`nodeid.RegisterAndroidProvider`, `bridge.RegisterPlatformDialer`, and

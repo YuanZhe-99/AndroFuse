@@ -56,6 +56,14 @@ func unwrapTCPConn(c net.Conn) *net.TCPConn {
 	return nil
 }
 
+// tuneTunnelConn allows a parked ADB connection to stay quiet between real commands.
+func tuneTunnelConn(c net.Conn) {
+	if tcp := unwrapTCPConn(c); tcp != nil {
+		_ = tcp.SetNoDelay(true)
+		_ = tcp.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: 5 * time.Minute, Interval: 30 * time.Second, Count: 3})
+	}
+}
+
 // tuneStreamConn disables Nagle's algorithm and enables fast TCP keepalive on TCP/TLS stream
 // sockets so small packets flow immediately and half-open cellular/Wi-Fi switches fail fast.
 func tuneStreamConn(c net.Conn) {
@@ -103,6 +111,7 @@ func DialTunnel(ctx context.Context, addr, token, fingerprint string, port int) 
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	tuneTunnelConn(c.conn)
 	err = c.call(ctx, "tunnel.open", TunnelRequest{Port: port}, nil)
 	if !stop() || ctx.Err() != nil {
 		err = ctx.Err()

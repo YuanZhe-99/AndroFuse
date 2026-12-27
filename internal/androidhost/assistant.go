@@ -3,7 +3,7 @@ package androidhost
 import (
 	"context"
 	"fmt"
-	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"math/rand/v2"
 	"net"
 	"reflect"
 	"slices"
@@ -19,20 +19,109 @@ import (
 
 	"github.com/YuanZhe-99/AndroFuse/internal/androidbridge"
 	"github.com/YuanZhe-99/AndroFuse/internal/mesh"
+	L "github.com/YuanZhe-99/AndroFuse/locales"
 )
 
-// activityConn wraps an active tunneled net.Conn so its bridge.Manager activity lease
-// releases immediately when the connection closes.
+// activityConn holds a stream lease only while the ADB tunnel carries application data.
+// A paired but idle adb server can leave its transport open for hours.
 type activityConn struct {
 	net.Conn
-	once    sync.Once
+	mu      sync.Mutex
+	closed  bool
+	acquire func() func()
 	release func()
+	expiry  *time.Timer
+	last    time.Time
 }
 
+const tunnelIdle = 12 * time.Second
+
+// tunnelActivity keeps an idle socket usable without renewing the transfer locks indefinitely.
+func (h *Host) tunnelActivity(ctx context.Context, conn net.Conn, release func()) *activityConn {
+	c := &activityConn{Conn: conn, acquire: func() func() { return h.streamActivity(ctx) }, release: release}
+	c.touch()
+	return c
+}
+
+// touch records progress without allocating or resetting a timer on each packet.
+func (c *activityConn) touch() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	if c.release == nil {
+		c.release = c.acquire()
+	}
+	c.last = time.Now()
+	if c.expiry == nil {
+		c.expiry = time.AfterFunc(tunnelIdle, c.expire)
+	}
+}
+
+// expire checks for intervening data before releasing the tunnel's own contribution.
+func (c *activityConn) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.release == nil {
+		return
+	}
+	if remaining := tunnelIdle - time.Since(c.last); remaining > 0 {
+		c.expiry.Reset(remaining)
+		return
+	}
+	c.release()
+	c.release, c.expiry = nil, nil
+}
+
+// Read renews activity on bytes from adbd, never on a blocked read.
+func (c *activityConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+
+// Write renews activity on bytes delivered to adbd.
+func (c *activityConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+
+// Close cancels idle expiration and prevents pending I/O from reacquiring a lease.
 func (c *activityConn) Close() error {
 	err := c.Conn.Close()
-	c.once.Do(c.release)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	if c.expiry != nil {
+		c.expiry.Stop()
+	}
+	if c.release != nil {
+		c.release()
+		c.release = nil
+	}
 	return err
+}
+
+// assistantPackageChanged suspends retries while the signed provider is absent.
+// User intent is independent of package availability and survives replacement.
+func (h *Host) assistantPackageChanged(installed bool) {
+	h.srvOpMu.Lock()
+	defer h.srvOpMu.Unlock()
+	h.mu.Lock()
+	h.assistantAbsent = !installed
+	enabled := installed && (h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant)
+	mgr := h.bridgeMgr
+	h.mu.Unlock()
+	if mgr != nil {
+		mgr.SetEnabled(enabled)
+		mgr.TriggerArbitrate()
+	}
 }
 
 // UseAppAssistant reports whether connecting via EasyTier MyGo's App Network Assistant is enabled
@@ -59,9 +148,10 @@ func (h *Host) SetUseAppAssistant(on bool) {
 	h.appendAuditLocked(L.NetAssistantSection, fmt.Sprintf("app network assistant=%v", on))
 	h.saveConfigLocked()
 	mgr := h.bridgeMgr
+	enabled := on && !h.assistantAbsent
 	h.mu.Unlock()
 	if mgr != nil {
-		mgr.SetEnabled(on)
+		mgr.SetEnabled(enabled)
 		mgr.TriggerArbitrate()
 	}
 	h.notify()
@@ -79,6 +169,9 @@ func (h *Host) SetForeground(fg bool) {
 		return
 	}
 	h.foreground = fg
+	if !fg {
+		h.addresses = nil
+	}
 	h.updateGraceLocked()
 	h.mu.Unlock()
 
@@ -152,6 +245,43 @@ func (h *Host) DirectLANAddrs() []string {
 	return addrs
 }
 
+// refreshAddresses coalesces topology changes into a single worker. No native or Rust calls
+// run under the view lock. Discard a result if the topology changed while it was read.
+func (h *Host) refreshAddresses() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.foreground {
+		return
+	}
+	if h.addressReading {
+		h.addressDirty = true
+		return
+	}
+	h.addressReading = true
+	go func() {
+		for {
+			h.meshID()
+			addrs := uniqueStrings(h.DetectedLocalAddresses())
+			h.mu.Lock()
+			if h.addressDirty && h.foreground {
+				h.addressDirty = false
+				h.mu.Unlock()
+				continue
+			}
+			h.addressDirty, h.addressReading = false, false
+			visible := h.foreground
+			if visible {
+				h.addresses = addrs
+			}
+			h.mu.Unlock()
+			if visible {
+				h.notify()
+			}
+			return
+		}
+	}()
+}
+
 // DetectedLocalAddresses returns proxy-clean detected local addresses for this phone (LAN IPv4,
 // `.local`, `*.ts.net`, `*.et.net`, `*.mygo.internal`) for read-only display chips and peer sync.
 func (h *Host) DetectedLocalAddresses() []string {
@@ -179,6 +309,17 @@ func (h *Host) DetectedLocalAddresses() []string {
 	return mesh.DetectLocalAddresses(ctx, hubStatus, extras...)
 }
 
+// endpointSnapshot shares interface and core reads between authentication and its immediate
+// status request. Every path change invalidates the cache, even within the same transport.
+type endpointSnapshot struct {
+	path      uint64
+	port      int
+	instance  orchestrator.Instance
+	hub       *bridge.Status
+	until     time.Time
+	addresses []string
+}
+
 // AdvertisedEndpoints returns proxy-clean connectable `host:port` endpoints for this Companion
 // (LAN IPv4, `.local`, `*.ts.net`, `*.et.net`, `*.mygo.internal`), exchanged only after TLS auth.
 func (h *Host) AdvertisedEndpoints() []string {
@@ -186,6 +327,11 @@ func (h *Host) AdvertisedEndpoints() []string {
 	srv, path := h.srv, h.mesh.path
 	port := h.servicePortLocked()
 	hubStatus, instance := h.advertisingPathsLocked()
+	cache := h.endpointCache
+	if port > 0 && cache.port == port && cache.path == path && cache.instance == instance && time.Now().Before(cache.until) && reflect.DeepEqual(hubStatus, cache.hub) {
+		h.mu.Unlock()
+		return slices.Clone(cache.addresses)
+	}
 	mgr := h.mesh.mgr
 	h.mu.Unlock()
 	if port <= 0 {
@@ -211,8 +357,9 @@ func (h *Host) AdvertisedEndpoints() []string {
 		return nil
 	}
 	if eps == nil {
-		return []string{}
+		eps = []string{}
 	}
+	h.endpointCache = endpointSnapshot{path: path, port: port, instance: instance, hub: hubStatus, until: time.Now().Add(2 * time.Second), addresses: slices.Clone(eps)}
 	return eps
 }
 
@@ -331,7 +478,7 @@ func (h *Host) startAssistantManager() {
 	h.assistantSeq++
 	seq := h.assistantSeq
 	policy := h.desiredBackgroundPolicyLocked()
-	enabled := h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant
+	enabled := !h.assistantAbsent && (h.cfg.UseAppAssistant == nil || *h.cfg.UseAppAssistant)
 	fg := h.foreground
 	idleGrace := h.idleGrace
 	if enabled && h.cfg.Mesh != nil && h.mesh.eval.PublicNetID == "" && (fg || h.cfg.Standby) {
@@ -348,6 +495,8 @@ func (h *Host) startAssistantManager() {
 		BackgroundPolicy:  policy,
 		Disabled:          true,
 		IdleGrace:         idleGrace,
+		ReconnectInitial:  time.Second + rand.N(500*time.Millisecond),
+		ReconnectMax:      4*time.Minute + rand.N(time.Minute),
 		ListenFilter:      phoneListenFilter,
 		OnInbound:         func(c net.Conn) { h.handleBridgeInbound(seq, c) },
 		Arbitrate: func(*bridge.Status) bool {
@@ -572,6 +721,9 @@ func (h *Host) onBridgeManagerUpdate(seq uint64, ms bridge.ManagerSnapshot) {
 	h.mu.Unlock()
 
 	if !assistantSnapVisibleEqual(prevSnap, snap) {
+		if !reflect.DeepEqual(prevSnap.SharedNetworks, snap.SharedNetworks) {
+			h.refreshAddresses()
+		}
 		h.notify()
 	}
 }

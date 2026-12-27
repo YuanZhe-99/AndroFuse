@@ -412,7 +412,7 @@ func TestStatusReportsWirelessPortEvenWhenTunnelDisabled(t *testing.T) {
 	h.apkHash = "deadbeef"
 	h.mu.Unlock()
 	st := h.Status()
-	if st.WirelessADBPort != 38102 || st.ADBTunnelAllowed || !st.ScreenShareAllowed || st.AppVersion == "" || st.CompanionPort != 38200 || !st.StandbyRunning || st.AppBuildHash != "deadbeef" {
+	if st.WirelessADBPort != 38102 || st.ADBTunnelAllowed || !st.ScreenShareAllowed || st.AppVersion == "" || st.CompanionPort != 0 || st.StandbyRunning || st.AppBuildHash != "deadbeef" {
 		t.Fatalf("Status() missing full phone state: %+v", st)
 	}
 }

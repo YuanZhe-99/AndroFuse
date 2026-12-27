@@ -79,6 +79,7 @@ type AuthRequest struct {
 
 // AuthResponse summarizes device identity, certificate fingerprint, and active permissions.
 type AuthResponse struct {
+	NoticeWatch     bool        `json:"notification_watch,omitempty"`
 	FileChunks      bool        `json:"file_chunks,omitempty"`
 	OK              bool        `json:"ok"`
 	DeviceModel     string      `json:"device_model"`

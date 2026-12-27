@@ -1777,13 +1777,13 @@ func (msgs Messages) StandbyTitle() string {
 	return Catalog.Format(msgs.locale, "StandbyTitle", nil)
 }
 
-// StandbyDesc says "Lets your PC reach this phone after you close the app. Shows a quiet notification."
+// StandbyDesc says "Listen for connections in the background. A quiet notification shows when the phone is ready. Stopping the service ke…"
 // in the language the app shows.
 func StandbyDesc() string {
 	return Catalog.Say("StandbyDesc", nil)
 }
 
-// StandbyDesc says "Lets your PC reach this phone after you close the app. Shows a quiet notification."
+// StandbyDesc says "Listen for connections in the background. A quiet notification shows when the phone is ready. Stopping the service ke…"
 // in the language of msgs.
 func (msgs Messages) StandbyDesc() string {
 	return Catalog.Format(msgs.locale, "StandbyDesc", nil)
@@ -1801,13 +1801,13 @@ func (msgs Messages) StandbyNotifTitle() string {
 	return Catalog.Format(msgs.locale, "StandbyNotifTitle", nil)
 }
 
-// StandbyNotifText says "Your PC can connect to this phone"
+// StandbyNotifText says "Listening for connections from your PC"
 // in the language the app shows.
 func StandbyNotifText() string {
 	return Catalog.Say("StandbyNotifText", nil)
 }
 
-// StandbyNotifText says "Your PC can connect to this phone"
+// StandbyNotifText says "Listening for connections from your PC"
 // in the language of msgs.
 func (msgs Messages) StandbyNotifText() string {
 	return Catalog.Format(msgs.locale, "StandbyNotifText", nil)
@@ -8929,13 +8929,13 @@ func (msgs Messages) SearchKeys() string {
 	return Catalog.Format(msgs.locale, "SearchKeys", nil)
 }
 
-// AlertsOff says "Notification sync is off for this session."
+// AlertsOff says "Notification sync is off. Turn it on for this session to receive changes from your phone."
 // in the language the app shows.
 func AlertsOff() string {
 	return Catalog.Say("AlertsOff", nil)
 }
 
-// AlertsOff says "Notification sync is off for this session."
+// AlertsOff says "Notification sync is off. Turn it on for this session to receive changes from your phone."
 // in the language of msgs.
 func (msgs Messages) AlertsOff() string {
 	return Catalog.Format(msgs.locale, "AlertsOff", nil)

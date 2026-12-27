@@ -43,12 +43,17 @@ func main() {
 	mygo.App.OnSecondInstance(func(args []string, _ string) { app.Focus(); app.OpenShortcut(args) })
 	mygo.App.OnOpenURL(app.HandleURL)
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
-		if !hasVisibleWindows {
+		if runtime.GOOS != "android" && !hasVisibleWindows {
 			app.Focus()
 		}
 	})
 
 	mygo.App.WhenReady(func() {
+		if runtime.GOOS == "android" {
+			mygo.App.OnLocaleChanged(func(string) { app.RefreshChrome() })
+			app.StartCompanion()
+			return
+		}
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu},
 			{Role: mygo.RoleEditMenu},
@@ -56,14 +61,12 @@ func main() {
 		}))
 		tray := app.NewTray()
 		app.SetTray(tray)
-		if tray == nil || runtime.GOOS == "android" || !app.StartInTray() {
+		if tray == nil || !app.StartInTray() {
 			app.Focus()
 		} else {
 			app.PrepareHiddenWindow()
 		}
-		if runtime.GOOS != "android" {
-			mygo.App.OnWindowAllClosed(func() {})
-		}
+		mygo.App.OnWindowAllClosed(func() {})
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 			app.CloseAllSessions()
 		})
@@ -73,11 +76,7 @@ func main() {
 		if runtime.GOOS == "windows" {
 			app.OpenShortcut(os.Args[1:])
 		}
-		// Android networking, EasyTier MyGo service registration, and power lifecycle belong
-		// exclusively to internal/androidhost.Host; never launch desktop background loops on Android.
-		if runtime.GOOS != "android" {
-			app.Start()
-		}
+		app.Start()
 	})
 
 	if err := mygo.App.Run(); err != nil {

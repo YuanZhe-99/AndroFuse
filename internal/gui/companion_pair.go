@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/url"
@@ -172,6 +173,10 @@ func (a *App) PairCompanionOverADB(serial, model string, joinMesh bool) {
 			a.compStatus = st
 			a.compNotice = L.CompanionPaired(model)
 			if hash != "" {
+				if a.companionSeen == nil {
+					a.companionSeen = map[string]time.Time{}
+				}
+				a.companionSeen[hash] = time.Now()
 				if a.peerStatus == nil {
 					a.peerStatus = make(map[string]companion.DeviceStatus)
 				}
@@ -723,6 +728,7 @@ func (a *App) ReconnectCompanion(hash string) {
 		a.update(func() {
 			if a.healthCurrentLocked(r, h) {
 				a.compNotice = s
+				a.failHealthLocked(hash)
 			}
 		})
 	}
@@ -754,6 +760,7 @@ func (a *App) ReconnectCompanion(hash string) {
 				a.companionSeen = map[string]time.Time{}
 			}
 			a.companionSeen[hash] = time.Now()
+			a.remembered[a.rememberedIndexLocked(hash)].schedule = healthSchedule{checked: a.companionSeen[hash]}
 			a.compConnected = true
 			a.compHash = hash
 			a.compStatus = st
@@ -1150,6 +1157,12 @@ func (a *App) findCompanionOnRoutes(ctx context.Context, hash string, b Companio
 // dialCompanionRoutes tries distinct destinations before retrying settling forwards.
 // Refresh at most once, including when every passive candidate failed its identity check.
 func (a *App) dialCompanionRoutes(ctx context.Context, hash string, b CompanionBinding, tok string, routes []companionRoute, refresh bool) (*companion.Client, string, companionRoute, error) {
+	return a.tryCompanionRoutes(ctx, hash, b, tok, routes, refresh, true)
+}
+
+// tryCompanionRoutes permits settling retries for interactive connections. Background
+// checks try each scoped destination once and leave the next attempt to the scheduler.
+func (a *App) tryCompanionRoutes(ctx context.Context, hash string, b CompanionBinding, tok string, routes []companionRoute, refresh, retry bool) (*companion.Client, string, companionRoute, error) {
 	if b.Fingerprint == "" || strings.TrimSpace(tok) == "" {
 		return nil, "", companionRoute{}, errors.New(L.CompanionNotPaired())
 	}
@@ -1165,8 +1178,12 @@ func (a *App) dialCompanionRoutes(ctx context.Context, hash string, b CompanionB
 			if ctx.Err() != nil {
 				break
 			}
-			if skipAddr[r] {
+			key := r.destination()
+			if skipAddr[key] {
 				continue
+			}
+			if !retry {
+				skipAddr[key] = true
 			}
 			tried = true
 			timeout := 2500 * time.Millisecond
@@ -1194,7 +1211,7 @@ func (a *App) dialCompanionRoutes(ctx context.Context, hash string, b CompanionB
 			if dErr == nil {
 				if !a.noteActiveCompanionRoute(ctx, hash, b, r, c.PeerInfo().NodeID, c.PeerInfo().MeshHost) {
 					_ = c.Close()
-					skipAddr[r] = true
+					skipAddr[key] = true
 					lastErr = errors.New(L.CompanionNotPaired())
 					continue
 				}
@@ -1218,12 +1235,12 @@ func (a *App) dialCompanionRoutes(ctx context.Context, hash string, b CompanionB
 				if !r.directLAN && !r.isMesh && r.port == 0 {
 					adbFPErr = dErr
 				}
-				skipAddr[r] = true
+				skipAddr[key] = true
 				continue
 			}
 			// A DHCP address may belong to another host; skip it on subsequent retries.
 			if r.directLAN {
-				skipAddr[r] = true
+				skipAddr[key] = true
 			}
 			lastErr = dErr
 		}
@@ -1236,7 +1253,7 @@ func (a *App) dialCompanionRoutes(ctx context.Context, hash string, b CompanionB
 		}
 		anyRemaining := false
 		for _, r := range routes {
-			if !skipAddr[r] {
+			if !skipAddr[r.destination()] {
 				anyRemaining = true
 				break
 			}
@@ -1379,6 +1396,9 @@ func (a *App) syncCompanion(d DiscoveredDevice) {
 		}
 	}
 	cfg, inNet := a.pairNetworkConfig()
+	if current && !startedDaemon && a.recentCompanionReady(r, cfg.NetworkName, inNet) {
+		return
+	}
 	tok, err := openSecret(r.Companion.SealedToken)
 	if err != nil {
 		return
@@ -1426,6 +1446,11 @@ func (a *App) syncCompanion(d DiscoveredDevice) {
 				a.peerStatus = make(map[string]companion.DeviceStatus)
 			}
 			a.peerStatus[d.HardwareHash] = st
+			if a.companionSeen == nil {
+				a.companionSeen = make(map[string]time.Time)
+			}
+			a.companionSeen[d.HardwareHash] = time.Now()
+			a.remembered[a.rememberedIndexLocked(d.HardwareHash)].schedule = healthSchedule{checked: a.companionSeen[d.HardwareHash]}
 		})
 	}
 	// Start the daemon if none was running yet or its protocol is still behind this build.
@@ -1477,17 +1502,30 @@ func (a *App) syncCompanion(d DiscoveredDevice) {
 // sameAPK reports whether the phone's installed Companion at path is byte for byte the APK at
 // local (adb installs a single APK unchanged as base.apk).
 func sameAPK(ctx context.Context, client *adb.Client, serial, path, local string) bool {
-	raw, err := os.ReadFile(local)
+	sum, err := apkDigest(local)
 	if err != nil {
 		return true // nothing to update from
 	}
-	sum := sha256.Sum256(raw)
 	out, err := client.Shell(ctx, serial, "sha256sum "+path)
 	if err != nil {
 		return true
 	}
 	remote, _, _ := strings.Cut(strings.TrimSpace(out), " ")
-	return strings.EqualFold(remote, hex.EncodeToString(sum[:]))
+	return strings.EqualFold(remote, sum)
+}
+
+// apkDigest streams the installer into the digest instead of retaining the full APK in memory.
+func apkDigest(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // compInstall is what the last check found of a phone's Companion: installed, and whether it is
@@ -1553,12 +1591,10 @@ func (a *App) localCompanionAPK() (path, shaHex string) {
 	}
 	a.rt.coreMu.Unlock()
 
-	raw, err := os.ReadFile(apk)
+	h, err := apkDigest(apk)
 	if err != nil {
 		return apk, ""
 	}
-	sum := sha256.Sum256(raw)
-	h := hex.EncodeToString(sum[:])
 	a.rt.coreMu.Lock()
 	a.rt.localAPKPath = apk
 	a.rt.localAPKHash = h
@@ -1719,39 +1755,46 @@ func (a *App) verifyWirelessReplacement(probe context.Context, r RememberedDevic
 			c.Close()
 			continue
 		}
-		if !a.canRetireWireless(hash) {
-			c.Close()
-			return
-		}
-		a.mu.Lock()
-		if probe.Err() != nil || previous != a.independent[hash] || !a.samePairingLocked(hash, *r.Companion) || !a.prefs.SecureWiFi {
-			a.mu.Unlock()
-			c.Close()
-			return
-		}
-		if a.independent == nil {
-			a.independent = make(map[string]time.Time)
-		}
-		previous = time.Now()
-		a.independent[hash] = previous
-		a.mu.Unlock()
-		if live.WirelessDebugOn {
-			if !a.canRetireWireless(hash) {
-				c.Close()
-				break
-			}
-			off, err := c.WirelessDebugOff(probe)
-			if err != nil || !off {
-				c.Close()
-				break
-			}
-			a.RefreshDevices()
-		}
+		a.retireOnVerifiedRoute(probe, r, c, live, previous)
 		c.Close()
 		return
 	}
 	a.mu.Lock()
 	if probe.Err() == nil && previous == a.independent[hash] && a.samePairingLocked(hash, *r.Companion) {
+		delete(a.independent, hash)
+	}
+	a.mu.Unlock()
+}
+
+// retireOnVerifiedRoute reuses the exact pinned, independent connection that supplied live.
+// Recheck user intent and wireless work immediately before the optional shutdown (INV-07).
+func (a *App) retireOnVerifiedRoute(ctx context.Context, r RememberedDevice, c *companion.Client, live companion.DeviceStatus, previous time.Time) {
+	hash := r.HardwareHash
+	if !a.canRetireWireless(hash) || !independentScreenReady(live) || !c.PeerInfo().Permissions.ScreenShare {
+		return
+	}
+	a.mu.Lock()
+	if ctx.Err() != nil || previous != a.independent[hash] || !a.samePairingLocked(hash, *r.Companion) || !a.prefs.SecureWiFi {
+		a.mu.Unlock()
+		return
+	}
+	if a.independent == nil {
+		a.independent = make(map[string]time.Time)
+	}
+	stamp := time.Now()
+	a.independent[hash] = stamp
+	a.mu.Unlock()
+	if !live.WirelessDebugOn {
+		return
+	}
+	if a.canRetireWireless(hash) {
+		if off, err := c.WirelessDebugOff(ctx); err == nil && off {
+			a.RefreshDevices()
+			return
+		}
+	}
+	a.mu.Lock()
+	if a.independent[hash] == stamp {
 		delete(a.independent, hash)
 	}
 	a.mu.Unlock()
@@ -1913,34 +1956,6 @@ func (a *App) backfillSessionAppIcons(devKey string, byPkg map[string]*ui.Bitmap
 	}
 }
 
-// pollCompanionHealth schedules at most one live request per remembered phone.
-func (a *App) pollCompanionHealth(ctx context.Context) {
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(3 * time.Second):
-	}
-	run := func() {
-		for _, r := range a.rememberedList() {
-			if !a.shouldPollCompanion(r) {
-				continue
-			}
-			go a.checkCompanionHealthOnce(ctx, r)
-		}
-	}
-	run()
-	t := time.NewTicker(15 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			run()
-		}
-	}
-}
-
 // companionStatusEqual reports whether two Companion status payloads carry the same UI-visible
 // device state, ignoring Timestamp and sub-degree temperature jitter so idle health polls do not
 // trigger redundant view refreshes.
@@ -1991,6 +2006,7 @@ func (a *App) runCompanionHealth(r RememberedDevice, h *companionHealthCheck) {
 	defer a.finishHealth(r, h)
 	a.mu.Lock()
 	sharing := a.sharing[r.HardwareHash]
+	period := a.healthIntervalLocked(r)
 	a.mu.Unlock()
 	ctx := h.ctx
 	tok, err := openSecret(r.Companion.SealedToken)
@@ -1998,31 +2014,30 @@ func (a *App) runCompanionHealth(r RememberedDevice, h *companionHealthCheck) {
 		return
 	}
 	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
-	c, _, err := a.findCompanion(dctx, r.HardwareHash, *r.Companion, string(tok))
+	binding := *r.Companion
+	if binding.NodeID == "" {
+		binding.NodeID = r.NodeID
+	}
+	routes, _ := a.companionRoutes(dctx, r.HardwareHash, binding)
+	c, _, route, err := a.tryCompanionRoutes(dctx, r.HardwareHash, binding, string(tok), routes, period != trayHealth || len(routes) == 0, false)
 	dcancel()
 	var st companion.DeviceStatus
 	sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
 	defer scancel()
 	if err == nil && c != nil {
+		// Avoid blocking a hide, wake or shutdown behind a stalled status read.
+		stop := context.AfterFunc(sctx, func() { _ = c.Close() })
 		st, err = a.authenticatedStatus(sctx, r, c)
+		if !stop() && err == nil {
+			err = sctx.Err()
+		}
 	}
 	if err != nil || c == nil {
 		_ = c.Close()
 		changed := false
 		a.mu.Lock()
 		if !errors.Is(err, context.Canceled) && a.healthCurrentLocked(r, h) {
-			if _, hadInd := a.independent[r.HardwareHash]; hadInd {
-				delete(a.independent, r.HardwareHash)
-				changed = true
-			}
-			if _, hadSeen := a.companionSeen[r.HardwareHash]; hadSeen {
-				delete(a.companionSeen, r.HardwareHash)
-				changed = true
-			}
-			if a.compHash == r.HardwareHash && a.compConnected {
-				a.compConnected = false
-				changed = true
-			}
+			changed = a.failHealthLocked(r.HardwareHash)
 		}
 		a.mu.Unlock()
 		if changed {
@@ -2039,7 +2054,7 @@ func (a *App) runCompanionHealth(r RememberedDevice, h *companionHealthCheck) {
 		return
 	}
 	// Refresh only for a user who requested notification sync for this phone.
-	if permissions.Notifications && sharing.SyncNotices && !sharing.Busy {
+	if permissions.Notifications && sharing.SyncNotices && sharing.watch == nil && !sharing.Busy && !c.PeerInfo().NoticeWatch {
 		if items, readErr := c.Notifications(sctx); readErr == nil {
 			a.update(func() {
 				if !a.healthCurrentLocked(r, h) {
@@ -2054,17 +2069,23 @@ func (a *App) runCompanionHealth(r RememberedDevice, h *companionHealthCheck) {
 			})
 		}
 	}
-	_ = c.Close()
+	adopted := false
+	defer func() {
+		if !adopted {
+			_ = c.Close()
+		}
+	}()
 	current := false
 	changed := false
 	a.mu.Lock()
 	current = a.healthCurrentLocked(r, h)
 	if current {
-		wasLive := a.companionLiveLocked(r.HardwareHash)
+		wasLive := !a.companionSeen[r.HardwareHash].IsZero() && time.Since(a.companionSeen[r.HardwareHash]) < visibleHealth+10*time.Second
 		if a.companionSeen == nil {
 			a.companionSeen = map[string]time.Time{}
 		}
 		a.companionSeen[r.HardwareHash] = time.Now()
+		a.remembered[a.rememberedIndexLocked(r.HardwareHash)].schedule = healthSchedule{checked: a.companionSeen[r.HardwareHash]}
 		if !independentScreenReady(st) {
 			delete(a.independent, r.HardwareHash)
 		}
@@ -2094,15 +2115,29 @@ func (a *App) runCompanionHealth(r RememberedDevice, h *companionHealthCheck) {
 	if !a.hasOnlineADB(r.HardwareHash) {
 		a.followShortcut()
 	}
-	if independentScreenReady(st) || st.WifiIPv4 != "" && st.WifiIPv4 != r.Companion.LANHost {
+	if (route.directLAN || route.isMesh) && independentScreenReady(st) && c.PeerInfo().Permissions.ScreenShare {
+		a.retireOnVerifiedRoute(ctx, r, c, st, h.independent)
+	} else if independentScreenReady(st) || st.WifiIPv4 != "" && st.WifiIPv4 != r.Companion.LANHost {
 		a.checkIndependentRoute(ctx, r, string(tok), st)
 	}
-	if permissions.ScreenShare {
-		a.ensurePhoneReady(ctx, r, st)
+	if permissions.ScreenShare && period != trayHealth {
+		a.ensurePhoneReady(r, st)
+	}
+	if permissions.Notifications && sharing.SyncNotices && sharing.watch == nil && ctx.Err() == nil {
+		a.mu.Lock()
+		st := a.sharing[r.HardwareHash]
+		if st.Generation == sharing.Generation && !st.Busy {
+			adopted = a.adoptNoticeWatchLocked(&st, r, c)
+			if adopted {
+				a.sharing[r.HardwareHash] = st
+			}
+		}
+		a.mu.Unlock()
 	}
 }
 
-func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st companion.DeviceStatus) {
+// ensurePhoneReady schedules necessary maintenance while the phone is in use.
+func (a *App) ensurePhoneReady(r RememberedDevice, st companion.DeviceStatus) {
 	if st.DaemonReady && a.needsCompanionAppFetch(r.HardwareHash) {
 		go a.fetchApps(r.HardwareHash, false)
 	}
@@ -2143,8 +2178,17 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 		return
 	}
 	go func() {
-		mctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		// The completed health reservation is canceled as soon as this method returns.
+		// Bind maintenance to the runtime's ADB lifetime and revalidate the pairing.
+		mctx, cancel := a.adbWorkContext(90 * time.Second)
 		defer cancel()
+		a.mu.Lock()
+		period := a.healthIntervalLocked(r)
+		allowed := period != 0 && period != trayHealth && a.samePairingLocked(r.HardwareHash, *r.Companion)
+		a.mu.Unlock()
+		if !allowed {
+			return
+		}
 		client, _, err := a.ensureADBAndLeases()
 		if err != nil {
 			return
@@ -2156,6 +2200,12 @@ func (a *App) ensurePhoneReady(ctx context.Context, r RememberedDevice, st compa
 					a.setADBAuthNeeded(r.HardwareHash, true)
 				}
 			}
+			return
+		}
+		a.mu.Lock()
+		current := mctx.Err() == nil && !a.quitting && !a.desktop.sleeping && a.samePairingLocked(r.HardwareHash, *r.Companion)
+		a.mu.Unlock()
+		if !current {
 			return
 		}
 		a.setADBAuthNeeded(r.HardwareHash, false)
@@ -2213,6 +2263,8 @@ func (a *App) waitDaemonReady(ctx context.Context, r RememberedDevice) bool {
 	if r.Companion == nil {
 		return true
 	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	for range 20 {
 		wctx, wcancel := context.WithTimeout(ctx, 4*time.Second)
 		d, err := a.reachDaemon(wctx, r.HardwareHash)

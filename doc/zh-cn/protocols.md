@@ -61,6 +61,7 @@ AndroFuse 直接在 Rust（`core/androfuse-core`）、Go（`internal/adb`、`int
   - **断点续传收件箱（`file.slice`、`file.list`、`file.read`）**：限定私有收件箱目录下的单级文件名、**单文件 16 MiB 上限**与完整 SHA-256 校验。`file.slice` 每次传输至多 `256 KiB` 并绑定 `(电脑身份, 文件名, 总大小, sha256)`；向偏移 `0` 发送空探针可查询已确认偏移，每台电脑可在内存中保留一份暂停的未完成上传长达 5 分钟，校验完整后原子落盘。
   - **只读 SAF 共享文件夹（`folder.list`、`folder.read`）**：通过 Android 系统存储访问框架（SAF）选择器授权单个只读目录（单目录最多返回 `512` 项）。底层 Document URI 绝不离开手机，桌面端仅持有绑定当次选择会话的临时句柄；更改目录、停止共享、撤销权限或进程重启均使旧句柄立即失效（启动时自动清理异常中断遗留的 URI 授权）。
   - **通知与剪贴板（`notification.list`、`notification.reply`、`clipboard.get`、`clipboard.set`）**：通知读取与 `RemoteInput` 内联回复需用户在 Android 系统设置中授予 `NotificationListenerService` 权限；读取手机剪贴板仅按显式点击触发，并遵守 Android 前台剪贴板访问规则。
+  - **可选的 `notification.watch`**。`auth.res` 中的 `notification_watch` 为真时，用户明确订阅后，客户端可将已固定证书的连接转为单向通知流。服务端返回 `notification.watch.res`，沿用原请求 ID，数组格式和数量限制与 `notification.list` 相同。服务端在 250 毫秒内合并变化，跳过相同快照，每次读取前后均检查权限。终止错误会清除桌面通知数据，取消订阅会关闭连接。安静期间没有应用层心跳或传输租约。连续 10 分钟未收到数据时，客户端结束读取，服务端在 11 分钟后清理遗留连接。未声明此能力时，桌面仍通过健康检查连接调用 `notification.list`。
 
 ## 5. C-ABI v6 音视频管线、内嵌组网、本地 IPC 与租约账本
 

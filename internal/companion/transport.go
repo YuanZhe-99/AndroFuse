@@ -46,6 +46,7 @@ type Handler struct {
 	OnClipboard         func(ClipboardMessage) error
 	ReadClipboard       func() (string, error)
 	ListNotifications   func() ([]NotificationEvent, error)
+	WatchNotifications  func(changed func()) (stop func())
 	ListFiles           func() ([]InboxEntry, error)
 	ReadFile            func(string) ([]byte, error)
 	ListFolder          func(string) ([]InboxEntry, error)
@@ -107,6 +108,7 @@ type Server struct {
 	pendingCtrl       map[string]pendingCtrlEntry
 	activeStreams     map[string]DaemonStream
 	clients           map[net.Conn]string
+	noticeWatches     map[chan struct{}]struct{}
 	uploads           map[string]*upload
 	authFailures      map[string]authFailEntry
 	pairFails         int

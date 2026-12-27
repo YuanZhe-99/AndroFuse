@@ -10,16 +10,41 @@ import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Exposes a current snapshot only while Android authorizes this listener. */
 class AndroFuseNotices : NotificationListenerService() {
-    override fun onListenerConnected() { current = this }
-    override fun onListenerDisconnected() { if (current === this) current = null }
+    override fun onListenerConnected() {
+        current = this
+        changed()
+        StandbyRecovery.request(this)
+    }
+    override fun onListenerDisconnected() {
+        if (current === this) {
+            current = null
+            changed()
+        }
+    }
+    override fun onDestroy() {
+        onListenerDisconnected()
+        super.onDestroy()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) = changed(sbn)
+    override fun onNotificationRemoved(sbn: StatusBarNotification) = changed(sbn)
+
+    /** Send only an invalidation while a pinned desktop is explicitly subscribed. */
+    private fun changed(entry: StatusBarNotification? = null) {
+        if (subscriptions > 0 && (entry == null || current === this && entry.user == Process.myUserHandle() && entry.packageName != packageName)) {
+            PluginHost.emit("androfusePower", "noticesChanged", true)
+        }
+    }
 
     companion object {
         @Volatile private var current: AndroFuseNotices? = null
+        var subscriptions = 0
 
         /** Only text-capable replies are actionable. No arbitrary pending intents are exposed. */
         private fun replyAction(n: Notification) = n.actions?.firstOrNull { action ->

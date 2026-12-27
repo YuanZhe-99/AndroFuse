@@ -41,6 +41,9 @@ func (a *App) startNetworkWorkers() {
 	}
 	changed := make(chan struct{}, 1)
 	a.desktop.changed = changed
+	a.desktop.healthWake = make(chan struct{}, 1)
+	a.desktop.updateWake = make(chan struct{}, 1)
+	a.desktop.adbWake = make(chan struct{}, 1)
 	a.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.networkCancel = cancel
@@ -54,6 +57,9 @@ func (a *App) stopNetworkWorkers() {
 	if a.networkCancel != nil {
 		a.mu.Lock()
 		a.desktop.changed = nil
+		a.desktop.healthWake = nil
+		a.desktop.updateWake = nil
+		a.desktop.adbWake = nil
 		a.mu.Unlock()
 		a.networkCancel()
 		a.networkWorkers.Wait()

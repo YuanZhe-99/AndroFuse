@@ -47,6 +47,7 @@ class AndroFuseDaemonProvider : ContentProvider() {
         if (method == "sendBinder") {
             val binder = extras?.getBinder("binder")
             if (binder != null) {
+                context?.let { StandbyRecovery.request(it) }
                 AndroFuseDaemon.onBinderReceived(binder)
                 out.putBoolean("ok", true)
             } else {
@@ -59,6 +60,9 @@ class AndroFuseDaemonProvider : ContentProvider() {
 
 /** Singleton client managing the active `IBinder` reference to the UID 2000 daemon. */
 object AndroFuseDaemon {
+    // A provider may attach before the headless host has prepared Go's process environment.
+    // WatchDaemon reads the current state when its listener is installed.
+    @Volatile var eventsReady = false
     private const val DESCRIPTOR = "com.androfuse.daemon.IDaemon"
     private const val TX_PING = IBinder.FIRST_CALL_TRANSACTION
     private const val TX_REGISTER_CLIENT = IBinder.FIRST_CALL_TRANSACTION + 1
@@ -93,6 +97,7 @@ object AndroFuseDaemon {
     fun onBinderReceived(binder: IBinder) {
         synchronized(lock) {
             unlinkLocked()
+            lastStatus = emptyStatus()
             val dr = IBinder.DeathRecipient {
                 synchronized(lock) {
                     if (remote === binder) {
@@ -171,6 +176,7 @@ object AndroFuseDaemon {
             val got = String(Arrays.copyOf(buf, total), StandardCharsets.UTF_8)
             val ok = got == want
             synchronized(lock) {
+                if (remote !== b) return JSONObject().put("ok", false)
                 lastStatus = JSONObject(lastStatus.toString()).put("fd_verified", ok)
             }
             emitState(status())
@@ -206,6 +212,7 @@ object AndroFuseDaemon {
             b.transact(TX_STOP, data, reply, 0)
             reply.readException()
             synchronized(lock) {
+                if (remote !== b) return true
                 unlinkLocked()
                 lastStatus = emptyStatus()
             }
@@ -520,12 +527,14 @@ object AndroFuseDaemon {
                 .put("proto", parsed.optInt("proto", 1))
                 .put("parked_dex", parsed.optBoolean("parked_dex", false))
             synchronized(lock) {
+                if (remote !== binder) return lastStatus
                 out.put("fd_verified", lastStatus.optBoolean("fd_verified", false))
                 lastStatus = out
                 return out
             }
         } catch (_: Exception) {
             synchronized(lock) {
+                if (remote !== binder) return lastStatus
                 unlinkLocked()
                 lastStatus = emptyStatus()
                 return lastStatus
@@ -547,6 +556,7 @@ object AndroFuseDaemon {
     }
 
     private fun emitState(st: JSONObject) {
+        if (!eventsReady) return
         try {
             PluginHost.emit("androfusePower", "daemon", st)
         } catch (_: Throwable) {}

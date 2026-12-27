@@ -16,6 +16,7 @@ internal fun MyGoBridgeClient.watchBridgePackages(context: Context): AutoCloseab
             if (intent.data?.schemeSpecificPart == MyGoBridgeProtocol.HUB_PACKAGE) {
                 MyGoBridgeProtocol.invalidateHubInstalledCache()
                 this@watchBridgePackages.close()
+                PluginHost.emit("androfusePower", "assistantPackage", true)
             }
             MyGoIdentityConsensus.invalidateCache()
         }

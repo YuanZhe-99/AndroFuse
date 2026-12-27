@@ -1,5 +1,12 @@
 # Version History
 
+## v0.5.6 (2026-12-27)
+
+- Reduced Android freezes during resume by moving network discovery and slow Binder calls off the UI thread. After an update or process restart, the Companion can restore background standby without opening a window. It reports readiness only after the listener starts. A manual stop stays in effect until you start the service on the phone.
+- Windows now responds to device and network changes. With no active session, routine phone checks run about once a minute in a visible window and every ten minutes in the tray. Opening the window or choosing Reconnect prompts a fresh check. Failed attempts back off, and active streams keep their existing quality settings.
+- Idle ADB tunnels release their activity leases. Android limits wireless debugging discovery and continues to respect the matching EasyTier MyGo Trusted Wi-Fi pause.
+- When you enable notification sync, the Companion sends changes in batches over the authenticated connection without an application heartbeat. Older versions continue to use periodic snapshots.
+
 ## v0.5.5 (2026-12-27)
 
 - The Android Companion respects a Trusted Wi-Fi pause reported by EasyTier MyGo for the same EasyTier network. On startup, a saved network waits up to three seconds for the assistant's first status to avoid starting a duplicate engine. Explicit joins do not wait. Existing transfers can finish.

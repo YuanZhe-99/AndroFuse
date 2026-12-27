@@ -396,11 +396,12 @@ func (f *BridgeForwarder) serve(ctx context.Context, e *forwardEntry, target for
 	}
 }
 
+// tuneTCP keeps forwarding immediate. A forward may carry a quiet subscription,
+// so only the actual streaming protocol should request fast keepalive probes.
 func tuneTCP(c net.Conn) {
 	if tc, ok := c.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
-		_ = tc.SetKeepAlive(true)
-		_ = tc.SetKeepAlivePeriod(3 * time.Second)
+		_ = tc.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: 5 * time.Minute, Interval: 30 * time.Second, Count: 3})
 	}
 }
 

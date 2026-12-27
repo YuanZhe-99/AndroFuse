@@ -430,6 +430,19 @@ func (m *Manager) read(instance string) (coreStatus, error) {
 // Status refreshes and returns one network's state from the core.
 func (m *Manager) Status(instance string) Status {
 	st, err := m.read(instance)
+	return m.recordStatus(instance, st, err)
+}
+
+// Snapshot reads status and routes in one native transaction for the desktop observer.
+func (m *Manager) Snapshot(instance string) (Status, Info) {
+	st, err := m.read(instance)
+	status := m.recordStatus(instance, st, err)
+	info, _ := meshInfo(st, err)
+	return status, info
+}
+
+// recordStatus publishes a completed sample under the manager lock.
+func (m *Manager) recordStatus(instance string, st coreStatus, err error) Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.status[instance]
@@ -443,7 +456,11 @@ func (m *Manager) Status(instance string) Status {
 // Info returns what a running network knows about itself and its peers.
 // Returns: false while the network is down.
 func (m *Manager) Info(instance string) (Info, bool) {
-	st, err := m.read(instance)
+	return meshInfo(m.read(instance))
+}
+
+// meshInfo extracts the live peer routes from a single native response.
+func meshInfo(st coreStatus, err error) (Info, bool) {
 	if err != nil || !st.Running {
 		return Info{}, false
 	}

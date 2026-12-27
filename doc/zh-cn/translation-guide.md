@@ -68,6 +68,8 @@
 | Activity Lease | 活动租约 | 按引用计数的助手活动，或对 Android 唤醒锁与 Wi-Fi 锁的限时请求 |
 | Endpoint snapshot | 端点快照 | 整体替换的连接地址列表。显式空列表撤回原有地址。 |
 | Idle grace period | 空闲宽限期 | 活动结束至暂停后台组网之间的等待时间 |
+| Headless recovery | 无界面恢复 | 在不打开 Activity 的情况下恢复已保存的服务 |
+| Notification subscription | 通知订阅 | 用户手动开启、仅在当前会话接收通知变化的机制 |
 | Delay-Load | 延迟加载 | 仅在首次调用符号时才解析加载的 DLL 导入项（如 `packet.dll`） |
 | Remembered phones | 记住的手机 | 持久化保存在 `devices.json` 中的已配对/已知手机记录 |
 | Reload apps | 重新获取应用 | 应用库中重新拉取本地化应用名称与高清图标的操作 |
