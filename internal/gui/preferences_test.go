@@ -6,11 +6,27 @@ import (
 	"testing"
 
 	L "github.com/YuanZhe-99/AndroFuse/locales"
+	"github.com/YuanZhe-99/MyGo-UI/chrome"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
-// TestSettingsCaptionOwnership checks actual hit regions before and after the modal opens.
+// TestMainWindowStartup checks that the native surface stays hidden until its
+// owner and listeners can be installed, including the first launch from the tray.
+func TestMainWindowStartup(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows caption controls")
+	}
+	options := testApp(t).mainWindowOptions()
+	if !options.Hidden || !options.HideWindowButtons || options.Content == nil {
+		t.Fatal("the first frame can precede assignment of the native window")
+	}
+	if paneRadius != chrome.PaneCorner("windows", false) {
+		t.Fatal("desktop panes do not follow the window corners")
+	}
+}
+
+// TestSettingsCaptionOwnership checks hit regions at launch and after modal dismissal.
 func TestSettingsCaptionOwnership(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows caption controls")
@@ -34,6 +50,12 @@ func TestSettingsCaptionOwnership(t *testing.T) {
 					t.Fatalf("caption %s at %+v", label, r)
 				}
 				rects[label] = r
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.MaximizeButton() != rects[L.WinMaximize()] {
+				t.Fatal("missing initial native maximize target")
 			}
 			tt.Key(ui.Cmd, ui.KeyComma)
 			frame()
@@ -79,6 +101,17 @@ func TestSettingsCaptionOwnership(t *testing.T) {
 			frame()
 			if a.settingsOpen {
 				t.Fatal("dedicated close did not dismiss settings")
+			}
+			if tt.MaximizeButton() != rects[L.WinMaximize()] {
+				t.Fatal("native maximize target was lost after closing settings")
+			}
+			for label, want := range rects {
+				if got, ok := tt.Find(label); !ok || got != want || tt.DragRegionAt(got.Center()) {
+					t.Fatalf("bad restored target for %s: %v", label, got)
+				}
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}

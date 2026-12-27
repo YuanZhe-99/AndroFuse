@@ -1,11 +1,16 @@
 package gui
 
 import (
+	"runtime"
+
+	"github.com/YuanZhe-99/MyGo-UI/chrome"
 	"github.com/YuanZhe-99/MyGo-UI/theme"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"runtime"
 )
+
+// paneRadius follows the platform's window edge. Floating cards have their own radii.
+var paneRadius = chrome.PaneCorner(runtime.GOOS, false)
 
 // Layout and typography tokens (no scattered magic numbers in views).
 const (
@@ -34,7 +39,6 @@ const (
 	tileSize         float32 = 32 // icon container of a list row
 	navBadgeMax              = 99 // badge counters cap at "99+"
 	paneMargin       float32 = 8
-	paneRadius       float32 = 14
 	paneHeaderH      float32 = 44
 	cardRadius       float32 = 12
 	cardPad          float32 = 16

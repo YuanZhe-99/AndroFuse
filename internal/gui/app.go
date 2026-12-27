@@ -337,11 +337,7 @@ func (a *App) Focus() {
 	w := a.window
 	a.mu.Unlock()
 	if w == nil {
-		w = a.openMainWindow(false)
-		a.mu.Lock()
-		a.window = w
-		a.mu.Unlock()
-		a.refreshViews()
+		w = a.openMainWindow()
 	}
 	w.Show()
 	if w.IsMinimized() {
@@ -425,14 +421,14 @@ func (a *App) PrepareHiddenWindow() {
 	if a.mainWindow() != nil {
 		return
 	}
-	w := a.openMainWindow(true)
-	a.update(func() { a.window = w })
+	a.openMainWindow()
 }
 
-// openMainWindow configures the native application window and close-to-tray behavior.
-func (a *App) openMainWindow(hidden bool) *mygo.Window {
+// mainWindowOptions defers the first desktop frame until Focus shows the
+// configured window. Reading visibility can otherwise force an early frame.
+func (a *App) mainWindowOptions() mygo.WindowOptions {
 	opts := mygo.WindowOptions{
-		Hidden:    hidden,
+		Hidden:    runtime.GOOS != "android",
 		Title:     L.AppName(),
 		Width:     mainDefW,
 		Height:    mainDefH,
@@ -442,12 +438,19 @@ func (a *App) openMainWindow(hidden bool) *mygo.Window {
 		Content:   ui.View(a.view),
 	}
 	if runtime.GOOS == "windows" {
-		opts.TitleBarStyle = mygo.TitleBarHidden
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 		opts.TitleBarHeight = int(paneMargin + paneHeaderH)
 		opts.HideWindowButtons = true
 		opts.Vibrancy = mygo.VibrancyMica
 	}
-	w := mygo.NewWindow(opts)
+	return opts
+}
+
+// openMainWindow publishes the window before any lifecycle observer queries
+// its visibility. Normal launch and start-in-tray use the same ordering.
+func (a *App) openMainWindow() *mygo.Window {
+	w := mygo.NewWindow(a.mainWindowOptions())
+	a.update(func() { a.window = w })
 	if runtime.GOOS != "android" {
 		a.observeDesktopWindow(w)
 	}

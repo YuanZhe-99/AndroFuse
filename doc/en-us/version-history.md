@@ -1,5 +1,10 @@
 # Version History
 
+## v0.5.4 (2026-12-27)
+
+- Fixed unresponsive minimize, maximize, restore and close buttons when the main window first opens. Windows workspace and split panes use four-point corners. Settings retains its own rounding. Windows Snap Layouts also remain available after closing Settings.
+- Updated MyGo-UI to `v0.3.1`. Checked Go `1.27.5`, MyGo `v1.0.0-beta.17`, MyGo-Helper `v0.1.2`, MyGo-Network `v0.3.2`, EasyTier `v2.7.2`, Rust `1.99.1` and scrcpy-server `v5.0.1`.
+
 ## v0.5.3 (2026-12-26)
 
 - Added Traditional Chinese and Japanese on desktop and in the Android companion. Choose English, Simplified Chinese, Traditional Chinese, Japanese or the system language.
