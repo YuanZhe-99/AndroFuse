@@ -24,9 +24,9 @@ AndroFuse 是一款面向 Samsung DeX 设备与通用 Android 设备的开源 Wi
 | 组件 | 版本 | 权威定义位置 |
 |---|---|---|
 | Go | 1.27.5 | `go.mod` |
-| MyGo | v1.0.0-beta.17 | `go.mod` |
+| MyGo | v1.0.0-beta.18 | `go.mod` |
 | MyGo-UI / MyGo-Helper / MyGo-Network | v0.3.1 / v0.1.2 / v0.4.0 | `go.mod` |
-| Rust | 1.99.1（2024 edition） | `rust-toolchain.toml`、`core/Cargo.toml` |
+| Rust | 1.101.0（2024 edition，最低 1.99） | `rust-toolchain.toml`、`core/Cargo.toml` |
 | EasyTier（内嵌 `easytier-ffi`，无 TUN） | v2.7.2（`2d5d1c9`） | `core/androfuse-core/Cargo.toml`、`tools/fetchdeps/main.go` |
 | scrcpy（`scrcpy-server` 及应用显示基础源码） | v5.0.1 | `tools/fetchdeps/main.go`、`tools/builddex/appserver.go` |
-| Protocol Buffers（`protoc`，仅构建期使用） | 36.2 | `tools/fetchdeps/main.go` |
+| Protocol Buffers（`protoc`，仅构建期使用） | 37.1 | `tools/fetchdeps/main.go` |

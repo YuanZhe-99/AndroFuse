@@ -2,7 +2,7 @@
 // checking binary payloads into version control:
 //
 //   - scrcpy-server v5.0.1 (Apache-2.0), pushed to devices at runtime;
-//   - protoc v36.2 (BSD-3-Clause), a build-time tool that the embedded EasyTier mesh and its
+//   - protoc v37.1 (BSD-3-Clause), a build-time tool that the embedded EasyTier mesh and its
 //     protobuf crates need; .cargo/config.toml points cargo at it.
 //
 // With -check-upstream it instead reports whether a newer EasyTier release than the one pinned in
@@ -33,7 +33,7 @@ const (
 	scrcpyServerSHA256  = "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536"
 	scrcpyServerName    = "scrcpy-server-v5.0.1"
 
-	protocVersion = "36.2"
+	protocVersion = "37.1"
 
 	// easyTierTag and easyTierRev pin the embedded EasyTier release.
 	easyTierTag  = "v2.7.2"
@@ -45,10 +45,10 @@ const (
 // (from GitHub's release asset digests). Windows on ARM64 runs the x64 build-time tool under
 // emulation; it is never shipped, so INV-10 is unaffected.
 var protocAssets = map[string]struct{ name, sha256 string }{
-	"windows/amd64": {"protoc-36.2-win64.zip", "f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3"},
-	"windows/arm64": {"protoc-36.2-win64.zip", "f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3"},
-	"linux/amd64":   {"protoc-36.2-linux-x86_64.zip", "121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278"},
-	"linux/arm64":   {"protoc-36.2-linux-aarch_64.zip", "8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a"},
+	"windows/amd64": {"protoc-37.1-win64.zip", "45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0"},
+	"windows/arm64": {"protoc-37.1-win64.zip", "45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0"},
+	"linux/amd64":   {"protoc-37.1-linux-x86_64.zip", "46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8"},
+	"linux/arm64":   {"protoc-37.1-linux-aarch_64.zip", "9a7af4dd2e1fbfd72d84cf8c98733198d0aae28966871e57dca5e90236cc7462"},
 }
 
 // main fetches the cached dependencies, or checks upstream EasyTier with -check-upstream.

@@ -8,3 +8,22 @@ updates:
       actions:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: "/core"
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    # A new mesh revision also needs the matching engine label and provenance.
+    ignore:
+      - dependency-name: easytier-ffi

@@ -6,7 +6,7 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 
 | Component | License | Usage | Notes |
 |---|---|---|---|
-| `github.com/egoist/mygo` (`v1.0.0-beta.17`) | MIT | Bundled (Go) | Native Direct3D 11 UI framework, `ui.Bitmap.UpdateYUV` NV12 shader, localization, and packaging |
+| `github.com/egoist/mygo` (`v1.0.0-beta.18`) | MIT | Bundled (Go) | Native Direct3D 11 UI framework, `ui.Bitmap.UpdateYUV` NV12 shader, localization, and packaging |
 | `github.com/YuanZhe-99/MyGo-UI` (`v0.3.1`), `MyGo-Helper` (`v0.1.2`) & `MyGo-Network` (`v0.4.0`) | MIT | Bundled (Go) | Desktop shell components, tray Quick panel, reactive bindings, bounded reads, atomic file writes, unified 4×4 `NodeID`, `mygo-netbridge/v1` `bridge.Manager` IPC, duplicate-network `arbitrator`, `endpoints.ListenDynamicTCP`, `peerdisc` unified discovery, `landisc` LAN mDNS, and proxy-clean `netaddr` discovery |
 | `github.com/ebitengine/purego` (`v0.11.3`) | Apache-2.0 | Bundled (Go) | Zero-cgo dynamic library loader on Unix/Android |
 | `golang.org/x/sys` (`v0.51.0`) | BSD-3-Clause | Bundled (Go) | Operating system calls and Windows security/process APIs |
@@ -15,7 +15,7 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 | Android Platform Tools (`adb`) | Apache-2.0 | Bundled / On-demand | Official `adb.exe`, USB DLLs, and `NOTICE.txt` shipped under `platform-tools/` in Windows packages and downloaded over Google HTTPS when absent |
 | `EasyTier/EasyTier` (`v2.7.2`, rev `2d5d1c9`) | LGPL-3.0 | Linked in `androfuse_core` | Statically linked through `easytier-ffi` (`no_tun` userspace mode, compatible with `GPL-3.0-only`); `packet.dll` is delay-loaded on Windows and never shipped; upstream transitive advisories are tracked explicitly in `core/deny.toml` |
 | Transitive Rust crates of EasyTier | 0BSD, CDLA-Permissive-2.0, bzip2-1.0.6, CC0-1.0, WTFPL | Linked in `androfuse_core` | All GPL-3.0-compatible and explicitly audited in `core/deny.toml` |
-| `protocolbuffers/protobuf` (`protoc` 36.2) | BSD-3-Clause | Build-time only | Fetched with pinned SHA-256 into `.dev/cache/` by `tools/fetchdeps`; never distributed |
+| `protocolbuffers/protobuf` (`protoc` 37.1) | BSD-3-Clause | Build-time only | Fetched with pinned SHA-256 into `.dev/cache/` by `tools/fetchdeps`; never distributed |
 | `Aureliano021/ScrcpyDex` | Apache-2.0 | Technical reference | Reference for clean-room `SemWifiDisplayConfig` loopback DeX activation |
 | `maze-mei/DX-Manager` | MIT | Technical reference | Reference for multi-session registry, 30-second grace windows, and initial DPI ≥ 160 bootstrap rules |
 | `adirh3/DeXDesk` | MIT | Technical reference | Reference for Media Foundation DXVA NV12 decoding and WFD/RTSP protocol analysis |

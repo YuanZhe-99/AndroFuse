@@ -5,7 +5,7 @@ AndroFuse builds natively on Windows (`x64` and `ARM64`), with Linux and Windows
 ## Prerequisites
 
 - **Go 1.27.5+** (`go.mod`, pure-Go desktop builds with `CGO_ENABLED=0`). MyGo (`github.com/egoist/mygo v1.0.0-beta.15`) is declared as a Go tool dependency and invoked via `go tool mygo`.
-- **Rust 1.99.1+** (`rust-toolchain.toml`, 2024 edition) with `rustfmt`, `clippy`, and `cargo-deny`.
+- **Rust 1.101.0** (`rust-toolchain.toml`, 2024 edition) with `rustfmt`, `clippy`, and `cargo-deny`. Keep CI, packaging and the advisory check on the same toolchain. The workspace `rust-version` specifies its minimum compiler.
 - **Windows C/C++ & LLVM Toolchain**: Visual Studio Build Tools with MSVC targets `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`, plus the host-architecture LLVM `clang.exe` (`VC\Tools\Llvm\ARM64\bin` on ARM64 or `VC\Tools\Llvm\x64\bin` on x64) on `PATH` for compiling `ring` inside the embedded EasyTier crate. Install NSIS (`makensis`) when building Windows setup `.exe` installers locally.
 - **Android Toolchain** (for `tools/builddex` and the Companion APK): JDK 17, Android SDK Platform 36, Build Tools `36.0.0` (AIDL and D8) plus `35.0.0` (for Gradle packaging), and NDK `29.0.14206865` (`aarch64-linux-android`).
 
@@ -15,7 +15,7 @@ AndroFuse builds natively on Windows (`x64` and `ARM64`), with Linux and Windows
 # Generate desktop, UI, tray, and Android adaptive PNG/ICO icons from resources/icon.svg
 go run ./tools/icon
 
-# Download and SHA-256 verify scrcpy v5.0.1 binary/source and build-time protoc 36.2 into .dev/cache/
+# Download and SHA-256 verify scrcpy v5.0.1 binary/source and build-time protoc 37.1 into .dev/cache/
 go run ./tools/fetchdeps
 
 # Check whether EasyTier has a newer stable release than the embedded pin (exit code 2 if newer)
@@ -98,6 +98,8 @@ The script compares the signing fingerprints in the SDK Go and Kotlin sources, c
 - **Required packaged payloads**: `scripts/build.sh` bundles the same-version Companion APK under `companion/` (when present), minimal official Google `platform-tools` under `platform-tools/`, the SHA-256-pinned `scrcpy-server-v5.0.1` next to `androfuse.exe`, and both `androfuse-dex-helper.jar` and `androfuse-app-server.jar` (plus `licenses/scrcpy-LICENSE.txt`) under `bin/`, failing fast if any required device server artifact or digest check is missing.
 
 ## CI and release verification
+
+Dependabot checks GitHub Actions and Go modules weekly. It also checks Cargo dependencies in `core`. Check the embedded EasyTier release separately with `go run ./tools/fetchdeps -check-upstream`. For MyGo updates, preview the migration with `go tool mygo migrate-ui .` and test the affected UI behavior before merging.
 
 `CI` runs on pull requests, pushes to `main` and manual dispatch. The `Result` job checks the expected jobs against the change classification. Ordinary documentation edits can omit platform jobs. An unknown base, a change to the version history or a manual check runs the full matrix. `GOWORK=off` isolates the module. CI runs `python3 -B -m unittest discover -s .github/scripts` and validates the workflow syntax with a checksum-pinned actionlint binary.
 

@@ -5,7 +5,7 @@ AndroFuse 支持在 Windows（`x64` 与 `ARM64`）开发机上原生编译运行
 ## 环境前置要求
 
 - **Go 1.27.5+**（`go.mod`，桌面端采用 `CGO_ENABLED=0` 纯 Go 构建）。MyGo（`github.com/egoist/mygo v1.0.0-beta.15`）已声明为 Go 工具依赖，直接通过 `go tool mygo` 调用。
-- **Rust 1.99.1+**（`rust-toolchain.toml`，2024 edition），并安装 `rustfmt`、`clippy` 与 `cargo-deny`。
+- **Rust 1.101.0**（`rust-toolchain.toml`，2024 edition），并安装 `rustfmt`、`clippy` 与 `cargo-deny`。CI、打包和安全公告检查使用同一版工具链。工作区的 `rust-version` 表示编译器最低版本。
 - **Windows C/C++ 与 LLVM 工具链**：安装包含 `aarch64-pc-windows-msvc` 与 `x86_64-pc-windows-msvc` 目标的 Visual Studio Build Tools，并将与当前编译主机架构一致的 LLVM `clang.exe`（ARM64 主机为 `VC\Tools\Llvm\ARM64\bin`，x64 主机为 `VC\Tools\Llvm\x64\bin`）加入 `PATH`（编译内嵌 EasyTier 所依赖的 `ring` 所需）。若需在本地打包 Windows `.exe` 安装程序，还需安装 NSIS（`makensis`）。
 - **Android 工具链**（构建 `tools/builddex` 与伴侣 APK 所需）：JDK 17、Android SDK Platform 36、Build Tools `36.0.0`（含 AIDL 与 D8）及 `35.0.0`（供 Gradle 工程使用），以及 NDK `29.0.14206865`（`aarch64-linux-android`）。
 
@@ -15,7 +15,7 @@ AndroFuse 支持在 Windows（`x64` 与 `ARM64`）开发机上原生编译运行
 # Generate desktop, UI, tray, and Android adaptive PNG/ICO icons from resources/icon.svg
 go run ./tools/icon
 
-# Download and SHA-256 verify scrcpy v5.0.1 binary/source and build-time protoc 36.2 into .dev/cache/
+# Download and SHA-256 verify scrcpy v5.0.1 binary/source and build-time protoc 37.1 into .dev/cache/
 go run ./tools/fetchdeps
 
 # Check whether EasyTier has a newer stable release than the embedded pin (exit code 2 if newer)
@@ -98,6 +98,8 @@ $networkRoot = go list -m -f '{{.Dir}}' github.com/YuanZhe-99/MyGo-Network
 - **打包完整性强校验**：`scripts/build.sh` 会将同版本伴侣 APK 放入 `companion/`（若已构建）、将精简版 Google 官方 `platform-tools` 放入 `platform-tools/`、将固定 SHA-256 的 `scrcpy-server-v5.0.1` 置于 `androfuse.exe` 同级目录，并将 `androfuse-dex-helper.jar` 与 `androfuse-app-server.jar`（连同 `licenses/scrcpy-LICENSE.txt`）一并打包进 `bin/`；任何必需设备端组件缺失或摘要不匹配都会立即终止构建。
 
 ## 持续集成与发布验证
+
+Dependabot 每周检查 GitHub Actions 和 Go 模块。它还检查 `core` 下的 Cargo 依赖。嵌入的 EasyTier 按发布提交单独维护，用 `go run ./tools/fetchdeps -check-upstream` 检查。更新 MyGo 时，用 `go tool mygo migrate-ui .` 预览迁移建议，并在合并前验证实际界面行为。
 
 `CI` 检查拉取请求、推送到 `main` 的提交和手动运行。`Result` 按变更分类检查各任务的结果。普通文档改动可跳过平台任务。基准不明、修改版本历史或手动检查时运行完整矩阵。`GOWORK=off` 隔离当前模块。CI 执行 `python3 -B -m unittest discover -s .github/scripts`，并使用经过摘要校验的 actionlint 检查工作流语法。
 

@@ -87,14 +87,14 @@ Set `ANDROFUSE_PROFILE=<name>` in the environment to run an isolated desktop pro
 ### Prerequisites
 
 - **Go 1.27.5+** (`mygo` is invoked automatically via `go tool mygo`).
-- **Rust 1.99.1+** (`rust-toolchain.toml`) with `rustfmt`, `clippy`, and `cargo-deny`.
+- **Rust 1.101.0** (`rust-toolchain.toml`) with `rustfmt`, `clippy`, and `cargo-deny`.
 - **Windows C/C++ & LLVM Toolchain**: Visual Studio Build Tools (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`) with architecture-matched LLVM `clang.exe` on `PATH` (required to compile `ring` inside the embedded EasyTier engine).
 - **Android SDK & NDK** (for device helper JARs and the Companion APK): JDK 17, Android SDK Platform 36, Build Tools `36.0.0` (plus `35.0.0` for Gradle), and NDK `29.0.14206865`.
 
 ### Build Commands
 
 ```bash
-# 1. Fetch and SHA-256 verify scrcpy v5.0.1 artifacts and build-time protoc 36.2 into .dev/cache/
+# 1. Fetch and SHA-256 verify scrcpy v5.0.1 artifacts and build-time protoc 37.1 into .dev/cache/
 go run ./tools/fetchdeps
 
 # 2. Compile the UID 2000 DeX/icon helper and isolated app-display server JARs into build/

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -37,6 +38,9 @@ func TestOpenDaemonStreamPreservesCoalescedHandshakeBytes(t *testing.T) {
 	var audioHS [4]byte
 	binary.BigEndian.PutUint32(audioHS[:], wantAudioCodec)
 
+	// Closing the client does not wait for the server to retire the old
+	// video stream. Give each open its own ID, as the daemon does.
+	var session atomic.Uint64
 	srv, err := NewServer(tok, wantName, "16", 36, Handler{
 		GetPermissions: func() Permissions { return Permissions{ScreenShare: true} },
 		OnDaemonStream: func(req DaemonStreamRequest) (DaemonStream, error) {
@@ -60,7 +64,7 @@ func TestOpenDaemonStreamPreservesCoalescedHandshakeBytes(t *testing.T) {
 				}
 			}()
 			return DaemonStream{
-				SessionID: "sess-coalesce",
+				SessionID: "sess-coalesce-" + strconv.FormatUint(session.Add(1), 10),
 				Video:     vSrv,
 				Ctrl:      cSrv,
 				Audio:     aSrv,
