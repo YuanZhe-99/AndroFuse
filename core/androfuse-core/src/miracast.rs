@@ -708,7 +708,7 @@ mod windows_sink {
         WiFiDirectConnectionParameters, WiFiDirectConnectionRequest,
         WiFiDirectConnectionRequestedEventArgs, WiFiDirectDevice,
     };
-    use windows::Foundation::{AsyncStatus, TypedEventHandler};
+    use windows::Foundation::TypedEventHandler;
     use windows::Win32::Foundation::{FreeLibrary, HMODULE};
     use windows::Win32::Networking::WinSock::{
         AF_INET, FD_SET, FIONBIO, IN_ADDR, IN_ADDR_0, IPPROTO_TCP, SO_RCVBUF, SOCK_DGRAM,
@@ -719,7 +719,8 @@ mod windows_sink {
         GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
     use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
-    use windows::core::{GUID, PCSTR, PCWSTR};
+    use windows::core::{GUID, PCSTR, PCWSTR, Ref};
+    use windows_future::AsyncStatus;
 
     type WfdOpenHandleFn = unsafe extern "system" fn(u32, *mut u32, *mut isize) -> u32;
     type WfdCloseHandleFn = unsafe extern "system" fn(isize) -> u32;
@@ -984,9 +985,9 @@ mod windows_sink {
             let token = adv
                 .listener
                 .ConnectionRequested(&TypedEventHandler::new(
-                    move |_: &Option<WiFiDirectConnectionListener>,
-                          args: &Option<WiFiDirectConnectionRequestedEventArgs>| {
-                        let Some(args) = args else {
+                    move |_: Ref<'_, WiFiDirectConnectionListener>,
+                          args: Ref<'_, WiFiDirectConnectionRequestedEventArgs>| {
+                        let Some(args) = args.as_ref() else {
                             return Ok(());
                         };
                         if active_cb
