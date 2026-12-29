@@ -5,7 +5,7 @@ AndroFuse is licensed under **GNU General Public License v3.0 only** (`GPL-3.0-o
 ## Active Dependencies
 
 ### Go Modules
-- **MyGo-UI v0.2.0, MyGo-Helper v0.1.2, and MyGo-Network v0.3.1** (github.com/YuanZhe-99) use the following MIT License.
+- **MyGo-UI v0.3.1, MyGo-Helper v0.1.2, and MyGo-Network v0.4.0** (`github.com/YuanZhe-99`) use the following MIT License.
 
 ```text
 Copyright (c) 2026 YuanZhe-99
@@ -29,9 +29,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-- **MyGo** (`github.com/egoist/mygo`) — MIT License. Native GPU UI toolkit, `ui.Bitmap.UpdateYUV` NV12 shader, windowing, tray, and Android/Windows build pipeline.
-- **purego** (`github.com/ebitengine/purego`) — Apache-2.0 License. Zero-cgo C ABI loader on Unix/Android.
-- **golang.org/x/sys** — BSD-3-Clause License. Low-level OS system calls.
+- **MyGo** (`github.com/egoist/mygo`, `v1.0.0-beta.18`) — MIT License. Native GPU UI toolkit, `ui.Bitmap.UpdateYUV` NV12 shader, windowing, tray, and Android/Windows build pipeline.
+- **purego** (`github.com/ebitengine/purego`, `v0.11.3`) — Apache-2.0 License. Zero-cgo C ABI loader on Unix/Android.
+- **golang.org/x/sys** (`v0.51.0`) — BSD-3-Clause License. Low-level OS system calls.
 
 ### Rust Crates
 - **serde**, **serde_json** — MIT OR Apache-2.0.

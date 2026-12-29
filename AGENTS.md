@@ -33,7 +33,7 @@ request: plan, implement, verify, report.
    evidence), the current version, the configured remotes (masked per
    [Remotes, secrets, and licensing](#remotes-secrets-and-licensing)), and anything that could not
    be run.
-8. **Ask before pushing.** The user decides when to commit, tag, and release.
+8. **Ask before pushing.** Never commit, tag, push, or release without explicit user confirmation.
 
 ## Reading order
 
@@ -56,15 +56,15 @@ about to change, verify against the code, then fix the docs in the same commit.
 | Question | Read |
 |---|---|
 | Active multi-step implementation plan (only while a plan is open) | `PLAN.md` |
-| Documentation map and pinned upstream versions | `doc/en-us/README.md` |
-| Installation, everyday usage, work modes, Companion sharing, CLI quick reference, troubleshooting | `doc/en-us/user-guide.md` |
-| Processes, packages, crates, C ABI (`androfuse_abi_version`), state directory, invariants | `doc/en-us/architecture.md` |
+| Documentation map and pinned toolchain / upstream versions | `doc/en-us/README.md` |
+| Installation, everyday usage, work modes, Companion sharing, cross-network setup, CLI & shortcuts, local data & uninstallation, troubleshooting | `doc/en-us/user-guide.md` |
+| Processes, packages, crates, shared modules, C ABI (`androfuse_abi_version`), state directory, cross-cutting invariants | `doc/en-us/architecture.md` |
 | Single-row-per-package/crate directory of roles and entry declarations | `doc/en-us/functions/INDEX.md` |
 | Wire protocols (`scrcpy v5.0.1`, isolated app displays, DeX loopback, UID 2000 daemon, Companion TLS 1.3, NV12 ABI v6, leases, camera/mic, MCP) | `doc/en-us/protocols.md` |
-| Verified upstream contracts (MyGo, Kyokai, scrcpy, EasyTier, DeXDesk, ScrcpyDeX, DX-Manager, MyDeX, DeXter, AOSP display/power services) | `doc/en-us/upstream.md` |
+| Verified upstream contracts (MyGo, MyGo-UI/Helper/Network, Kyokai, scrcpy, EasyTier, ScrcpyDeX, DX-Manager, MyDeX, DeXDesk, DeXter, AOSP display/power services) | `doc/en-us/upstream.md` |
 | Reused third-party code, licenses, and trademark notices | `doc/en-us/third-party.md` |
 | Per-platform OS integration details, verification coverage, and known limitations across Windows x64/ARM64 and Android/One UI | `doc/en-us/platform-notes.md` |
-| Build prerequisites, commands, dev loop, icon generation, `displayprobe`, release signing | `doc/en-us/development.md` |
+| Build prerequisites, commands, Android bridge template check, `displayprobe`, release signing, CI & release verification | `doc/en-us/development.md` |
 | Structural mirror rules and English→Chinese terminology glossary | `doc/en-us/translation-guide.md` |
 | Release changelog and historical upstream version pins | `doc/en-us/version-history.md` |
 | Shared UI, file/IPC, and networking modules (`MyGo-UI`, `MyGo-Helper`, `MyGo-Network`) | [Working with shared Go modules](#working-with-shared-go-modules) |
@@ -75,65 +75,80 @@ in the same commit.
 ## Documentation standards and maintenance
 
 **Docs are the primary artifact. Update them first, and never let them drift.** Put product and
-architecture explanations in `doc/`, never in `AGENTS.md`.
+architecture explanations in `doc/`, never in `AGENTS.md`. Follow these 12 long-term maintenance
+rules on every change:
 
-### Audience, tone, and platform neutrality
+1. **Distinct document roles**:
+   - **Root `README.md`**: Public landing page for users and evaluators — concise product overview
+     and use cases, supported platforms table, grouped core capabilities, download/install & quick
+     start, CLI and keyboard shortcut quick reference, source build instructions, network/privacy
+     transparency, documentation links, upstream acknowledgments, and license/trademark summary. Do
+     not paste release-note banners, progress blurbs, or `PLAN.md` links into `README.md`.
+   - **`doc/*/user-guide.md`**: Task-oriented end-user documentation covering installation, phone
+     pairing and connection, workspace navigation, independent app windows, Samsung DeX, phone
+     mirroring, camera, Companion sharing, cross-network setup, built-in Android VM, tray & CLI
+     reference, local data/credentials/updates/uninstallation, and troubleshooting.
+   - **Topic & concept docs (`architecture.md`, `protocols.md`, `platform-notes.md`, `upstream.md`,
+     `third-party.md`)**: Authoritative, timeless specifications of **current** design, wire
+     contracts, OS integration, and licensing.
+   - **Developer & operations docs (`development.md`, `translation-guide.md`)**: Build toolchains,
+     verification gates, Android bridge template checks, `displayprobe`, release signing, CI/CD
+     delivery pipelines, and bilingual glossary rules.
+   - **`doc/*/version-history.md`**: Chronological release changelog and historical upstream pins.
+2. **Audience and tone**: Write for general users and external developers — never as progress
+   reports to the maintainer. Never write status-report banners, work summaries, debugging diaries,
+   QA run transcripts, dated lab-notebook experiments, AI conversation artifacts, or references to
+   "the owner", "the maintainer's computer/phone", or internal working-tree status in `README.md` or
+   `doc/`.
+3. **Platform neutrality and source-verified accuracy**: Windows (`x64` and native `ARM64`) and
+   Android (`arm64-v8a` Companion plus rootless ADB targets and the optional headless VM) are
+   first-class supported targets. Never describe one OS or CPU architecture as the "primary
+   development platform" or call other supported targets "experimental backends". Verify every
+   documented flag, path, version, protocol field, and UI label against actual source code, and
+   state genuine scope boundaries and known limitations objectively in `platform-notes.md`.
+4. **No patch-summary accumulation, `PLAN.md` leaks, or inline changelogs**: Never prepend or append
+   raw commit or patch summaries to the top or bottom of a file, and never narrate historical
+   version progression inside concept or user docs (avoid `"In 0.3.0..."`, `"Since V3..."`,
+   `"As 0.2.3 did..."`). Active multi-step plans live **only** in `PLAN.md` — never in `doc/` or
+   `README.md`, and `doc/` must never cite `PLAN.md` section or milestone IDs (such as
+   `PLAN §9.1-1`, `M1a`, `M3b`, or `Spike S1`; durable architectural invariant IDs `INV-01`–`INV-13`
+   remain valid). Delete items from `PLAN.md` as soon as they move into implemented concept docs,
+   and delete `PLAN.md` when the plan is complete.
+5. **`doc/*/functions/INDEX.md` single-unit-per-row rule**: Maintain strictly **one table row per
+   repository-owned package, Java helper, or Rust crate** (`cmd/*`, `internal/*`, `locales`,
+   `server/*`, `tools/*`, `core/*`), reconciled against actual repository directories and real
+   source declarations. Never add multi-package rows, PR/commit-scoped rows, wildcard pseudo-symbols,
+   or rows for packages owned by external `MyGo-*` modules; merge new symbols into their owning
+   unit's row.
+6. **Complete `doc/en-us/` ↔ `doc/zh-cn/` structural mirroring and terminology**: Every language
+   directory under `doc/` (`en-us` and `zh-cn`) must mirror the others file-for-file with identical
+   relative paths, identical heading counts and heading level sequences (`#`–`####`), identical
+   pipe-table row counts, and byte-identical fenced code blocks. `doc/en-us/` is authoritative;
+   write natural, idiomatic Simplified Chinese technical prose in `doc/zh-cn/` (never awkward
+   machine-translation phrasing) aligned with `doc/*/translation-guide.md` and shared MyGo-series
+   terminology, adding new recurring terms to the glossary in the same commit.
+7. **Link, anchor, and source-comment compatibility**: Verify all relative links and `#anchor`
+   fragments across `README.md`, `AGENTS.md`, `doc/en-us/**`, `doc/zh-cn/**`, and source comments.
+   Ensure `doc/zh-cn/` links point to `doc/zh-cn/` files and matching Chinese heading anchors; when
+   renaming headings or files, update all incoming links in the same commit.
+8. **Mandatory same-commit code-to-doc synchronization**: Any change to behavior, data or wire
+   formats, FFI exports, local IPC, work modes, UI workflows, CLI flags, platform support,
+   dependency versions, or CI/release workflows must update the affected docs and the
+   `functions/INDEX.md` row in the **same commit**.
+9. **Mandatory navigation index synchronization**: Whenever adding, merging, or reorganizing topic
+   documents, update both `doc/*/README.md` and [Where to read what](#where-to-read-what) in
+   `AGENTS.md` in the same commit.
+10. **Read full sections before editing**: Always read the target section (and surrounding file
+    structure) in full before editing documentation, weaving updates cohesively into the existing
+    hierarchy rather than dropping unintegrated paragraphs at section boundaries.
+11. **Mandatory documentation verification gate**: Always run `go run ./tools/checkdocs` and verify
+    links/anchors before finishing any documentation edit. Never weaken, skip, or bypass
+    `tools/checkdocs`.
+12. **No version bumps or tags on documentation-only commits**: Documentation-only commits never
+    modify `internal/version/version.go` or `mygo.json`, never create Git tags, and never trigger
+    formal releases.
 
-- **Write for general users and external developers — never as progress reports to the maintainer.**
-  Never write status-report banners, debugging diaries, QA run transcripts, dated lab-notebook
-  experiments, or references to "the owner", "the maintainer's computer/phone", or internal working
-  tree status in `README.md` or `doc/`.
-- **Objective, neutral platform coverage.** Windows (`x64` and native `ARM64`) and Android
-  (`arm64-v8a` Companion plus rootless ADB targets) are first-class supported targets. Never
-  describe one OS or CPU architecture as the "primary development platform" or call other supported
-  platforms "experimental backends". Document each platform's concrete OS mechanisms, verification
-  scope, and real technical limitations objectively in `platform-notes.md`.
-
-### Document roles and hygiene
-
-- **Root `README.md`**: Public landing page for users and contributors — clear product summary,
-  supported platforms table, grouped core features, installation & quick start, concise CLI and
-  shortcut quick reference, source build instructions, network & privacy transparency, and links
-  into `doc/`. Do not paste release-note banners, progress blurbs, or `PLAN.md` links into
-  `README.md`.
-- **`doc/*/user-guide.md`**: Task-oriented end-user documentation (installation, pairing &
-  connecting phones, independent app windows, Samsung DeX, phone mirroring, camera, Companion
-  sharing, cross-network setup, built-in Android VM, tray & CLI quick reference, troubleshooting).
-  Update it whenever user-facing workflows or CLI flags change.
-- **Concept, architecture, and developer docs**: Authoritative, timeless specifications of
-  **current** design and behavior.
-  - **Integrate edits into their proper sections.** Never prepend or append raw commit or patch
-    summaries to the top or bottom of a file.
-  - **No inline changelog accumulation.** Do not narrate version history inside concept docs (avoid
-    `"In 0.3.0..."`, `"Since V3..."`, `"As 0.2.3 did..."`); historical progression belongs solely
-    in `version-history.md`.
-  - **`platform-notes.md`** summarizes per-platform implementation details, automated and live
-    verification scope, and current known limitations — never dated lab-notebook logs or raw trial
-    diaries.
-- **`doc/*/functions/INDEX.md`**: Strictly **one row per package or crate** (`cmd/*`, `internal/*`,
-  `locales`, `server/*`, `tools/*`, `core/*`), naming its responsibility and primary entry
-  declarations. Never add multi-package rows or PR/commit-scoped rows; merge new symbols into their
-  owning package's row.
-- **`PLAN.md`**: Active multi-step plans live **only** in `PLAN.md` — never in `doc/` or
-  `README.md`, and `doc/` must never cite `PLAN.md` section or milestone IDs (such as
-  `PLAN §9.1-1`, `M1a`, `M3b`, or `Spike S1`). Delete items from `PLAN.md` as soon as they move
-  into implemented concept docs, and delete `PLAN.md` when the plan is complete.
-- **`doc/*/version-history.md`**: Add an entry for each release. Documentation-only commits do not
-  bump versions or create tags.
-
-### Synchronization, anchors, and bilingual parity
-
-- Any change to a behavior, a data format, the FFI, the local API, a work mode, or a user-visible
-  feature updates, in the **same commit**, the affected docs and the `functions/INDEX.md` row.
-- Preserve existing section heading anchors referenced by code comments, `version-history.md`, or
-  sibling docs (or update all incoming links in the same commit).
-- Every language directory under `doc/` (`en-us` and `zh-cn`) mirrors the others file-for-file:
-  identical file names, heading counts, table row counts, and byte-identical fenced code blocks.
-  `doc/en-us/` is authoritative; translate updates into natural, idiomatic Chinese in `doc/zh-cn/`
-  in the same commit per `doc/en-us/translation-guide.md`, adding new domain terms to its glossary.
-  `go run ./tools/checkdocs` must pass.
-
-## Code and UI authoring rules
+## Code, FFI, and UI authoring rules
 
 **Function Explanation Layer.** Every function, method, and significant type carries a doc comment
 (Go doc comments; Rust `///`) whose first sentence states its purpose (`"RunSelfCheck probes …"`).
@@ -167,8 +182,9 @@ who owns each pointer it takes or returns.
   `ui.OnCleanup`.
 - Interface copy is written in plain language for people using the app (no raw internal error codes,
   hashes, or file paths in main views; diagnostics belong in Technical details / Diagnostics).
-- Interface strings go through the ARB catalogs (`locales/en.json`, `locales/zh-Hans.json`);
-  `go tool mygo i18n check` must pass, and `go tool mygo generate` commits `locales/catalog_gen.go`.
+- Interface strings go through the four ARB catalogs (`locales/en.json`, `locales/zh-Hans.json`,
+  `locales/zh-Hant.json`, `locales/ja.json`); `go tool mygo i18n check` must pass, and
+  `go tool mygo generate` commits `locales/catalog_gen.go`.
 - Layout numbers and colors are named tokens in `internal/gui/style.go`, not scattered literals.
 - Secret-shaped test fixtures (tokens, device keys, hashes) begin with `0123456789abcdef` or
   contain `fixture`, `dummy`, or `fake`, so `.gitleaks.toml` covers them; never add per-commit
@@ -189,8 +205,11 @@ Resolve `github.com/YuanZhe-99/MyGo-UI`, `github.com/YuanZhe-99/MyGo-Helper`, an
   recovery rules in this repository.
 - **MyGo-Network**: Reuse unified 4×4 `nodeid`, `bridge` (`mygo-netbridge/v1` App Network Assistant
   IPC), `arbitrator` (duplicate built-in EasyTier deduplication with 3-second disconnect debounce),
-  `dialer` (TUN vs. userspace SOCKS5 dialing), and `netaddr` (proxy-clean local address detection).
-  Keep AndroFuse's Companion TLS protocol, `BridgeForwarder`, and UI in this repository.
+  `endpoints` (`ListenDynamicTCP`), `peerdisc` / `landisc` discovery, `dialer` (TUN vs. userspace
+  SOCKS5 dialing), and `netaddr` (proxy-clean local address detection). Keep AndroFuse's Companion
+  TLS protocol, `BridgeForwarder`, and UI in this repository, and verify the four synced Android
+  bridge Kotlin templates (`MyGoBridgeClient.kt`, `MyGoCertAllowlist.kt`,
+  `MyGoIdentityProvider.kt`, `MyGoNetworkSnapshot.kt`) with `./tools/check-androidbridge.ps1`.
 
 Use an external `go.work` only for local joint development; never edit the Go module cache or
 commit a `replace` directive. Test upgrades with `GOWORK=off`, verify `Replace` is `<nil>`, run full
@@ -265,6 +284,8 @@ CGO_ENABLED=0 go test ./...
 go tool mygo vet .
 go tool mygo i18n check
 go run ./tools/checkdocs
+./tools/check-androidbridge.ps1 -NetworkRoot (go list -m -f '{{.Dir}}' github.com/YuanZhe-99/MyGo-Network)
+python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
 cargo fmt --manifest-path core/Cargo.toml --all --check
 cargo clippy --manifest-path core/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path core/Cargo.toml --workspace
@@ -272,9 +293,10 @@ cargo deny --manifest-path core/Cargo.toml check licenses bans sources advisorie
 go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact -v .
 ```
 
+- Set `GOWORK=off` when running standalone verification if a parent directory has a `go.work` file.
 - Run `go run ./tools/checkpe -dir <bin-dir> -arch arm64|amd64` whenever packaging Windows binaries.
-- Run the `ui.NewTester` render checks (`internal/gui`) across `en` and `zh-Hans`, light and dark,
-  and desktop/mobile viewports whenever UI changes.
+- Run the `ui.NewTester` render checks (`internal/gui`) across `en`, `zh-Hans`, `zh-Hant`, and `ja`,
+  light and dark themes, and desktop/mobile viewports whenever UI changes.
 - **Never claim "verified" without an actual run;** record verified hardware, OS, and architecture
   evidence objectively in `doc/en-us/platform-notes.md`.
 
@@ -287,12 +309,14 @@ match (enforced by `internal/version/version_test.go`). Documentation-only chang
 versions or create tags. Do not bump versions or create tags until the user confirms. Once
 confirmed:
 
-1. Set the version in `internal/version/version.go` and `mygo.json` (plus `core/androfuse-core/Cargo.toml` and `android.versionCode` when applicable).
+1. Set the version in `internal/version/version.go` and `mygo.json` (plus
+   `core/androfuse-core/Cargo.toml` and `android.versionCode` when applicable).
 2. Re-check `git fetch` (`origin` and `github`) and upstream pins, and re-run full
    [Verification](#verification).
 3. Commit, including the new `doc/en-us/version-history.md` entry and its `doc/zh-cn/` mirror.
-4. Create an annotated git tag `vX.Y.Z`, and push the commit first, then the tag, to configured
-   remotes.
+4. Push the commit to `main` first (`origin` and `github`), wait for the full `main` CI workflow to
+   pass on that exact commit (`release.yml` preflight enforces `main` CI certification), and only
+   then create and push the annotated git tag `vX.Y.Z` to configured remotes.
 
 ### Agent co-author attribution
 
