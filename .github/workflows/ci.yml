@@ -9,45 +9,58 @@ on:
 permissions:
   contents: read
 
+env:
+  GOWORK: 'off'
+
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      android: ${{ steps.diff.outputs.android }}
+      rust: ${{ steps.diff.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - id: diff
-        shell: bash
+      - name: Classify changes
+        id: diff
         env:
-          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -B .github/scripts/ci.py changes
+      - name: Check delivery contracts
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: Lint workflows
+        shell: bash
         run: |
-          code=true
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "$BEFORE" ] &&
-            git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            if ! git diff --name-only "$BEFORE" HEAD | grep -qvE '^doc/|\.md$'; then
-              code=false
-            fi
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code changed: $code"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/*.yml
 
   check:
+    timeout-minutes: 75
     name: Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - run: go mod tidy -diff
+      - run: go mod verify
       - name: Formatting
         run: |
           unformatted=$(gofmt -l cmd internal tools)
@@ -65,7 +78,7 @@ jobs:
       - name: Rust formatting
         run: cargo fmt --manifest-path core/Cargo.toml --all --check
       - name: Dependency licenses and advisories
-        uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: core/Cargo.toml
           # The action's container must install the toolchain rust-toolchain.toml pins.
@@ -78,6 +91,7 @@ jobs:
         run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --no-banner --redact .
 
   rust:
+    timeout-minutes: 75
     name: Rust (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -90,6 +104,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -115,6 +131,7 @@ jobs:
         run: cargo test --manifest-path core/Cargo.toml --workspace
 
   windows:
+    timeout-minutes: 75
     name: Windows (${{ matrix.arch }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -127,6 +144,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -137,7 +156,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: core
+          shared-key: windows-deps-${{ matrix.arch }}
           key: release
+          cache-workspace-crates: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build prerequisites (pinned protoc, clang for ARM64 ring)
         shell: pwsh
@@ -160,9 +181,11 @@ jobs:
       - name: Go tests & MyGo vet
         shell: pwsh
         run: |
-          go test -count=1 ./...
+          python -B .github/scripts/ci.py test -count=1 ./...
+          if ($LASTEXITCODE) { throw 'Go tests failed' }
           $env:CGO_ENABLED="0"
-          go test -count=1 ./...
+          python -B .github/scripts/ci.py test -count=1 ./...
+          if ($LASTEXITCODE) { throw 'Go tests failed' }
           go tool mygo vet .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -174,12 +197,15 @@ jobs:
           if-no-files-found: error
 
   android:
+    timeout-minutes: 75
     name: Android Companion (arm64-v8a)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -196,6 +222,12 @@ jobs:
         with:
           toolchain: stable
           targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+          shared-key: android-arm64-ndk29
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
       - name: Rust core for Android (embedded EasyTier)
         run: |
           go run ./tools/fetchdeps
@@ -204,37 +236,13 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/29.0.14206865"
           bash scripts/build-android-core.sh arm64-v8a
       - name: Android companion vet & APK
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROFUSE_ANDROID_KEYSTORE }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROFUSE_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROFUSE_ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROFUSE_ANDROID_KEY_PASSWORD }}
         run: |
           CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build ./internal/companion
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" \
             go vet ./internal/companion ./internal/androidhost
-          if [ -n "$KEYSTORE_B64" ]; then
-            ks="$RUNNER_TEMP/release.jks"
-            echo "$KEYSTORE_B64" | base64 --decode > "$ks"
-            python3 - "$ks" "${KEY_ALIAS:-androfuse}" <<'PY'
-          import json, sys
-          with open("mygo.json", "r", encoding="utf-8") as f:
-              cfg = json.load(f)
-          cfg.setdefault("android", {})["keystore"] = sys.argv[1]
-          cfg["android"]["keyAlias"] = sys.argv[2]
-          with open("mygo.json", "w", encoding="utf-8") as f:
-              json.dump(cfg, f, indent=2)
-              f.write("\n")
-          PY
-            MYGO_ANDROID_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD" MYGO_ANDROID_KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
-              go tool mygo build -platform android/arm64 .
-            rm -f "$ks"
-            git checkout -- mygo.json
-          else
-            go tool mygo build -platform android/arm64 .
-          fi
+          go tool mygo build -platform android/arm64 .
           version=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/version/version.go)
           bt=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
           "$bt/zipalign" -c -P 16 4 "build/android/androfuse-$version.apk"
@@ -245,3 +253,23 @@ jobs:
           name: android-arm64
           path: dist/AndroFuse-*-android-arm64.apk
           if-no-files-found: error
+
+  result:
+    name: Result
+    needs: [changes, check, rust, windows, android]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Verify expected jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EXPECTED: '{"check":"always","rust":"code","windows":"code","android":"android"}'
+        run: python3 -B .github/scripts/ci.py result
+      - name: Full verification
+        if: needs.changes.outputs.code == 'true' && needs.changes.outputs.rust == 'true' && needs.changes.outputs.android == 'true'
+        run: echo 'Full verification passed.' >> "$GITHUB_STEP_SUMMARY"

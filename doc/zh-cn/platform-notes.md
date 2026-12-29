@@ -36,7 +36,7 @@ AndroFuse 支持 **Windows**（`x64` 与原生 `ARM64`）、**通过 USB 或加�
 
 ## 测试与验证覆盖
 
-- **持续集成流水线（`ci.yml` 与 `release.yml`）**：每次推送自动执行 `gofmt`、`GOOS=windows go vet`、`mygo i18n check`（`en`、`zh-Hans`、`zh-Hant`、`ja` 四语词条）、`checkdocs`、`cargo fmt`、`cargo deny`（许可证、禁用项、来源与安全通告）、`govulncheck` 与 `gitleaks` 扫描；并在原生 Windows `arm64`（`windows-11-arm`）与 Windows `amd64`（`windows-latest`）运行器上编译测试 Rust 核心库、`CGO_ENABLED=0` Go 测试套件、`mygo vet` 与 `tools/checkpe` 原生 PE 头校验，同时在 Ubuntu 运行器上通过 NDK 与 Gradle 构建 `arm64-v8a` Android 伴侣 APK 并校验 16 KB 页对齐。
+- **持续集成流水线（`ci.yml` 与 `release.yml`）**：`main` 代码推送与拉取请求执行 `gofmt`、`GOOS=windows go vet`、`mygo i18n check`（`en`、`zh-Hans`、`zh-Hant`、`ja` 四语词条）、`checkdocs`、`cargo fmt`、`cargo deny`（许可证、禁用项、来源与安全通告）、`govulncheck` 与 `gitleaks` 扫描；并在原生 Windows `arm64`（`windows-11-arm`）与 Windows `amd64`（`windows-latest`）运行器上编译测试 Rust 核心库、`CGO_ENABLED=0` Go 测试套件、`mygo vet` 与 `tools/checkpe` 原生 PE 头校验，同时在 Ubuntu 运行器上通过 NDK 与 Gradle 构建 `arm64-v8a` Android 伴侣 APK 并校验 16 KB 页对齐。
 - **界面渲染、媒体与协议离线测试**：通过 `ui.NewTester` 检查主窗口、应用库和托盘快捷面板在四种语言、深浅色主题及常规和紧凑视口下的显示；验证稳态零堆分配 NV12 解码（`TestNV12RingZeroAllocSteadyState`）、脱敏 H.264 会话回放、TLS 1.3 会话绑定 SAS 配对、分片断点续传、SAF 临时句柄生命周期以及同进程多实例内嵌 EasyTier 直连互通。
 
   Windows ARM64 测试通过虚拟时钟覆盖一天的空闲调度和半天的隧道闲置，并在重建 Go 宿主后通过回环接口建立真实 TLS 连接。测试还覆盖通知推送期间撤销权限、助手安装包变化、受信任网络匹配和过期回调。Android 更新和系统重建进程需要在安装相应签名版本的设备上复测。宿主测试无法复现 Android 主线程消息循环或 Keystore。

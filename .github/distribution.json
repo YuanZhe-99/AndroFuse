@@ -1,0 +1,40 @@
+{
+  "slug": "androfuse",
+  "artifacts": [
+    "windows",
+    "android"
+  ],
+  "targets": [
+    "windows-amd64",
+    "windows-arm64"
+  ],
+  "downloads": [
+    [
+      "androfuse-setup-{v}-amd64.exe",
+      "androfuse-{v}-windows-amd64-setup.exe",
+      "Windows x64 · 安装包 / Setup"
+    ],
+    [
+      "AndroFuse-{v}-windows-amd64.zip",
+      "androfuse-{v}-windows-amd64-portable.zip",
+      "Windows x64 · 便携版 / Portable"
+    ],
+    [
+      "androfuse-setup-{v}-arm64.exe",
+      "androfuse-{v}-windows-arm64-setup.exe",
+      "Windows ARM64 · 安装包 / Setup"
+    ],
+    [
+      "AndroFuse-{v}-windows-arm64.zip",
+      "androfuse-{v}-windows-arm64-portable.zip",
+      "Windows ARM64 · 便携版 / Portable"
+    ],
+    [
+      "AndroFuse-{v}-android-arm64.apk",
+      "AndroFuse-{v}-android-arm64.apk",
+      "Android ARM64 · 伴侣 / Companion"
+    ]
+  ],
+  "companion": "AndroFuse-{v}-android-arm64.apk",
+  "crate": "androfuse-core"
+}

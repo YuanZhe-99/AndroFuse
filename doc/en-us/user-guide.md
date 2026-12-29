@@ -8,7 +8,7 @@ Download the package matching your Windows CPU architecture (`arm64` for Windows
 
 | Platform | Package | Installation |
 |---|---|---|
-| **Windows** (`x64`, `ARM64`) | `AndroFuse-Setup-<version>-windows-<arch>.exe` or `AndroFuse-<version>-windows-<arch>.zip` | Run the setup installer for standard installation and signed in-app updates, or extract the portable `.zip` archive into a folder you control and run `androfuse.exe`. |
+| **Windows** (`x64`, `ARM64`) | `androfuse-<version>-windows-<arch>-setup.exe` or `androfuse-<version>-windows-<arch>-portable.zip` | Run the setup installer for standard installation and signed in-app updates, or extract the portable `.zip` archive into a folder you control and run `androfuse.exe`. |
 | **Android Companion (Optional)** (`ARM64`, Android 8.0+) | `AndroFuse-<version>-android-arm64.apk` | Installed automatically over USB when you choose **Install AndroFuse Companion**, or side-loaded directly on your phone. |
 
 > **Tip**: Always install the native `arm64` build on Windows 11 ARM64 PCs rather than running the `amd64` build under emulation. You can verify native execution under **Settings › Diagnostics**.

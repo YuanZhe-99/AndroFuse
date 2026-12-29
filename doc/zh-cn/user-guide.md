@@ -8,7 +8,7 @@
 
 | 平台 | 安装包 | 安装方式 |
 |---|---|---|
-| **Windows**（`x64`、`ARM64`） | `AndroFuse-Setup-<version>-windows-<arch>.exe` 或 `AndroFuse-<version>-windows-<arch>.zip` | 运行安装程序完成标准安装（支持应用内签名更新），或将绿色便携版 `.zip` 解压至有读写权限的目录并运行 `androfuse.exe`。 |
+| **Windows**（`x64`、`ARM64`） | `androfuse-<version>-windows-<arch>-setup.exe` 或 `androfuse-<version>-windows-<arch>-portable.zip` | 运行安装程序完成标准安装（支持应用内签名更新），或将绿色便携版 `.zip` 解压至有读写权限的目录并运行 `androfuse.exe`。 |
 | **Android 伴侣（可选）**（`ARM64`，Android 8.0+） | `AndroFuse-<version>-android-arm64.apk` | 通过 USB 连接手机后点击**安装 AndroFuse Companion** 自动安装，或直接在手机端手动安装该 APK。 |
 
 > **提示**：在 Windows 11 ARM64 电脑上请务必安装原生 `arm64` 版本，避免通过模拟转译运行 `amd64` 版本；可在**设置 › 诊断**中查看当前是否以原生架构运行。

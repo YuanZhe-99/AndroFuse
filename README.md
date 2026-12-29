@@ -59,8 +59,8 @@ For per-platform OS mechanisms, tested configurations, and known limitations, se
 
 Download the latest release for your Windows architecture (`arm64` or `amd64`) from [GitHub Releases](https://github.com/YuanZhe-99/AndroFuse/releases):
 
-- **Windows Installer**: Run `AndroFuse-Setup-<version>-windows-<arch>.exe` (or the Architecture-matched setup executable).
-- **Windows Portable**: Extract `AndroFuse-<version>-windows-<arch>.zip` into a folder you control and launch `androfuse.exe`.
+- **Windows Installer**: Run `androfuse-<version>-windows-<arch>-setup.exe` (or the Architecture-matched setup executable).
+- **Windows Portable**: Extract `androfuse-<version>-windows-<arch>-portable.zip` into a folder you control and launch `androfuse.exe`.
 - **Android Companion (Optional)**: When you connect a phone over USB for the first time, AndroFuse can install and pair the bundled same-version Companion APK automatically, or you can install `AndroFuse-<version>-android-arm64.apk` manually on your phone.
 
 ### First Connection

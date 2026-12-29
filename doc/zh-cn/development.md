@@ -91,8 +91,18 @@ $networkRoot = go list -m -f '{{.Dir}}' github.com/YuanZhe-99/MyGo-Network
 
 ## 发布签名说明
 
-- **Android 伴侣 APK**：在 CI（`ci.yml` 与 `release.yml`）中使用固定的 RSA-4096 PKCS12 正式签名密钥库签名（`alias: androfuse`，证书 SHA-256 指纹为 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`），由 GitHub Secrets（`ANDROFUSE_ANDROID_KEYSTORE`、`ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`、`ANDROFUSE_ANDROID_KEY_ALIAS`、`ANDROFUSE_ANDROID_KEY_PASSWORD`）注入。严禁重新生成该密钥库，否则 Android 系统会拒绝覆盖升级旧版伴侣应用。本地运行 `go run ./tools/buildapk` 生成的 APK 使用标准 Android 调试签名，切换安装正式发布版前需先卸载调试签名版。
+- **Android 伴侣 APK**：由版本标签触发的 `release.yml` 使用固定的 RSA-4096 PKCS12 正式签名密钥库签名（`alias: androfuse`，证书 SHA-256 指纹为 `07:10:13:27:F1:D5:B8:7C:63:95:13:DD:02:4C:63:66:BE:66:C2:A0:4B:0C:5A:63:55:EF:1B:09:DE:14:1B:5C`），由 GitHub Secrets（`ANDROFUSE_ANDROID_KEYSTORE`、`ANDROFUSE_ANDROID_KEYSTORE_PASSWORD`、`ANDROFUSE_ANDROID_KEY_ALIAS`、`ANDROFUSE_ANDROID_KEY_PASSWORD`）注入。严禁重新生成该密钥库，否则 Android 系统会拒绝覆盖升级旧版伴侣应用。本地运行 `go run ./tools/buildapk` 生成的 APK 使用标准 Android 调试签名，切换安装正式发布版前需先卸载调试签名版。
 - **Windows 安装包与辅助程序包**：由存放在 GitHub Secrets 中的两把独立 Ed25519 私钥分别签名：
   - `MYGO_UPDATER_PRIVATE_KEY` 用于签发 MyGo 自动更新包（对应 `mygo.json` 中的公钥 `updates.publicKey`）。
   - `ANDROFUSE_SIGNING_KEY` 用于通过 `tools/sign` 签发 `bin/` 辅助程序目录清单（`bundle.json` + `bundle.sig`）。
 - **打包完整性强校验**：`scripts/build.sh` 会将同版本伴侣 APK 放入 `companion/`（若已构建）、将精简版 Google 官方 `platform-tools` 放入 `platform-tools/`、将固定 SHA-256 的 `scrcpy-server-v5.0.1` 置于 `androfuse.exe` 同级目录，并将 `androfuse-dex-helper.jar` 与 `androfuse-app-server.jar`（连同 `licenses/scrcpy-LICENSE.txt`）一并打包进 `bin/`；任何必需设备端组件缺失或摘要不匹配都会立即终止构建。
+
+## 持续集成与发布验证
+
+`CI` 检查拉取请求、推送到 `main` 的提交和手动运行。`Result` 按变更分类检查各任务的结果。普通文档改动可跳过平台任务。基准不明、修改版本历史或手动检查时运行完整矩阵。`GOWORK=off` 隔离当前模块。CI 执行 `python3 -B -m unittest discover -s .github/scripts`，并使用经过摘要校验的 actionlint 检查工作流语法。
+
+手动运行 `Release` 可预览发布结果，无需正式签名密钥，也不会公开版本。修改交付脚本的拉取请求同样会生成预览。仅推送附注标签 `vX.Y.Z` 才能发布。先推送提交，等待 `main` 的完整 CI 通过，再推送标签。预检核对同一提交、版本号和两种语言的版本历史。发布时检查远端草稿和公开后的文件，不覆盖有冲突的草稿或已公开版本。可在 `release-preview` 产物中查看双语页面。
+
+`.github/distribution.json` 定义平台目标和手动下载文件名。分发阶段仅调整独立安装程序、磁盘映像与便携 ZIP 的公开名称。历史版本仍沿用原名。应用继续读取原有的 `update-<os>-<arch>.json` 清单。每个签名更新包均须通过目标、地址、字节数和签名检查。发布页包含平台下载表、签名状态、校验清单及对应标签的源码链接。
+
+每个 Windows 便携包中内置的伴侣 APK 必须与单独发布的 APK 摘要一致。CI 产物使用调试签名，正式 Android 密钥库仅传给版本标签触发的工作流。
